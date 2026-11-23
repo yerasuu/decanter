@@ -6,6 +6,13 @@ the Mods tab of the game's detail view is `app/src/views/library/detail/mods/`.
 
 ## Using it
 
+The Installed section (`concepts: docs/visual-concepts/mods.html`) reads top to bottom: the section tabs with *Añadir
+archivos* and *Añadir carpeta* on their right; one card with the account's switch, how many mods are on, how many
+conflict and how many files they place, and *Activar todos* / *Desactivar todos*; for a Steam game a status bar (green,
+gold when something needs a look) with *Volver a aplicar*; then the load-order list, each row a switch, its slot and
+move controls, an avatar with the mod's initials, its name with chips (source, version, conflicts, needs attention) and
+its files, size and target, and a remove button, with the notes and the drop strip below.
+
 - The game's detail view → Mods → *Añadir carpeta de mod...*: pick a folder laid out like the game's own folder (its files go
   to the same relative paths). The folder is copied in and never changed; the mod is turned on for the account
   that added it.

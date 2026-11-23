@@ -12,7 +12,7 @@ use super::ModsTab;
 use super::packs::change_lines;
 use crate::i18n::Text;
 use crate::theme;
-use crate::widgets::{ButtonKind, button, checkbox, checkbox_large, confirm_panel};
+use crate::widgets::{ButtonKind, button, checkbox, confirm_panel};
 
 /// A mod the game has from a provider, found by the origin its *installed* mark matches.
 pub(super) struct Installed {
@@ -147,41 +147,98 @@ impl ModsTab {
         } else {
             t!("mods.toggles.switch_off")
         };
+        let rows = &loaded.rows;
+        let on = rows.iter().filter(|row| row.enabled).count();
+        let files: usize = rows
+            .iter()
+            .filter(|row| row.enabled)
+            .map(|row| row.manifest.files.len())
+            .sum();
+        let conflicting = rows
+            .iter()
+            .filter(|row| {
+                row.conflicts
+                    .as_ref()
+                    .is_some_and(|conflicts| !conflicts.overrides.is_empty() || !conflicts.overrides_game.is_empty())
+            })
+            .count();
         let switch = div()
             .id("mods-switch")
             .flex()
             .items_center()
-            .gap_3()
+            .gap_4()
+            .flex_1()
+            .min_w_0()
             .when(!locked, |switch| {
                 switch
                     .cursor_pointer()
                     .on_click(cx.listener(move |this, _, _, cx| this.set_active(!active, cx)))
             })
-            .child(checkbox_large(active).when(locked, |b| b.opacity(0.4)))
-            .child(theme::h3(t!("mods.toggles.switch_label")));
+            .child(crate::widgets::switch(active).when(locked, |b| b.opacity(0.4)))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(2.))
+                    .min_w_0()
+                    .child(
+                        div()
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .text_color(gpui::rgb(theme::TEXT_BRIGHT))
+                            .child(t!("mods.toggles.switch_label")),
+                    )
+                    .child(theme::muted(state).text_size(px(12.5))),
+            );
+        let stat = |value: usize, label: SharedString| {
+            div()
+                .flex()
+                .flex_col()
+                .items_center()
+                .child(
+                    theme::mono()
+                        .text_size(px(18.))
+                        .text_color(gpui::rgb(theme::TEXT_BRIGHT))
+                        .child(value.to_string()),
+                )
+                .child(
+                    div()
+                        .text_size(px(10.))
+                        .text_color(gpui::rgb(theme::TEXT_MUTED))
+                        .child(label.to_uppercase()),
+                )
+        };
         let enable_disabled = locked || !any_off;
         let disable_disabled = locked || !any_on;
         Some(
             theme::card()
-                .gap_2()
+                .gap_3()
                 .px(px(18.))
                 .py(px(14.))
-                .child(switch)
-                .child(theme::muted(state))
                 .child(
-                    theme::muted(if self.copies_into_install() {
-                        t!("mods.steam.applies_now")
-                    } else {
-                        t!("mods.toggles.applies_at_launch")
-                    })
-                    .text_size(px(12.5)),
+                    div().flex().flex_wrap().items_center().gap_6().child(switch).child(
+                        div()
+                            .flex()
+                            .gap_6()
+                            .child(stat(on, t!("mods.header.on").into_owned().into()))
+                            .child(stat(conflicting, t!("mods.header.conflicts").into_owned().into()))
+                            .child(stat(files, t!("mods.header.files").into_owned().into())),
+                    ),
                 )
                 .child(
                     div()
                         .flex()
                         .flex_wrap()
+                        .items_center()
                         .gap(px(10.))
-                        .pt_1()
+                        .child(
+                            theme::muted(if self.copies_into_install() {
+                                t!("mods.steam.applies_now")
+                            } else {
+                                t!("mods.toggles.applies_at_launch")
+                            })
+                            .text_size(px(12.5))
+                            .flex_1(),
+                        )
                         .child(
                             button(
                                 "mods-enable-all",

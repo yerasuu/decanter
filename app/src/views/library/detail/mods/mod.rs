@@ -30,8 +30,8 @@ use rust_i18n::t;
 
 use crate::i18n::Text;
 use crate::state::AppState;
-use crate::theme;
-use crate::widgets::{ButtonKind, button, checkbox, confirm_panel};
+use crate::theme::{self, Tone};
+use crate::widgets::{ButtonKind, button, confirm_panel};
 use batch::Batch;
 use nexus::Browser as NexusBrowser;
 use order::PendingMove;
@@ -43,6 +43,8 @@ const SHOWN_PATHS: usize = 50;
 const SHOWN_WRITTEN: usize = 5;
 /// The narrowest the mod list and the open panels get side by side; narrower, the panels go below.
 const COLUMN_MIN: f32 = 440.;
+/// The tab's least height while the add dialog is open, so the dialog laid over it is not cut short.
+const BATCH_MIN_HEIGHT: f32 = 620.;
 
 /// Which game the tab is about, shared with the browsers.
 struct Target {
@@ -356,10 +358,39 @@ impl ModsTab {
             size = crate::format::bytes(row.manifest.size())
         );
 
+        let conflict_count = row.conflicts.as_ref().map_or(0, |conflicts| {
+            conflicts.overrides.len() + usize::from(!conflicts.overrides_game.is_empty())
+        });
+        let origin_chip = match row.manifest.origin.as_ref().map(|origin| origin.platform.as_str()) {
+            Some("nexus") => Some(theme::chip("Nexus", Tone::Warn)),
+            Some("thunderstore") => Some(theme::chip("Thunderstore", Tone::Info)),
+            Some("modio") => Some(theme::chip("mod.io", Tone::Info)),
+            Some(other) => Some(theme::chip(other, Tone::Neutral)),
+            None => Some(theme::chip(t!("mods.row.local"), Tone::Neutral)),
+        };
+        let version_chip = row
+            .manifest
+            .origin
+            .as_ref()
+            .map(|origin| theme::chip(format!("v{}", origin.version.trim_start_matches('v')), Tone::Neutral));
+        let initials: String = row
+            .manifest
+            .name
+            .split(|character: char| !character.is_alphanumeric())
+            .filter(|word| !word.is_empty())
+            .filter_map(|word| word.chars().next())
+            .take(2)
+            .collect::<String>()
+            .to_uppercase();
+        let target_text = row
+            .manifest
+            .target
+            .as_ref()
+            .map_or_else(|| t!("mods.archive.root").into_owned(), ToString::to_string);
         let header = div()
             .flex()
             .items_center()
-            .gap_4()
+            .gap_3()
             .child(
                 div()
                     .id(("mod-toggle", index))
@@ -368,11 +399,58 @@ impl ModsTab {
                             .cursor_pointer()
                             .on_click(cx.listener(move |this, _, _, cx| this.toggle(toggle_id.clone(), !enabled, cx)))
                     })
-                    .child(checkbox(enabled).when(locked, |b| b.opacity(0.4))),
+                    .child(crate::widgets::switch(enabled).when(locked, |b| b.opacity(0.4))),
             )
             .children(self.order_controls(index, row, locked, cx))
-            .child(div().flex_1().child(row.manifest.name.clone()))
-            .child(theme::muted(summary))
+            .child(
+                div()
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .size(px(36.))
+                    .rounded(px(theme::RADIUS))
+                    .bg(gpui::rgb(theme::BG_PANEL))
+                    .border_1()
+                    .border_color(gpui::rgb(theme::LINE))
+                    .font_family(theme::DISPLAY)
+                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                    .text_color(gpui::rgb(theme::ACCENT_BLUE))
+                    .child(initials),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .gap(px(2.))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_wrap()
+                            .items_center()
+                            .gap_2()
+                            .child(
+                                div()
+                                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                                    .text_color(gpui::rgb(theme::TEXT_BRIGHT))
+                                    .child(row.manifest.name.clone()),
+                            )
+                            .children(origin_chip)
+                            .children(version_chip)
+                            .children(
+                                row.attention
+                                    .is_some()
+                                    .then(|| theme::chip(t!("mods.row.attention"), Tone::Warn)),
+                            )
+                            .children(
+                                (conflict_count > 0)
+                                    .then(|| theme::chip(t!("mods.row.conflicts", count = conflict_count), Tone::Warn)),
+                            ),
+                    )
+                    .child(theme::muted(format!("{summary} \u{2192} {target_text}")).text_size(px(12.))),
+            )
             .child(
                 button(
                     ("mod-remove", index),
@@ -441,6 +519,11 @@ impl ModsTab {
             .px(gpui::px(18.))
             .py(gpui::px(12.))
             .when(!enabled || !is_active, |item| item.opacity(0.6))
+            .when(row.attention.is_some(), |item| {
+                item.bg(theme::alpha(theme::ACCENT_GOLD, 0.05))
+                    .border_l_2()
+                    .border_color(gpui::rgb(theme::ACCENT_GOLD))
+            })
             .when(self.highlight.as_ref() == Some(&id), |item| {
                 item.bg(gpui::rgb(theme::BG_PANEL_LIGHT))
             })
@@ -637,7 +720,7 @@ impl Render for ModsTab {
             .child(
                 button(
                     "mod-add-archive",
-                    ButtonKind::Secondary,
+                    ButtonKind::Primary,
                     t!("mods.archive.add_button"),
                     locked,
                 )
@@ -660,13 +743,6 @@ impl Render for ModsTab {
                     b.on_click(cx.listener(|this, _, _, cx| this.identify_with_nexus(cx)))
                 })
             }))
-            .child(toggles::install_choice(
-                "mod-add-enable-on-install",
-                self.enables_on_install(),
-                toggles::install_label(),
-                ModsTab::set_enable_on_install,
-                cx,
-            ))
             .children(self.running.then(|| theme::muted(t!("library.detail.mods.running"))));
 
         let list = match &self.loaded {
@@ -674,13 +750,26 @@ impl Render for ModsTab {
             Some(loaded) if loaded.rows.is_empty() => theme::muted(t!("library.detail.mods.none")),
             Some(loaded) => {
                 let count = loaded.rows.len();
-                theme::card().children(
-                    loaded
-                        .rows
-                        .iter()
-                        .enumerate()
-                        .map(|(index, row)| self.mod_row(index, row, index + 1 == count, locked, cx)),
-                )
+                theme::card()
+                    .child(
+                        div()
+                            .px(px(18.))
+                            .py(px(8.))
+                            .border_b_1()
+                            .border_color(gpui::rgb(theme::LINE))
+                            .bg(gpui::rgb(theme::BG_DEEP))
+                            .text_size(px(10.5))
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .text_color(gpui::rgb(theme::TEXT_MUTED))
+                            .child(t!("mods.order.later_wins").to_uppercase()),
+                    )
+                    .children(
+                        loaded
+                            .rows
+                            .iter()
+                            .enumerate()
+                            .map(|(index, row)| self.mod_row(index, row, index + 1 == count, locked, cx)),
+                    )
             }
         };
 
@@ -719,29 +808,52 @@ impl Render for ModsTab {
             .children(self.move_confirmation(cx))
             .children(self.enable_all_confirmation(cx))
             .child(list)
-            .child(theme::muted(t!("mods.order.later_wins")))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .h(px(54.))
+                    .px_4()
+                    .rounded(px(theme::RADIUS_LG))
+                    .border_1()
+                    .border_dashed()
+                    .border_color(gpui::rgb(theme::ACCENT_BLUE_DIM))
+                    .child(theme::muted(t!("mods.archive.note")).text_size(px(12.5))),
+            )
+            .child(
+                theme::muted(if self.copies_into_install() {
+                    t!("mods.steam.note")
+                } else {
+                    t!("library.detail.mods.note")
+                })
+                .text_size(px(12.)),
+            )
             .children(written);
 
         let is_installed = self.search.section() == search::Section::Installed;
         Self::drop_zone(div(), cx)
             .relative()
+            .when(self.batch.is_some(), |tab| tab.min_h(px(BATCH_MIN_HEIGHT)))
             .flex()
             .flex_col()
             .gap_3()
-            .child(self.section_nav(cx))
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .justify_between()
+                    .gap_3()
+                    .child(self.section_nav(cx))
+                    .when(is_installed, |bar| bar.child(actions)),
+            )
             .children(self.notice.as_ref().map(theme::muted))
             .children(self.error.as_ref().map(theme::error))
             .children(self.provider_section(locked, cx))
             .when(is_installed, |tab| {
                 tab.children(self.switch_panel(locked, cx))
                     .children(self.steam_panel(locked, cx))
-                    .child(theme::muted(if self.copies_into_install() {
-                        t!("mods.steam.note")
-                    } else {
-                        t!("library.detail.mods.note")
-                    }))
-                    .child(theme::muted(t!("mods.archive.note")))
-                    .child(actions)
                     .child(mod_list)
             })
             .children(self.batch_panel(&self.target.title, cx))

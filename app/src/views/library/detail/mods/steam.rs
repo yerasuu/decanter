@@ -105,26 +105,48 @@ impl ModsTab {
                 .child(theme::mono().child(options))
         });
         let can_reapply = !matches!(applied, Applied::Waiting);
+        let is_trouble = match applied {
+            Applied::Failed(_) => true,
+            Applied::Done(done) => done.other_account.is_some() || done.changed > 0 || done.skipped > 0,
+            Applied::Waiting => false,
+        };
+        let tint = if is_trouble {
+            theme::ACCENT_GOLD
+        } else {
+            theme::STATUS_OK
+        };
         Some(
-            theme::card()
-                .gap_2()
-                .px(px(18.))
-                .py(px(14.))
-                .children(lines)
-                .children(dll)
-                .when(can_reapply, |card| {
-                    card.child(
-                        div().flex().child(
-                            button(
-                                "mods-steam-reapply",
-                                ButtonKind::Secondary,
-                                t!("mods.steam.reapply"),
-                                locked,
+            div()
+                .flex()
+                .flex_col()
+                .gap_1()
+                .px(px(16.))
+                .py(px(10.))
+                .rounded(px(theme::RADIUS_LG))
+                .bg(theme::alpha(tint, 0.08))
+                .border_1()
+                .border_color(theme::alpha(tint, 0.35))
+                .child(
+                    div()
+                        .flex()
+                        .flex_wrap()
+                        .items_center()
+                        .gap_3()
+                        .child(div().flex_none().size(px(8.)).rounded_full().bg(gpui::rgb(tint)))
+                        .child(div().flex().flex_col().flex_1().min_w_0().children(lines))
+                        .when(can_reapply, |bar| {
+                            bar.child(
+                                button(
+                                    "mods-steam-reapply",
+                                    ButtonKind::Secondary,
+                                    t!("mods.steam.reapply"),
+                                    locked,
+                                )
+                                .when(!locked, |b| b.on_click(cx.listener(|this, _, _, cx| this.reapply(cx)))),
                             )
-                            .when(!locked, |b| b.on_click(cx.listener(|this, _, _, cx| this.reapply(cx)))),
-                        ),
-                    )
-                }),
+                        }),
+                )
+                .children(dll),
         )
     }
 
