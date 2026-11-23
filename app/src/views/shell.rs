@@ -731,6 +731,7 @@ impl Render for Shell {
             .flex()
             .flex_col()
             .on_drag_move::<ExternalPaths>(cx.listener(|this, _, _, cx| {
+                cx.set_global(dropped::DropZone::Library);
                 if !this.drop_hover {
                     this.drop_hover = true;
                     cx.notify();
@@ -759,6 +760,8 @@ impl Render for Shell {
             .when(self.drop_hover && cx.has_active_drag(), |shell| {
                 shell.child(dropped::highlight(if self.page == Page::Raven {
                     t!("raven.programs.drop_hover")
+                } else if dropped::DropZone::current(cx) == dropped::DropZone::Mods {
+                    t!("mods.drop.hint")
                 } else {
                     t!("external.drop.hint")
                 }))

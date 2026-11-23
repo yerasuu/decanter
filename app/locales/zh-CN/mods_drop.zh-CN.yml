@@ -1,3 +1,4 @@
 mods.archive.compact: '%{file}：%{files} 个文件，解压后 %{size}'
 mods.archive.options: '选项'
 mods.archive.options_reason: 'Decanter 无法判断这些文件应放入哪个文件夹，请选择放到哪里。'
+mods.drop.hint: '拖入文件夹或 zip、7z、rar 文件，将其添加为此游戏的 Mod'

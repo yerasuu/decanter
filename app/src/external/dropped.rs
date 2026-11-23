@@ -97,6 +97,9 @@ pub fn undo(profile_id: &str, ids: &[String]) {
 /// What [`probe::probe`] finds at `path`, if it is a program this build
 /// can run.
 fn runnable(path: &Path) -> Result<Found, Text> {
+    if is_mod_archive(path) {
+        return Err(Text::new("external.drop.refused.mod_archive"));
+    }
     match probe::probe(path) {
         Ok(found) if runs_here(found.kind) => Ok(found),
         Ok(_) => {
@@ -108,6 +111,18 @@ fn runnable(path: &Path) -> Result<Found, Text> {
             Err(localized(&refusal))
         }
     }
+}
+
+/// An archive of the kinds the Mods tab reads: dropped on the library it is a mod, not a game, and
+/// the tab it belongs in needs a game open.
+fn is_mod_archive(path: &Path) -> bool {
+    path.extension()
+        .and_then(|extension| extension.to_str())
+        .is_some_and(|extension| {
+            ["zip", "7z", "rar"]
+                .iter()
+                .any(|kind| extension.eq_ignore_ascii_case(kind))
+        })
 }
 
 /// Whether a program built for `kind` runs from this build: Windows ones

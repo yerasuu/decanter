@@ -142,3 +142,4 @@ external.drop.close: "关闭"
 external.games.steam.add_entry: '通过 Steam 添加'
 external.games.steam.add_entry_hint: 'Steam 使用其自己的 Proton 和设置启动游戏；游戏时间仍会在此处统计。'
 external.games.steam.add_executable: '通过可执行文件添加'
+external.drop.refused.mod_archive: '这是 Mod，不是游戏：请打开某个游戏的 Mod 标签页并拖到那里'

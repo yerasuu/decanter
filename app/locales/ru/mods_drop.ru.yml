@@ -1,3 +1,4 @@
 mods.archive.compact: '%{file}: файлов — %{files}, после распаковки %{size}'
 mods.archive.options: 'Параметры'
 mods.archive.options_reason: 'Decanter не может определить, в какую папку класть эти файлы: выбери, куда их положить.'
+mods.drop.hint: 'Перетащи папки или файлы zip, 7z или rar, чтобы добавить их как моды этой игры'

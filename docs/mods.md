@@ -19,6 +19,10 @@ the Mods tab of the game's detail view is `app/src/views/library/detail/mods/`.
   into the install folder holding the most files of the same extensions when the game's root holds fewer of them
   (`preselect_by_kind`; Horizon Zero Dawn's `Packed_DX12`). Nothing is written before *Añadir*; the
   same archive added twice points at the mod it already is.
+- Files dropped over the Mods tab (any of its sections) are mods of that game and nothing else; elsewhere in the window
+  they are programs for the library (external games). While files are dragged the window's highlight says which one
+  a drop would be (`views::dropped::DropZone`, set by the window on every move and then by the tab when the pointer is
+  inside it), and a zip, 7z or RAR dropped outside the tab is refused with a line saying to open a game's Mods tab.
 - The checkbox turns a mod on or off for this account. Each mod keeps its slot in the load order on or off (a
   disabled mod stays in the list, greyed, with its number, and turning it on again puts it back there); a mod new
   to the account goes last and wins a file over the ones already on. ↑ and ↓, or dragging a row's handle onto

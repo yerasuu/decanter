@@ -142,3 +142,4 @@ external.drop.close: Chiudi
 external.games.steam.add_entry: 'Aggiungi tramite Steam'
 external.games.steam.add_entry_hint: 'Steam avvia il gioco con il proprio Proton e le proprie impostazioni; il tempo di gioco viene comunque contato qui.'
 external.games.steam.add_executable: 'Aggiungi tramite eseguibile'
+external.drop.refused.mod_archive: 'è una mod, non un gioco: apri la scheda Mod di un gioco e rilascialo lì'

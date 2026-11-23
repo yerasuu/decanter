@@ -1,3 +1,4 @@
 mods.archive.compact: '%{file}: %{files} arquivos, %{size} depois de extraídos'
 mods.archive.options: 'Opções'
 mods.archive.options_reason: 'O Decanter não sabe em qual pasta estes arquivos devem ficar: escolha para onde vão.'
+mods.drop.hint: 'Solte pastas ou arquivos zip, 7z ou rar para adicioná-los como mods deste jogo'

@@ -142,3 +142,4 @@ external.drop.close: "閉じる"
 external.games.steam.add_entry: 'Steam 経由で追加'
 external.games.steam.add_entry_hint: 'Steam が独自の Proton と設定でゲームを起動します。プレイ時間はここで記録されます。'
 external.games.steam.add_executable: '実行ファイルで追加'
+external.drop.refused.mod_archive: 'これは Mod でありゲームではありません。ゲームの Mod タブを開いてそこにドロップしてください'

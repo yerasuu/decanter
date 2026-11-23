@@ -500,6 +500,18 @@ impl ModsTab {
             .children(self.nexus_origin_block(index, &row.manifest.id, row.manifest.origin.as_ref(), locked, cx))
     }
 
+    /// Makes `tab` where mods are dropped: files let go over it are mods of this game, never programs
+    /// for the library, which the window's highlight says while they are dragged over it.
+    fn drop_zone(tab: gpui::Div, cx: &Context<Self>) -> gpui::Div {
+        tab.on_drag_move::<ExternalPaths>(|event, _, cx| {
+            if event.bounds.contains(&event.event.position) {
+                cx.set_global(crate::views::dropped::DropZone::Mods);
+            }
+        })
+        .on_drop(cx.listener(|this, paths: &ExternalPaths, _, cx| this.dropped(paths, cx)))
+        .drag_over::<ExternalPaths>(|style, _, _, _| style.bg(gpui::rgb(theme::BG_PANEL_LIGHT)))
+    }
+
     fn confirmation(&self, cx: &Context<Self>) -> Option<impl IntoElement> {
         let id = self.confirm_remove.clone()?;
         let row = self.loaded.as_ref()?.rows.iter().find(|row| row.manifest.id == id)?;
@@ -646,7 +658,7 @@ impl Render for ModsTab {
         }
         let locked = self.is_locked();
         if self.search.section() == search::Section::Packs {
-            return div()
+            return Self::drop_zone(div(), cx)
                 .flex()
                 .flex_col()
                 .gap_3()
@@ -754,12 +766,10 @@ impl Render for ModsTab {
             .children(written);
 
         let is_installed = self.search.section() == search::Section::Installed;
-        div()
+        Self::drop_zone(div(), cx)
             .flex()
             .flex_col()
             .gap_3()
-            .on_drop(cx.listener(|this, paths: &ExternalPaths, _, cx| this.dropped(paths, cx)))
-            .drag_over::<ExternalPaths>(|style, _, _, _| style.bg(gpui::rgb(theme::BG_PANEL_LIGHT)))
             .child(self.section_nav(cx))
             .children(self.notice.as_ref().map(theme::muted))
             .children(self.error.as_ref().map(theme::error))

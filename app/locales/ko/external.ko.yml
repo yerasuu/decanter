@@ -142,3 +142,4 @@ external.drop.close: 닫기
 external.games.steam.add_entry: 'Steam을 통해 추가'
 external.games.steam.add_entry_hint: 'Steam이 자체 Proton과 설정으로 게임을 시작하며, 플레이 시간은 여기에서 계속 집계됩니다.'
 external.games.steam.add_executable: '실행 파일로 추가'
+external.drop.refused.mod_archive: '게임이 아니라 모드입니다. 게임의 모드 탭을 열고 거기에 놓으세요'

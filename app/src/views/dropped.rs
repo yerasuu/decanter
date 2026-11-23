@@ -2,7 +2,7 @@
 //! are dragged over it, and the notice saying what the drop added, with
 //! «Editar» and «Deshacer».
 
-use gpui::{App, Div, FontWeight, SharedString, Stateful, div, prelude::*, px, rgb};
+use gpui::{App, Div, FontWeight, Global, SharedString, Stateful, div, prelude::*, px, rgb};
 use rust_i18n::t;
 
 use crate::external::dropped::Outcome;
@@ -10,6 +10,24 @@ use crate::i18n::Text;
 use crate::state::AppState;
 use crate::theme;
 use crate::widgets::{ButtonKind, button, tooltip};
+
+/// Where files dragged over the window would land. The window's handler sets [`Self::Library`] on every move
+/// and, since a drag move reaches outer elements before inner ones, a mods tab under the pointer then
+/// sets [`Self::Mods`], so the highlight says which of the two a drop would be.
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub enum DropZone {
+    #[default]
+    Library,
+    Mods,
+}
+
+impl Global for DropZone {}
+
+impl DropZone {
+    pub fn current(cx: &App) -> Self {
+        cx.try_global::<Self>().copied().unwrap_or_default()
+    }
+}
 
 /// One drop's notice, kept until it is closed, undone or replaced by the
 /// next drop.
