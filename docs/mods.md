@@ -9,16 +9,20 @@ the Mods tab of the game's detail view is `app/src/views/library/detail/mods/`.
 - The game's detail view → Mods → *Añadir carpeta de mod...*: pick a folder laid out like the game's own folder (its files go
   to the same relative paths). The folder is copied in and never changed; the mod is turned on for the account
   that added it.
-- *Añadir archivo comprimido...* (or an archive dropped on the tab): a zip, 7z or RAR (4 or 5). It is hashed and every entry
-  checked first, with a progress line and *Cancelar*; then a compact preview shows the file name, file count and size, the game's files it replaces and whether
-  it carries an installer (FOMOD or setup program), which is never run, plus *Activar al instalar*. The name
-  (the archive's file stem, editable) and where its files go (the game's folder or one of its folders,
-  preselected from the archive's top level; a single wrapping folder that matches nothing of the game is left
-  out) sit behind *Opciones*, closed unless the top level does not single out a folder, which opens it with a line
-  saying why. An archive of nothing but loose files that names nothing of the game (`Patch_x.bin`) is preselected
+- *Añadir archivo comprimido...* and *Añadir carpeta de mod...* take several items at once, and so does a drop on the
+  tab: everything picked or dropped opens one dialog listing every item (`mods/batch.rs`), which another drop adds
+  to while it is open. Each archive (zip, 7z or RAR 4 or 5) is hashed and every entry checked in turn, each row showing
+  its progress; a row then shows its format, file count and size, the game's files it replaces, whether it carries an
+  installer (FOMOD or setup program, never run), a duplicate of a mod the game has, and where its files go (a
+  selector: the game's folder or one of its folders, preselected from the archive's top level; a single wrapping
+  folder that matches nothing of the game is left out). Clicking a row opens its name (the archive's file stem, editable).
+  A row whose top level does not single out a folder starts unchecked with *Elige carpeta* until one is chosen, and a
+  duplicate can't be checked. *Añadir (N)* extracts the checked rows one after the other in list order (later wins a
+  file), what failed stays listed with its reason, and *Cancelar* closes the dialog (while adding it stops the mod being
+  extracted and leaves the rest). *Activar al instalar* sits in its footer. An archive of nothing but loose files that
+  names nothing of the game (`Patch_x.bin`) is preselected
   into the install folder holding the most files of the same extensions when the game's root holds fewer of them
-  (`preselect_by_kind`; Horizon Zero Dawn's `Packed_DX12`). Nothing is written before *Añadir*; the
-  same archive added twice points at the mod it already is.
+  (`preselect_by_kind`; Horizon Zero Dawn's `Packed_DX12`). Nothing is written before *Añadir*.
 - Files dropped over the Mods tab (any of its sections) are mods of that game and nothing else; elsewhere in the window
   they are programs for the library (external games). While files are dragged the window's highlight says which one
   a drop would be (`views::dropped::DropZone`, set by the window on every move and then by the tab when the pointer is

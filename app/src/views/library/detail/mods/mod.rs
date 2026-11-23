@@ -6,8 +6,8 @@
 //! on another selection or an uninstall; dropping it stops what it still reads, extracts or
 //! downloads, since nothing would be left to show the outcome.
 
-mod archive;
 mod attention;
+mod batch;
 mod credits;
 mod dll;
 mod modio;
@@ -20,21 +20,19 @@ mod steam;
 mod thunderstore;
 mod toggles;
 
-use std::collections::{HashMap, HashSet, VecDeque};
-use std::path::PathBuf;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 use decanter_core::Game;
 use decanter_mods::{EffectiveOverride, GameMods, ModConflicts, ModId, ModManifest, ModPath};
-use gpui::{Context, Div, Entity, ExternalPaths, SharedString, Window, div, prelude::*, px};
+use gpui::{Context, Div, ExternalPaths, SharedString, Window, div, prelude::*, px};
 use rust_i18n::t;
 
 use crate::i18n::Text;
 use crate::state::AppState;
 use crate::theme;
-use crate::widgets::input::TextInput;
 use crate::widgets::{ButtonKind, button, checkbox, confirm_panel};
-use archive::Importing;
+use batch::Batch;
 use nexus::Browser as NexusBrowser;
 use order::PendingMove;
 use thunderstore::{Browser, UpdateCheck};
@@ -106,13 +104,8 @@ pub(super) struct ModsTab {
     /// Whether a mod installed from here starts on; `None` until the set file is first read, so a
     /// reload never undoes a choice still being written.
     enable_on_install: Option<bool>,
-    /// An archive being read, previewed or extracted.
-    importing: Option<Importing>,
-    /// What was picked or dropped beyond the item being added, in order. An archive waits for the
-    /// previous one's preview to be answered, so each still gets its own check.
-    queue: VecDeque<PathBuf>,
-    /// The previewed archive's mod name, editable before adding.
-    name_input: Entity<TextInput>,
+    /// The folders and archives picked or dropped, listed together until they are added or dismissed.
+    batch: Option<Batch>,
     /// A plain line about the last action, such as a cancelled import.
     notice: Option<Text>,
     /// Per mod, the files that are no longer what was imported, once checked.
@@ -141,7 +134,6 @@ pub(super) struct ModsTab {
 
 impl ModsTab {
     pub(super) fn new(game: &Game, cx: &mut Context<Self>) -> Self {
-        let name_input = cx.new(|cx| TextInput::new(Text::new("mods.archive.name"), cx));
         let background = AppState::get(cx).background.clone();
         let listed_running = background.read(cx).running.contains(&game.id);
         // Play sits right above the tab, so the lock has to follow a launch and an exit, after
@@ -173,9 +165,7 @@ impl ModsTab {
             confirm_enable_all: None,
             highlight: None,
             enable_on_install: None,
-            importing: None,
-            queue: VecDeque::new(),
-            name_input,
+            batch: None,
             notice: None,
             verified: HashMap::new(),
             thunderstore: None,
@@ -194,9 +184,8 @@ impl ModsTab {
     }
 
     fn stop_work(&mut self) {
-        self.queue.clear();
-        if let Some(importing) = self.importing.take() {
-            importing.cancel();
+        if let Some(batch) = self.batch.take() {
+            batch.cancel();
         }
         if let Some(browser) = self.thunderstore.take() {
             browser.discard();
@@ -251,7 +240,6 @@ impl ModsTab {
                     }
                 }
                 cx.notify();
-                this.next_queued(cx);
             });
         })
         .detach();
@@ -316,19 +304,11 @@ impl ModsTab {
         .detach();
     }
 
-    fn add_folder(&mut self, source: PathBuf, cx: &mut Context<Self>) {
-        tracing::info!(path = %source.display(), "mod folder picked");
-        let enabled = self.enables_on_install();
-        self.run(
-            Text::new("library.detail.mods.adding"),
-            move |mods, account| mods.import_folder(&source, account, enabled).map(|_| ()),
-            cx,
-        );
-    }
-
-    /// Folders dropped on the tab are added as loose files, anything else read as an archive.
+    /// Anything dropped on the tab joins the list of mods being added, opening it if it was not;
+    /// folders are loose files, the rest is read as archives.
     fn dropped(&mut self, paths: &ExternalPaths, cx: &mut Context<Self>) {
-        if self.is_locked() {
+        let is_listing = self.batch.is_some() && !self.running;
+        if self.is_locked() && !is_listing {
             tracing::info!("drop on the mods tab ignored, it is busy or the game runs");
             return;
         }
@@ -336,34 +316,12 @@ impl ModsTab {
         self.add_paths(paths.paths().to_vec(), cx);
     }
 
-    /// Adds `paths` one after the other: each folder at once, each archive once its preview is
-    /// answered.
-    pub(super) fn add_paths(&mut self, paths: Vec<PathBuf>, cx: &mut Context<Self>) {
-        tracing::info!(count = paths.len(), "mods picked to add");
-        self.queue.extend(paths);
-        self.next_queued(cx);
-    }
-
-    pub(super) fn next_queued(&mut self, cx: &mut Context<Self>) {
-        if self.is_locked() {
-            return;
-        }
-        let Some(path) = self.queue.pop_front() else {
-            return;
-        };
-        if path.is_dir() {
-            self.add_folder(path, cx);
-        } else {
-            self.read_archive(path, cx);
-        }
-    }
-
     fn is_locked(&self) -> bool {
         self.running
             || self.busy.is_some()
             || self.confirm_move.is_some()
             || self.confirm_enable_all.is_some()
-            || self.importing.is_some()
+            || self.batch.is_some()
             || self.thunderstore.as_ref().is_some_and(Browser::is_busy)
             || self.modio.as_ref().is_some_and(modio::Browser::is_busy)
             || self.nexus.as_ref().is_some_and(NexusBrowser::is_busy)
@@ -747,7 +705,6 @@ impl Render for ModsTab {
                 ))
             });
 
-        let archive = self.archive_panel(cx);
         let column = || {
             div()
                 .flex()
@@ -767,6 +724,7 @@ impl Render for ModsTab {
 
         let is_installed = self.search.section() == search::Section::Installed;
         Self::drop_zone(div(), cx)
+            .relative()
             .flex()
             .flex_col()
             .gap_3()
@@ -784,17 +742,8 @@ impl Render for ModsTab {
                     }))
                     .child(theme::muted(t!("mods.archive.note")))
                     .child(actions)
-                    // The list leads and the open archive sits beside it while both fit at
-                    // `COLUMN_MIN`, wrapping below it at full width otherwise.
-                    .child(
-                        div()
-                            .flex()
-                            .flex_wrap()
-                            .items_start()
-                            .gap_6()
-                            .child(mod_list)
-                            .children(archive.map(|panel| column().child(panel))),
-                    )
+                    .child(mod_list)
             })
+            .children(self.batch_panel(&self.target.title, cx))
     }
 }
