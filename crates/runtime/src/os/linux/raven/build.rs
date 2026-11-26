@@ -55,7 +55,8 @@ const COMPILE: &str = "set -e; components=$PWD/components; \
      python3 scripts/provision-roots.py --output \"$components/roots\"; \
      text=$components/text; python3 scripts/provision-text.py --fonts-only --output \"$text\"; \
      mkdir -p \"$text/cpu-fonts\"; \
-     skia=$(python3 -I -c 'import runpy, sys; script = runpy.run_path(sys.argv[1]); \
+     skia=$(python3 -I -c 'import os, runpy, sys; sys.path.insert(0, os.path.dirname(sys.argv[1])); \
+     script = runpy.run_path(sys.argv[1]); \
      open(sys.argv[2], \"w\").write(script[\"SKIA_ARGUMENTS\"]); \
      print(script[\"SKIA_REPOSITORY\"], script[\"SKIA_COMMIT\"])' scripts/provision-text.py \
      \"$text/cpu-fonts/args.gn\"); \

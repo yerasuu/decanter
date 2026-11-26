@@ -21,15 +21,16 @@ Microsoft's root certificates accepts Microsoft's PKI Services Relying Party Agr
 
 1. records the confirmation (`runner::confirm`), which the build requires;
 2. clones `github.com/mirkobrombin/raven` shallow at the pinned commit (`RAVEN_COMMIT` in
-   `crates/runtime/src/runner.rs`, 82f124e2fbeab6a5fa3050df13160d12aec38ec1, Raven's `main` on 2026-11-12,
-   decision #1655) and checks that the checked-out commit is that one;
+   `crates/runtime/src/runner.rs`, db2fa95c93871cd2f0d48fc541997c7593f50d82, Raven's `main` on 2026-11-26,
+   decisions #1655 and #1745) and checks that the checked-out commit is that one;
 3. applies decanter's patch to Raven's sources (`git apply`, see [Patches](#patches)), only at that commit, and
    fails the build if it does not apply;
 4. enters Raven's own nix environment (`crates/runtime/src/os/linux/raven/raven.nix`, through `decanter-nix`:
    the host's tools when they cover it, else the system's nix, else nix-portable): CMake, Ninja, Python 3,
    the host gcc and g++ (pinned in `CC`/`CXX`, since the MinGW compiler's setup hook would otherwise take
    them), pkg-config, libffi, Wayland and wayland-protocols, xkbcommon, pixman, FreeType, libpng, OpenSSL and
-   the MinGW compilers for both widths, `x86_64-w64-mingw32-gcc` and `i686-w64-mingw32-gcc` (with their
+   Cargo and rustc (since db2fa95c93 CMake requires `cargo`, for `native/peparse` and `native/waits`, which have no
+   dependencies, so nothing is downloaded), the MinGW compilers for both widths, `x86_64-w64-mingw32-gcc` and `i686-w64-mingw32-gcc` (with their
    `windres`, `nm` and `dlltool`), and for the installer components GNU Bison (only `provision-installer.py`'s
    tool check asks for it), GNU patch and `widl`. nixpkgs has `widl` only inside Wine (1.6 GiB with its
    closure), so the recipe builds it from `mingw-w64-tools/widl` of the mingw-w64 14.0.0 release its MinGW
@@ -231,6 +232,12 @@ Everything is inside the active library (docs/data-in-library.md):
 | `<library>/decanter/runners/raven/prefixes/<id>/` | Each program's Raven prefix |
 
 ## What runs and what does not yet
+
+At db2fa95c93 (2026-11-26, task #1746), from an empty checkout with decanter's recipe and `x86-crt.patch` (it still
+applies cleanly): the provisioning, then Skia, configure and 348 Ninja steps, 7 min in all, `native/raven` now a
+944 KB launcher beside `raven-runtime`. A console program (`printf` with `%zu`, `fprintf(stderr)`, `malloc`/`free`,
+exit status 7), built for x86_64 and i686 against `msvcrt` and against `ucrtbase`, prints all its output and exits 7 in
+all four. The measurements below are those of 82f124e2fb.
 
 Measured on 2026-11-12 with decanter's build steps at 82f124e2fb (a scratch build outside the library), console
 programs only, no window, compiled with nixpkgs' MinGW GCC 16.2.0 and run with the command above:

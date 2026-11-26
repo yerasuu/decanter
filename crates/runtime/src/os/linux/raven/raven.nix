@@ -6,8 +6,10 @@
 # libffi wayland-client is not found and the Wayland desktop is left out
 # without an error. OpenSSL is optional to Raven's CMake, but its crypt
 # functions include it unconditionally since 3179949f14, so without it the
-# runtime does not compile. `checkout` is unused: it is taken so every
-# environment is entered with the same arguments.
+# runtime does not compile. cargo builds the Rust static libraries (the PE
+# reader and the kernel-object waits) since db2fa95c93; they have no
+# dependencies, so nothing is downloaded. `checkout` is unused: it is taken so
+# every environment is entered with the same arguments.
 { checkout }:
 let
   pkgs = import ./pkgs.nix;
@@ -41,7 +43,7 @@ pkgs.mkShell {
   # rather than the binary Skia's fetch-gn downloads without a check.
   packages = with pkgs; [
     gcc cmake ninja (python3.withPackages (python: [ python.fonttools ])) pkg-config bison gnupatch widl
-    clang gn
+    clang gn cargo rustc
     libffi wayland wayland-protocols wayland-scanner libxkbcommon pixman freetype libpng openssl
     pkgsCross.mingw-msvcrt-x86_64.buildPackages.gcc pkgsCross.mingw32.buildPackages.gcc
   ];
