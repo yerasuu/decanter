@@ -6,12 +6,11 @@
 
 use std::io;
 use std::path::Path;
-use std::time::Duration;
 
 use decanter_core::capabilities::Feature;
 use decanter_core::platform;
-pub(crate) use decanter_runtime::download::hex_digest;
 use decanter_runtime::download::{self as fetched, Expected};
+pub(crate) use decanter_runtime::download::{checksum_of, hex_digest};
 use sha2::{Digest as _, Sha256};
 
 use crate::port::Port;
@@ -72,42 +71,13 @@ pub(crate) async fn fetch_small(
         };
     }
     // Bounded, since every preparation of the port on Release waits on it.
-    let client = match reqwest::Client::builder()
-        .timeout(Duration::from_secs(20))
-        .redirect(redirect)
-        .build()
-    {
-        Ok(client) => client,
-        Err(err) => return Err(err.into()),
-    };
-    let response = match client.get(url).send().await {
-        Ok(response) if response.status() == reqwest::StatusCode::NOT_FOUND => return Ok(None),
-        Ok(response) => response.error_for_status(),
-        Err(err) => Err(err),
-    };
-    let bytes = match response {
-        Ok(response) => response.bytes().await,
-        Err(err) => Err(err),
-    };
-    match bytes {
-        Ok(bytes) if bytes.len() > cap => Err(Error::TooLarge(bytes.len() as u64)),
-        Ok(bytes) => Ok(Some(bytes.to_vec())),
-        Err(err) => Err(err.into()),
-    }
-}
-
-/// The SHA-256 a `sha256sum` line gives for `asset`: `<sha256>  <asset>`, nothing else.
-pub(crate) fn checksum_of(text: &str, asset: &str) -> Option<String> {
-    let mut parts = text.split_whitespace();
-    match (parts.next(), parts.next(), parts.next()) {
-        (Some(sum), Some(name), None)
-            if sum.len() == 64
-                && sum.bytes().all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
-                && name.strip_prefix('*').unwrap_or(name) == asset =>
-        {
-            Some(sum.to_owned())
-        }
-        _ => None,
+    match fetched::fetch_small(url, cap, redirect).await {
+        Ok(bytes) => Ok(bytes),
+        Err(fetched::Error::Request(err)) => Err(Error::Download(err)),
+        Err(fetched::Error::TooLarge { found, .. }) => Err(Error::TooLarge(found)),
+        Err(fetched::Error::Size { expected, found }) => Err(Error::Size { expected, found }),
+        Err(fetched::Error::Checksum) => Err(Error::Checksum),
+        Err(fetched::Error::Io(err)) => Err(Error::Io(err)),
     }
 }
 

@@ -1,6 +1,6 @@
 raven.experimental: Experimental
-raven.description: 'Raven is an early-stage Windows runtime for Linux (useraven.org). decanter builds it in your library from a pinned commit, or from the newest commit of its branch when you ask for it, and uses it for the Windows programs you add here. Many programs do not start yet: for now it is here to try it out.'
-raven.license: Raven is free software (GPL-3.0 or later). It does not ship with decanter; its code is downloaded from GitHub when it is built.
+raven.description: "Raven is an early-stage Windows runtime for Linux (useraven.org). decanter downloads the nightly its project publishes, or builds it in your library from a pinned commit or from the newest commit of its branch, as the channel you choose below says, and uses it for the Windows programs you add here. Many programs do not start yet: for now it is here to try it out."
+raven.license: "Raven is free software (GPL-3.0 or later). It does not ship with decanter: it is downloaded from its project on GitHub, either the nightly that project publishes next to its source code, or its code to build it here."
 raven.build.title: Build
 raven.build.absent: Raven is not built.
 raven.build.built: 'Runs at commit %{commit} · %{size}'
@@ -72,3 +72,27 @@ raven.confirm_delete.title: Delete this build?
 raven.confirm_delete.body: 'The build of commit %{commit} will be removed from your library. Building that commit again compiles it from scratch.'
 raven.confirm_delete.confirm: Delete build %{commit}
 raven.errors.use: 'Could not switch to that build: %{error}'
+raven.channel.title: "Raven channel"
+raven.channel.release.title: "Nightly"
+raven.channel.release.description: "The build Raven's project publishes every night from its main branch, downloaded ready to run (about 40 MB). Nothing is compiled here."
+raven.channel.testing.title: "Testing"
+raven.channel.testing.description: "Built in your library from the commit decanter pins, with decanter's fixes, or from the newest commit of its branch. Needs build tools and about 1.5 GB."
+raven.channel.save_error: "Could not save the channel: %{error}"
+raven.nightly.title: "Nightly"
+raven.nightly.absent: "Raven is not downloaded."
+raven.nightly.installed: "Nightly built from commit %{commit} · %{size}"
+raven.nightly.installed_measuring: "Nightly built from commit %{commit}"
+raven.nightly.download: "Download…"
+raven.nightly.update: "Update"
+raven.nightly.downloading: "Getting the nightly: %{stage}"
+raven.nightly.stage.downloading: "Downloading: %{received}"
+raven.nightly.stage.downloading_total: "Downloading: %{received} of %{total}"
+raven.nightly.stopped: "Download cancelled."
+raven.nightly.failed: "The download failed: %{error}"
+raven.nightly.confirm.title: "Download Raven?"
+raven.nightly.confirm.text: "decanter will download from GitHub the nightly that Raven's project publishes for Linux x86_64 (raven-nightly-linux-x86_64.tar.gz, about 40 MB, about 115 MB unpacked), check it against the SHA-256 the same release publishes in SHA256SUMS, and unpack it into your library as it is, without compiling anything or downloading build tools. It carries the components, fonts and root certificates it needs, so nothing is downloaded from Microsoft. Updating downloads the nightly again as it is published that day. It is third-party code that decanter does not review."
+raven.nightly.confirm.unstable: "The nightly is rebuilt every night from the newest code of Raven's main branch and has not been tried with decanter: it may be unstable, and a program that ran yesterday may not run today."
+raven.nightly.confirm.yes: "Download"
+raven.confirm_remove.nightly_body_size: "Raven's nightly will be removed from your library, freeing %{size}. Your Windows programs stay in the list; downloading Raven again gets the nightly published that day."
+raven.confirm_remove.nightly_body: "Raven's nightly will be removed from your library. Your Windows programs stay in the list; downloading Raven again gets the nightly published that day."
+raven.programs.needs_download: "Download Raven to run it."

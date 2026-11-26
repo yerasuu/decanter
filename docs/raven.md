@@ -13,7 +13,68 @@ The section exists only where `Feature::Raven` is offered: Linux on x86_64. The 
 decanter show no section (Windows runs Windows programs itself); the same runner interface answers
 `Status::Unsupported` there.
 
-## Building
+## Channels
+
+The section's «Canal de Raven» card chooses, per library, which Raven runs, as the PS section's Ajustes chooses
+psport's: setting `raven_channel` in the library's database (`release` or `testing`; absent is Release), read and
+written off the UI thread through `RavenChannel::active` and `RavenChannel::save` (`crates/runtime/src/runner.rs`).
+The runner interface (`status`, `confirm`, `prepare`, `update`, `remove`, `log_path`, `raven_launch`) answers for the
+active channel: «Eliminar» removes what that channel installed and leaves the other's files alone. The channel
+cannot be changed while a build, a download or a removal runs.
+
+- **Nightly (Release, the default).** The build Raven's own CI publishes, downloaded and run as it is published: no
+  compilation, no nix toolchain, no decanter patch ([Patches](#patches) apply only to Testing). See
+  [Nightly](#nightly-release).
+- **Pruebas (Testing).** Built in the library from `RAVEN_COMMIT` (or from the newest commit of its branch), with
+  decanter's patch, as described in [Building](#building-testing).
+
+## Nightly (Release)
+
+Raven's repository keeps a rolling prerelease under the tag `nightly`
+([releases](https://github.com/mirkobrombin/raven/releases/tag/nightly)), rebuilt from `main` every night and
+republished under the same tag; its body says "Built from main at <sha>". decanter takes two of its assets:
+
+| Asset | What |
+| --- | --- |
+| `raven-nightly-linux-x86_64.tar.gz` | The runtime for Linux x86_64, about 40 MB (113 MB unpacked, 385 files on 2026-11-26) |
+| `SHA256SUMS` | `sha256sum` lines for that tarball and for `raven-nightly-source.tar.gz`, the corresponding source, written as `./<asset>` |
+
+«Descargar…» first asks for confirmation (what is downloaded, from `github.com/mirkobrombin/raven`, its size, that
+nothing is compiled or fetched from Microsoft, and that the nightly is rebuilt every night and may be unstable).
+Release records no confirmation of its own: like any runner release, the download is from the project itself and is
+checked against the hash that release publishes. On «Descargar» (and on «Actualizar» once a nightly is there),
+`nightly::update` (`crates/runtime/src/os/linux/raven/nightly.rs`):
+
+1. takes the nightly folder's lock and removes what a download a crash cut short left (names starting with `.`);
+2. downloads `SHA256SUMS` anew (never cached, since every rebuild changes it; at most 64 KiB, redirects only to
+   GitHub's release storage over HTTPS) and takes the SHA-256 it lists for the tarball; a release without it, or
+   without that line, is an error shown in the section;
+3. if a revision already here came from a tarball with that SHA-256 (its `.decanter-downloaded` marker), downloads
+   nothing and keeps it;
+4. otherwise streams the tarball (capped at 512 MiB) and checks its SHA-256 against `SHA256SUMS` before anything is
+   unpacked; a mismatch is an error (the nightly may have been rebuilt between the two downloads);
+5. lists the tarball and refuses it unless every name is plain (no absolute path, no `.` or `..` component, no
+   control character or backslash) and it holds at most 4096 entries; extracts it with the host's `tar`
+   (`--no-same-owner`) into a staging folder, then walks what landed and refuses links that resolve outside it,
+   special files, and more than 1 GiB unpacked or a file above 256 MiB (`crates/runtime/src/os/linux/archive.rs`,
+   shared with GE-Proton's install);
+6. requires `runtime/raven`, reads the `revision` field of the top-level `BUILD-INFO.json` (at most 16 MiB) and holds
+   it to a full 40-character commit id, since it names the folder;
+7. writes `.decanter-downloaded` (the tarball's SHA-256) and moves the staging folder into place as
+   `<revision>/` with one rename, so a revision is there whole or not at all;
+8. only then removes the revision it replaces.
+
+Cancelling drops the download and removes its tarball and staging folder; the revision in use stays. The tarball is
+self-contained: `runtime/raven` (a launcher), `runtime/raven-runtime`, `runtime/raven-bootstrap`, the guest
+components and DLLs for both widths (`x86/`), Raven's full build's extras that decanter's own build does not make
+(`mscoree.dll`, ICU, `l_intl.nls`, the Direct3D DLLs with `LICENSES/DXVK.txt`), the fonts, `SOURCE.txt`,
+`LICENSES/`, `LICENSES.md` and `notices/`. `runtime/raven` (a 76 KB launcher) needs only the host's libc and
+libstdc++; `runtime/raven-runtime` links the host's system libraries (FreeType, zlib, libpng, pixman, Wayland,
+xkbcommon, xcb, Vulkan, EGL and GL), as `ldd` lists them for the nightly of 2026-11-26 (revision
+6eca23bd06). A program runs as in [Programs](#programs), with `runtime/raven` started directly: on 2026-11-26 that
+nightly ran a 64-bit console program (`printf`, `stderr`, exit status 7) with all its output and its exit status.
+
+## Building (Testing)
 
 «Construir…» first asks for confirmation, saying what is downloaded and how much it takes, and that downloading
 Microsoft's root certificates accepts Microsoft's PKI Services Relying Party Agreement, linked under the text (see
@@ -190,19 +251,24 @@ added as an external game of the library ([drop-executable.md](drop-executable.m
 «Ejecutar»/«Detener», «Quitar» (its manifest, its prefix and the `.apps`, `.layers` and `.snapshots` folders beside it) and «Registro», the log of its last run; a run
 that fails shows the end of its output under the program.
 
-A program runs through the launch interface's `raven` kind (`app/src/launch/raven.rs`): Raven, started from the
-toolchain that built it, as a Linux program whose session is named by the program's prefix, so Detener and
-closing decanter reach it like any other game. The command (`invocation` in
-`crates/runtime/src/os/linux/raven/mod.rs`) is the one Raven's README gives, checked against `native/main.cpp`
-at the pin, which reads the options in this order:
+A program runs through the launch interface's `raven` kind (`app/src/launch/raven.rs`): Raven, as a Linux
+program whose session is named by the program's prefix, so Detener and closing decanter reach it like any other
+game. On Release it is the nightly's `runtime/raven`, started directly; on Testing, the build's
+`build/native/raven`, started from the toolchain that built it. The command (`options` in
+`crates/runtime/src/os/linux/raven/mod.rs`, the same for both) is the one Raven's README gives, checked against
+`native/main.cpp` at the pin, which reads the options in this order:
 
 ```sh
-RAVEN_PREFIX=<prefix> raven --run-process --execution=native --timeout-ms=86400000 [--desktop=wayland] \
+RAVEN_WARM=0 RAVEN_PREFIX=<prefix> raven --run-process --execution=native --timeout-ms=86400000 [--desktop=wayland] \
     --stdio=inherit program.exe
 ```
 
 - `RAVEN_PREFIX` is the only way Raven is told its prefix (its `C:` drive, `registry.dat`, fonts); Raven creates
   it on the first run.
+- `RAVEN_WARM=0`: after a start Raven leaves a warm host listening for 10 s (`RAVEN_WARM_SECONDS`) so that the next
+  start of the same program is forked from it (54 ms instead of 1.4 s measured on the nightly). The host carries
+  `DECANTER_SESSION`, which `Prefix::wait_until_idle` waits on, so the program would show as running for about 10 s
+  after it exited. decanter turns it off.
 - `--timeout-ms`: without it Raven kills the program after 5 s (`native entry timed out`); 86400000 (24 h) is the
   longest it takes, and what it gives a console program started from a terminal.
 - `--stdio=inherit`: without a terminal Raven keeps a console program's output to itself and prints only
@@ -210,7 +276,7 @@ RAVEN_PREFIX=<prefix> raven --run-process --execution=native --timeout-ms=864000
   Raven's.
 - `--desktop=wayland` only when `WAYLAND_DISPLAY` is set; Raven connects to Wayland only once the program shows
   a window. The recipe builds no X11 desktop (no libxcb), so on X11 alone a window has nowhere to go and the log
-  says so.
+  says so. The nightly does have one (`--desktop=x11` in its usage), which decanter does not ask for yet.
 
 A failed run that ends on Raven's `missing PE module: X` or `unimplemented native API X` also says, in the
 player's language, which library or function stopped it.
@@ -221,6 +287,7 @@ Everything is inside the active library (docs/data-in-library.md):
 
 | Path | What |
 | --- | --- |
+| `<library>/decanter/runners/raven/nightly/<revision>/` | Release: the nightly built from that commit, as published (`runtime/raven`), with `.decanter-downloaded` (its tarball's SHA-256) once in place |
 | `<library>/decanter/runners/raven/<commit>/` | The checkout and its build tree (`build/native/raven`), with `.decanter-built` once finished |
 | `<library>/decanter/runners/raven/<commit>/components/` | The guest components the provisioning scripts compiled, copied by CMake beside `build/native/raven` |
 | `<library>/decanter/runners/raven/<commit>/components/roots/` | Microsoft's root certificates, copied by CMake into `build/native/roots/`, which `raven` reads when it checks a signature |
@@ -269,7 +336,7 @@ wide forms, but no `EnumFontsA`, and `GetTextFaceW` but no `GetTextFaceA`. The o
 stops at `EnumFontsA` for that reason, with or without Skia; it needs Raven to add the function (or a decanter
 patch). Likewise `PathRenameExtensionW`, which Adobe's installer calls, is not in `nt/shlwapi_api.cpp`.
 
-Still missing from decanter's build:
+Still missing from decanter's build (Testing; the nightly has them):
 
 - Direct3D through DXVK and vkd3d-proton (see
   [What is not built yet](#what-is-not-built-yet));
@@ -283,7 +350,8 @@ to load (`native/main.cpp`), so decanter passes none. Raven keeps two folders be
 
 decanter carries fixes to Raven's sources that Raven does not have yet, in
 `crates/runtime/src/os/linux/raven/patches/` (unified diffs against `RAVEN_COMMIT`, embedded in decanter). They are
-applied to the pinned commit only: a newer commit chosen in the section is built as Raven has it. A patch is dropped
+applied to the pinned commit only, on Testing: a newer commit chosen in the section is built as Raven has it, and the
+nightly (Release) runs as its project published it. A patch is dropped
 when the pin moves to a commit that has its fix, or rewritten if the pin moves and it no longer applies.
 
 `x86-crt.patch` changes Raven's C runtime component, `native/guest/raven-crt/ucrtbase.c` (`ucrtbase.dll` and the
@@ -306,9 +374,16 @@ does nothing), and output written without a `fflush` before `return` is there.
 
 ## Licence
 
-Raven is GPL-3.0-or-later. It is not part of decanter: its source is fetched from GitHub and built on the
-player's machine, and it runs as its own process; no Raven source or binary is in a decanter release
-([LICENSES.md](../LICENSES.md)). The guest components its provisioning compiles come from the same checkout,
+Raven is GPL-3.0-or-later. It is not part of decanter and runs as its own process; no Raven source or binary is in
+a decanter release ([LICENSES.md](../LICENSES.md)).
+
+On Release, the player's machine downloads the nightly from Raven's own GitHub release and nothing else: decanter
+does not redistribute it, host it or change it. The same release publishes the corresponding source beside the
+binary (`raven-nightly-source.tar.gz`, listed in its `SHA256SUMS`), and the tarball carries `SOURCE.txt` (naming
+that archive and the revision), `LICENSE`, `LICENSES/`, `LICENSES.md` and `notices/` for its guest components, which
+keep their recorded terms; decanter unpacks them with the rest.
+
+On Testing, its source is fetched from GitHub and built on the player's machine. The guest components its provisioning compiles come from the same checkout,
 from Raven's own sources under `native/guest/` (`raven-rtl`, `raven-crt`, `raven-comctl32`, `raven-user32`,
 `raven-shell` and the rest), each file marked `SPDX-License-Identifier: MIT` (Raven's `LICENSES/MIT.txt`). The
 installer components add the five upstream releases above, downloaded from each project's own site on the

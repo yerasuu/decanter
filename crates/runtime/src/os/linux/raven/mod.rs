@@ -1,7 +1,9 @@
-//! Raven ([mirkobrombin/raven](https://github.com/mirkobrombin/raven)), built in the library from
-//! [`RAVEN_COMMIT`], or from the newest commit of its default branch when the owner asks for it
-//! (#1238), once the owner confirmed that commit (#1067), inside a nix environment of its own
-//! ([`RECIPE`]), and run from the toolchain that built it.
+//! Raven ([mirkobrombin/raven](https://github.com/mirkobrombin/raven)) on the library's
+//! [`RavenChannel`]: on Release, the nightly its project publishes, downloaded and run as it is
+//! ([`nightly`]); on Testing, built in the library from [`RAVEN_COMMIT`], or from the newest commit
+//! of its default branch when the owner asks for it (#1238), once the owner confirmed that commit
+//! (#1067), inside a nix environment of its own ([`RECIPE`]), and run from the toolchain that built
+//! it. What follows is Testing's.
 //!
 //! The commit Raven runs at is the pinned one unless [`CHOSEN`] names another whose build is there;
 //! choosing the pinned commit removes that file, so a decanter that moves its pin takes the new one.
@@ -12,6 +14,7 @@
 //! goes with it.
 
 mod build;
+mod nightly;
 
 use std::fs::{File, TryLockError};
 use std::io;
@@ -22,7 +25,7 @@ use decanter_core::runner::{Commit, Installed, Origin, Pin, Progress, Stage, Sta
 use decanter_nix::{Recipe, Toolchain};
 
 use crate::Launch;
-use crate::runner::{RAVEN_COMMIT, RavenHead, raven_dir};
+use crate::runner::{RAVEN_COMMIT, RavenChannel, RavenHead, raven_dir};
 
 const RECIPE: Recipe = Recipe {
     name: "raven",
@@ -79,8 +82,25 @@ fn installed(commit: Commit, checkout: &Path) -> Installed {
     }
 }
 
-/// Every finished build in the active library's Raven folder.
+/// The active library's channel, read off the async runtime's threads.
+async fn channel() -> RavenChannel {
+    tokio::task::spawn_blocking(RavenChannel::active)
+        .await
+        .unwrap_or_else(|err| {
+            tracing::warn!(%err, "could not read the Raven channel; using Release");
+            RavenChannel::Release
+        })
+}
+
 pub(crate) fn raven_status() -> Status {
+    match RavenChannel::active() {
+        RavenChannel::Release => nightly::status(),
+        RavenChannel::Testing => built_status(),
+    }
+}
+
+/// Every finished build in the active library's Raven folder.
+fn built_status() -> Status {
     let Some(entries) = raven_dir().and_then(|folder| std::fs::read_dir(folder).ok()) else {
         return Status::Absent;
     };
@@ -100,6 +120,9 @@ pub(crate) fn raven_status() -> Status {
 }
 
 pub(crate) async fn raven_confirm(pin: &Pin) -> io::Result<()> {
+    if channel().await == RavenChannel::Release {
+        return nightly::confirm(pin);
+    }
     let commit = commit_of(pin).map_err(|err| io::Error::new(io::ErrorKind::InvalidInput, format!("{err:#}")))?;
     let folder = folder()?;
     tokio::fs::create_dir_all(&folder).await?;
@@ -115,6 +138,13 @@ async fn is_confirmed(folder: &Path, commit: &Commit) -> bool {
 }
 
 pub(crate) async fn raven_prepare(pin: &Pin, on_progress: &mut dyn FnMut(Progress)) -> anyhow::Result<Installed> {
+    match channel().await {
+        RavenChannel::Release => nightly::prepare(pin, on_progress).await,
+        RavenChannel::Testing => build(pin, on_progress).await,
+    }
+}
+
+async fn build(pin: &Pin, on_progress: &mut dyn FnMut(Progress)) -> anyhow::Result<Installed> {
     let commit = commit_of(pin)?;
     let folder = folder()?;
     let checkout = folder.join(commit.as_str());
@@ -181,19 +211,30 @@ async fn mark_built(checkout: &Path, toolchain: &Toolchain) -> anyhow::Result<()
         .context("putting Raven's build marker in place")
 }
 
-/// Builds [`RAVEN_COMMIT`] and, once it is newly in, removes the builds [`raven_prune`] removes.
+/// On Testing, builds [`RAVEN_COMMIT`] and, once it is newly in, removes the builds
+/// [`raven_prune`] removes.
 pub(crate) async fn raven_update(on_progress: &mut dyn FnMut(Progress)) -> anyhow::Result<Installed> {
+    if channel().await == RavenChannel::Release {
+        return nightly::update(on_progress).await;
+    }
     let Some(pin) = crate::runner::raven_pin() else {
         bail!("Raven's pinned commit {RAVEN_COMMIT:?} is no commit id");
     };
-    let installed = raven_prepare(&pin, on_progress).await?;
-    raven_prune().await;
+    let installed = build(&pin, on_progress).await?;
+    prune().await;
     Ok(installed)
+}
+
+pub(crate) fn raven_in_use() -> Option<Commit> {
+    match RavenChannel::active() {
+        RavenChannel::Release => nightly::in_use(),
+        RavenChannel::Testing => built_in_use(),
+    }
 }
 
 /// The commit [`CHOSEN`] names while its build is there, else [`RAVEN_COMMIT`]. Blocking file I/O,
 /// one small file.
-pub(crate) fn raven_in_use() -> Option<Commit> {
+fn built_in_use() -> Option<Commit> {
     let pinned = Commit::try_new(RAVEN_COMMIT);
     let Some(folder) = raven_dir() else {
         return pinned;
@@ -220,6 +261,9 @@ pub(crate) fn raven_in_use() -> Option<Commit> {
 }
 
 pub(crate) async fn raven_use(commit: &Commit) -> io::Result<()> {
+    if channel().await == RavenChannel::Release {
+        return nightly::check_use(commit);
+    }
     let folder = folder()?;
     if commit.as_str() == RAVEN_COMMIT {
         remove_file(&folder.join(CHOSEN)).await?;
@@ -237,9 +281,15 @@ pub(crate) async fn raven_use(commit: &Commit) -> io::Result<()> {
     Ok(())
 }
 
+pub(crate) async fn raven_prune() {
+    if channel().await == RavenChannel::Testing {
+        prune().await;
+    }
+}
+
 /// Under the build lock, so a build another decanter process runs keeps its folder; skipped,
 /// and said in the log, while that lock is taken.
-pub(crate) async fn raven_prune() {
+async fn prune() {
     let Some(folder) = raven_dir() else {
         return;
     };
@@ -250,7 +300,7 @@ pub(crate) async fn raven_prune() {
             return;
         }
     };
-    remove_builds_but(&folder, &[Commit::try_new(RAVEN_COMMIT), raven_in_use()]).await;
+    remove_builds_but(&folder, &[Commit::try_new(RAVEN_COMMIT), built_in_use()]).await;
     drop(lock);
 }
 
@@ -271,10 +321,17 @@ async fn remove_builds_but(folder: &Path, keep: &[Option<Commit>]) {
     }
 }
 
+pub(crate) async fn raven_remove(pin: &Pin) -> io::Result<()> {
+    match channel().await {
+        RavenChannel::Release => nightly::remove(pin).await,
+        RavenChannel::Testing => remove_build(pin).await,
+    }
+}
+
 /// `pin`'s build, and its choice if it was the chosen one. With the last build go the toolchain,
 /// the build log and the confirmation too, so a next build asks again. The programs added to the
 /// section and their prefixes are the player's and stay.
-pub(crate) async fn raven_remove(pin: &Pin) -> io::Result<()> {
+async fn remove_build(pin: &Pin) -> io::Result<()> {
     let commit = commit_of(pin).map_err(|err| io::Error::new(io::ErrorKind::InvalidInput, format!("{err:#}")))?;
     let folder = folder()?;
     remove_dir(&folder.join(commit.as_str())).await?;
@@ -283,7 +340,7 @@ pub(crate) async fn raven_remove(pin: &Pin) -> io::Result<()> {
         remove_file(&folder.join(CHOSEN)).await?;
     }
     tracing::info!(%commit, folder = %folder.display(), "Raven build removed");
-    if matches!(raven_status(), Status::Absent) {
+    if matches!(built_status(), Status::Absent) {
         remove_dir(&folder.join(TOOLCHAIN)).await?;
         for name in [LOG, CONFIRMED, CHOSEN] {
             remove_file(&folder.join(name)).await?;
@@ -316,30 +373,70 @@ pub(crate) async fn raven_head() -> anyhow::Result<RavenHead> {
 }
 
 pub(crate) fn raven_log_path(pin: &Pin) -> Option<PathBuf> {
+    if RavenChannel::active() == RavenChannel::Release {
+        return None;
+    }
     commit_of(pin).ok()?;
     raven_dir().map(|folder| folder.join(LOG))
 }
 
 pub(crate) async fn raven_launch(mut launch: Launch) -> anyhow::Result<Launch> {
+    let channel = channel().await;
+    let Some(prefix) = launch.prefix.as_ref().map(|prefix| prefix.path().to_owned()) else {
+        bail!("no Raven prefix to run {} in", launch.executable.display());
+    };
+    // Taken here, since below the executable becomes Raven's runtime.
+    if launch.working_directory.is_none() {
+        launch.working_directory = launch.executable.parent().map(Path::to_path_buf);
+    }
+    match channel {
+        RavenChannel::Release => nightly_command(&mut launch, &prefix)?,
+        RavenChannel::Testing => built_command(&mut launch, &prefix).await?,
+    }
+    // Raven leaves a warm host listening for 10 s after a start, and it carries the session's
+    // environment, so the session would be taken for running that long after the program exits.
+    launch.env.push(("RAVEN_WARM".to_owned(), "0".to_owned()));
+    tokio::fs::create_dir_all(&prefix)
+        .await
+        .with_context(|| format!("creating the Raven prefix {}", prefix.display()))?;
+    tracing::debug!(
+        executable = %launch.executable.display(),
+        prefix = %prefix.display(),
+        ?channel,
+        "Raven command built"
+    );
+    launch.native = true;
+    Ok(launch)
+}
+
+/// The nightly run as it was published, with no toolchain around it.
+fn nightly_command(launch: &mut Launch, prefix: &Path) -> anyhow::Result<()> {
+    let Some(binary) = nightly::binary() else {
+        bail!("Raven is not downloaded; download it in the Raven section first");
+    };
+    let mut args: Vec<String> = options().iter().map(|&option| option.to_owned()).collect();
+    args.push(utf8(launch.executable.as_os_str())?);
+    launch.env.push(("RAVEN_PREFIX".to_owned(), utf8(prefix.as_os_str())?));
+    launch.executable = binary;
+    launch.args = args;
+    Ok(())
+}
+
+/// The build Raven runs at, entered through the toolchain that built it.
+async fn built_command(launch: &mut Launch, prefix: &Path) -> anyhow::Result<()> {
     let folder = folder()?;
-    let Some(commit) = raven_in_use() else {
+    let Some(commit) = built_in_use() else {
         bail!("Raven's pinned commit {RAVEN_COMMIT:?} is no commit id");
     };
     let checkout = folder.join(commit.as_str());
     if !is_built(&checkout) {
         bail!("Raven is not built; build it in the Raven section first");
     }
-    let Some(prefix) = launch.prefix.as_ref().map(|prefix| prefix.path().to_owned()) else {
-        bail!("no Raven prefix to run {} in", launch.executable.display());
-    };
-    tokio::fs::create_dir_all(&prefix)
-        .await
-        .with_context(|| format!("creating the Raven prefix {}", prefix.display()))?;
     let toolchain_dir = folder.join(TOOLCHAIN);
     let toolchain = built_with(&toolchain_dir, &checkout).await?;
-    let (script, variables) = invocation(&checkout.join(BINARY), &launch.executable, &prefix);
+    let (script, variables) = invocation(&checkout.join(BINARY), &launch.executable, prefix);
     let command = toolchain
-        .command(&toolchain_dir, &RECIPE, &checkout, script)
+        .command(&toolchain_dir, &RECIPE, &checkout, &script)
         .await
         .context("entering Raven's toolchain")?;
     let command = command.as_std();
@@ -356,41 +453,47 @@ pub(crate) async fn raven_launch(mut launch: Launch) -> anyhow::Result<Launch> {
     for (name, value) in variables {
         launch.env.push((name.to_owned(), utf8(value.as_os_str())?));
     }
-    if launch.working_directory.is_none() {
-        launch.working_directory = launch.executable.parent().map(Path::to_path_buf);
-    }
-    tracing::debug!(
-        executable = %launch.executable.display(),
-        prefix = %prefix.display(),
-        toolchain = toolchain.id(),
-        "Raven command built"
-    );
+    tracing::debug!(%commit, toolchain = toolchain.id(), "Raven build entered through its toolchain");
     launch.executable = PathBuf::from(command.get_program());
     launch.args = args;
-    launch.native = true;
-    Ok(launch)
+    Ok(())
 }
 
-/// How Raven is asked to run `executable` in `prefix`: a script for the toolchain's shell, and the
-/// variables it and Raven read, since nix-shell's `--run` passes no arguments through.
-///
-/// Raven reads its options in a fixed order, and its prefix only from `RAVEN_PREFIX` (its README
-/// and `native/main.cpp` at [`RAVEN_COMMIT`]). Without `--timeout-ms` it kills the program after
-/// 5 s, and without a terminal a console program's output is not passed on, so the run gets
-/// Raven's longest timeout (24 h) and inherited standard streams for its log. `--desktop=wayland`
-/// opens the Wayland connection only once the program shows a window; without a desktop a window
-/// has nowhere to go, and there is no X11 fallback since the recipe builds no X11 desktop.
-fn invocation(binary: &Path, executable: &Path, prefix: &Path) -> (&'static str, [(&'static str, PathBuf); 3]) {
-    let script = if std::env::var_os("WAYLAND_DISPLAY").is_some() {
-        "exec \"$DECANTER_RAVEN\" --run-process --execution=native --timeout-ms=86400000 --desktop=wayland \
-         --stdio=inherit \"$DECANTER_RAVEN_EXE\""
+/// How Raven is asked to run a program, in the order Raven reads its options, its prefix only from
+/// `RAVEN_PREFIX` (its README and `native/main.cpp` at [`RAVEN_COMMIT`]). Without `--timeout-ms` it
+/// kills the program after 5 s, and without a terminal a console program's output is not passed
+/// on, so the run gets Raven's longest timeout (24 h) and inherited standard streams for its log.
+/// `--desktop=wayland` opens the Wayland connection only once the program shows a window; without
+/// a desktop a window has nowhere to go. There is no X11 fallback since the recipe builds no X11
+/// desktop; the nightly has one (`--desktop=x11` in its usage), which decanter does not ask for yet.
+fn options() -> &'static [&'static str] {
+    if std::env::var_os("WAYLAND_DISPLAY").is_some() {
+        &[
+            "--run-process",
+            "--execution=native",
+            "--timeout-ms=86400000",
+            "--desktop=wayland",
+            "--stdio=inherit",
+        ]
     } else {
         tracing::warn!("no Wayland session: a Raven program cannot show a window");
-        "exec \"$DECANTER_RAVEN\" --run-process --execution=native --timeout-ms=86400000 --stdio=inherit \
-         \"$DECANTER_RAVEN_EXE\""
-    };
+        &[
+            "--run-process",
+            "--execution=native",
+            "--timeout-ms=86400000",
+            "--stdio=inherit",
+        ]
+    }
+}
+
+/// [`options`] as a script for the toolchain's shell, and the variables it and Raven read, since
+/// nix-shell's `--run` passes no arguments through.
+fn invocation(binary: &Path, executable: &Path, prefix: &Path) -> (String, [(&'static str, PathBuf); 3]) {
     (
-        script,
+        format!(
+            "exec \"$DECANTER_RAVEN\" {} \"$DECANTER_RAVEN_EXE\"",
+            options().join(" ")
+        ),
         [
             ("DECANTER_RAVEN", binary.to_owned()),
             ("DECANTER_RAVEN_EXE", executable.to_owned()),

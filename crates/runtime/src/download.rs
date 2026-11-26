@@ -59,6 +59,49 @@ pub fn is_hex_digest(text: &str, bytes: usize) -> bool {
     text.len() == bytes * 2 && text.bytes().all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
 }
 
+/// The SHA-256 a `sha256sum` line gives for `asset`: `<sha256>  <asset>`, nothing else, the name
+/// as `sha256sum` writes it for a binary read (`*`) or a path given as `./<asset>`.
+#[must_use]
+#[inline]
+pub fn checksum_of(line: &str, asset: &str) -> Option<String> {
+    let mut parts = line.split_whitespace();
+    match (parts.next(), parts.next(), parts.next()) {
+        (Some(sum), Some(name), None) if is_hex_digest(sum, 32) => {
+            let bare = name.strip_prefix('*').unwrap_or(name);
+            (bare.strip_prefix("./").unwrap_or(bare) == asset).then(|| sum.to_owned())
+        }
+        _ => None,
+    }
+}
+
+/// A small file such as a checksum list, read whole into memory.
+///
+/// The file at `url`, `None` when there is none, and an error past `cap` bytes, following the
+/// redirects `redirect` allows. Bounded in time as a whole, since what waits on it is a check, not
+/// a download the player watches.
+///
+/// # Errors
+/// When the request fails or the file outgrows `cap`.
+#[inline]
+pub async fn fetch_small(url: &str, cap: usize, redirect: reqwest::redirect::Policy) -> Result<Option<Vec<u8>>, Error> {
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(20))
+        .redirect(redirect)
+        .build()?;
+    let response = client.get(url).send().await?;
+    if response.status() == reqwest::StatusCode::NOT_FOUND {
+        return Ok(None);
+    }
+    let bytes = response.error_for_status()?.bytes().await?;
+    if bytes.len() > cap {
+        return Err(Error::TooLarge {
+            cap: u64::try_from(cap).unwrap_or(u64::MAX),
+            found: u64::try_from(bytes.len()).unwrap_or(u64::MAX),
+        });
+    }
+    Ok(Some(bytes.to_vec()))
+}
+
 /// Redirects only to `GitHub`'s release storage over HTTPS, at most five: a release download sent
 /// anywhere else fails rather than fetching from there.
 #[must_use]

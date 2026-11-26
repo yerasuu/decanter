@@ -50,8 +50,9 @@ your own PS4 dumps through psport.
   Almacenamiento), collections, and a multi-selection context menu: install,
   uninstall and Steam shortcuts for every selected game.
 - **Raven (experimental).** An optional section that runs Windows programs
-  without Wine: off by default, Linux x86_64 only, built on demand on your
-  machine. See [docs/raven.md](docs/raven.md).
+  without Wine: off by default, Linux x86_64 only, its project's nightly
+  downloaded on demand, or built on your machine on the Testing channel. See
+  [docs/raven.md](docs/raven.md).
 - **PS section.** Runs your own decrypted PS4 dumps through
   [psport](https://github.com/yerasuu/psport), a compatibility layer in the
   manner of Wine, not an emulator: the game's x86-64 code runs as it is and
@@ -232,7 +233,7 @@ library can be moved or copied with its profiles:
 | `<root>/decanter/desktop/`, `<root>/decanter/icons/` | Per-game desktop entries and icons |
 | `<root>/decanter/mods/<store>/<game>/` | A game's mods, each account's set and play tree |
 | `<root>/decanter/thunderstore/`, `modio/`, `nexus/` | Mod provider caches and mod.io's accepted terms |
-| `<root>/decanter/runners/raven/` | Raven's checkout and build, if you built it |
+| `<root>/decanter/runners/raven/` | Raven's nightly (`nightly/`) or its checkout and build, and the programs' prefixes |
 | `<root>/decanter/logs/` | Decanter's log and each Proton game's run logs |
 | `<root>/psport/` | Everything PS: games, ports, toolchain, settings, mods, logs |
 | `<root>/common/`, `<root>/manifests/`, `<root>/compatdata/` | Game files, install manifests, Proton prefixes |
@@ -393,7 +394,7 @@ script: [docs/i18n.md](docs/i18n.md).
 mingw cross toolchain for `crates/hook`, and the TLS and Vulkan setup.
 
 ```
-nix-shell --run 'cargo run'                                # dev build
+nix-shell --run 'cargo run --bin decanter'                    # dev build
 nix-shell --run 'cargo build --release'                    # release binary
 nix-shell --run 'cargo fmt --all --check'                  # checked by CI
 nix-shell --run 'cargo clippy --workspace --all-targets'   # checked by CI

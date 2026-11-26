@@ -1,6 +1,6 @@
 raven.experimental: 실험적 기능
-raven.description: 'Raven은 Linux용 초기 단계의 Windows 런타임입니다(useraven.org). decanter는 고정된 커밋에서, 또는 요청하면 해당 브랜치의 최신 커밋에서 라이브러리 안에 Raven을 빌드하여 여기에 추가한 Windows 프로그램에 사용합니다. 아직 시작되지 않는 프로그램이 많으며, 지금은 시험해 보는 용도입니다.'
-raven.license: Raven은 자유 소프트웨어입니다(GPL-3.0 이상). decanter에 포함되어 있지 않으며, 빌드할 때 GitHub에서 코드를 다운로드합니다.
+raven.description: "Raven은 Linux용 초기 단계의 Windows 런타임입니다(useraven.org). decanter는 아래에서 고른 채널에 따라 프로젝트가 공개하는 나이틀리 빌드를 다운로드하거나, 고정된 커밋 또는 해당 브랜치의 최신 커밋에서 라이브러리 안에 빌드하여 여기에 추가한 Windows 프로그램에 사용합니다. 아직 시작되지 않는 프로그램이 많으며, 지금은 시험해 보는 용도입니다."
+raven.license: "Raven은 자유 소프트웨어입니다(GPL-3.0 이상). decanter에 포함되어 있지 않으며, GitHub의 프로젝트에서 소스 코드와 함께 공개되는 나이틀리 빌드 또는 여기에서 빌드할 코드로 다운로드됩니다."
 raven.build.title: 빌드
 raven.build.absent: Raven이 빌드되지 않았습니다.
 raven.build.built: '커밋 %{commit}에서 실행 중 · %{size}'
@@ -72,3 +72,27 @@ raven.confirm_delete.title: 이 빌드를 삭제하시겠습니까?
 raven.confirm_delete.body: '커밋 %{commit}의 빌드가 라이브러리에서 제거됩니다. 해당 커밋을 다시 빌드하면 처음부터 컴파일합니다.'
 raven.confirm_delete.confirm: '빌드 %{commit} 삭제'
 raven.errors.use: '해당 빌드로 전환할 수 없습니다: %{error}'
+raven.channel.title: "Raven 채널"
+raven.channel.release.title: "나이틀리"
+raven.channel.release.description: "Raven 프로젝트가 메인 브랜치에서 매일 밤 공개하는 빌드를 바로 실행할 수 있는 상태로 다운로드합니다(약 40 MB). 여기에서는 아무것도 컴파일하지 않습니다."
+raven.channel.testing.title: "테스트"
+raven.channel.testing.description: "decanter가 고정한 커밋(decanter의 수정 포함) 또는 해당 브랜치의 최신 커밋에서 라이브러리 안에 빌드합니다. 빌드 도구와 약 1.5 GB가 필요합니다."
+raven.channel.save_error: "채널을 저장하지 못했습니다: %{error}"
+raven.nightly.title: "나이틀리"
+raven.nightly.absent: "Raven이 다운로드되지 않았습니다."
+raven.nightly.installed: "커밋 %{commit}의 나이틀리 · %{size}"
+raven.nightly.installed_measuring: "커밋 %{commit}의 나이틀리"
+raven.nightly.download: "다운로드…"
+raven.nightly.update: "업데이트"
+raven.nightly.downloading: "나이틀리 가져오는 중: %{stage}"
+raven.nightly.stage.downloading: "다운로드 중: %{received}"
+raven.nightly.stage.downloading_total: "다운로드 중: %{received} / %{total}"
+raven.nightly.stopped: "다운로드가 취소되었습니다."
+raven.nightly.failed: "다운로드에 실패했습니다: %{error}"
+raven.nightly.confirm.title: "Raven을 다운로드할까요?"
+raven.nightly.confirm.text: "decanter는 Raven 프로젝트가 Linux x86_64용으로 공개하는 나이틀리(raven-nightly-linux-x86_64.tar.gz, 약 40 MB, 압축 해제 시 약 115 MB)를 GitHub에서 다운로드하고, 같은 릴리스가 SHA256SUMS에 공개한 SHA-256과 대조한 뒤, 아무것도 컴파일하거나 빌드 도구를 다운로드하지 않고 그대로 라이브러리에 압축을 풉니다. 필요한 구성 요소, 글꼴, 루트 인증서가 안에 들어 있으므로 Microsoft에서는 아무것도 다운로드하지 않습니다. 업데이트하면 그날 공개된 나이틀리를 다시 다운로드합니다. decanter가 검토하지 않는 서드파티 코드입니다."
+raven.nightly.confirm.unstable: "나이틀리는 Raven 메인 브랜치의 최신 코드로 매일 밤 다시 빌드되며 decanter에서 시험하지 않았습니다. 불안정할 수 있으며, 어제 실행되던 프로그램이 오늘은 실행되지 않을 수 있습니다."
+raven.nightly.confirm.yes: "다운로드"
+raven.confirm_remove.nightly_body_size: "Raven 나이틀리가 라이브러리에서 제거되어 %{size}가 확보됩니다. Windows 프로그램은 목록에 남으며, Raven을 다시 다운로드하면 그날 공개된 나이틀리를 받습니다."
+raven.confirm_remove.nightly_body: "Raven 나이틀리가 라이브러리에서 제거됩니다. Windows 프로그램은 목록에 남으며, Raven을 다시 다운로드하면 그날 공개된 나이틀리를 받습니다."
+raven.programs.needs_download: "실행하려면 Raven을 다운로드하세요."

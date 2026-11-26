@@ -168,6 +168,19 @@ impl Db {
         self.set_setting("raven_enabled", if enabled { "1" } else { "0" })
     }
 
+    /// Whether this library's Raven is built here from a commit of its main
+    /// branch, rather than the nightly its project publishes prebuilt — off
+    /// by default, since the nightly needs no toolchain and no compilation.
+    pub fn raven_testing(&self) -> Result<bool> {
+        let testing = self.setting("raven_channel")?.as_deref() == Some("testing");
+        tracing::debug!(testing, "read raven_channel setting");
+        Ok(testing)
+    }
+
+    pub fn set_raven_testing(&self, testing: bool) -> Result<()> {
+        self.set_setting("raven_channel", if testing { "testing" } else { "release" })
+    }
+
     /// Whether decanter and psport gather their logs in the debug log folder.
     /// The app's own session log follows it from the next start, since the
     /// log is set up before the window.

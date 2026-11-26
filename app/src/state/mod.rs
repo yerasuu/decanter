@@ -26,7 +26,7 @@ pub use ps::{
     online_error, per_game_error, skip_draws_error, vk_layer_unavailable_text,
 };
 pub(crate) use ps::{PortHost, move_checkout as move_port_checkout, update_and_prepare as update_and_prepare_port};
-pub use raven::{Built as RavenBuilt, Raven};
+pub use raven::{Built as RavenBuilt, Raven, Target as RavenTarget};
 
 /// Whether storage came up, and which profile is active.
 pub struct Session {

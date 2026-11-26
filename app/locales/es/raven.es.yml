@@ -1,6 +1,6 @@
 raven.experimental: Experimental
-raven.description: 'Raven es un runtime de Windows para Linux en una fase temprana (useraven.org). decanter lo construye en tu biblioteca a partir de un commit fijado, o del commit más reciente de su rama si se lo pides, y lo usa para los programas de Windows que añadas aquí. Muchos programas aún no arrancan: de momento sirve para probarlo.'
-raven.license: Raven es software libre (GPL-3.0 o posterior). No viene con decanter; su código se descarga de GitHub al construirlo.
+raven.description: "Raven es un runtime de Windows para Linux en una fase temprana (useraven.org). decanter descarga la nightly que publica su proyecto, o lo construye en tu biblioteca a partir de un commit fijado o del commit más reciente de su rama, según el canal que elijas abajo, y lo usa para los programas de Windows que añadas aquí. Muchos programas aún no arrancan: de momento sirve para probarlo."
+raven.license: "Raven es software libre (GPL-3.0 o posterior). No viene con decanter: se descarga de su proyecto en GitHub, ya sea la nightly que ese proyecto publica junto a su código fuente o su código para construirlo aquí."
 raven.build.title: Construcción
 raven.build.absent: Raven no está construido.
 raven.build.built: 'Se ejecuta en el commit %{commit} · %{size}'
@@ -72,3 +72,27 @@ raven.confirm_delete.title: ¿Eliminar esta compilación?
 raven.confirm_delete.body: 'La compilación del commit %{commit} se eliminará de tu biblioteca. Construir ese commit de nuevo lo compila desde cero.'
 raven.confirm_delete.confirm: Eliminar la compilación %{commit}
 raven.errors.use: 'No se ha podido cambiar a esa compilación: %{error}'
+raven.channel.title: "Canal de Raven"
+raven.channel.release.title: "Nightly"
+raven.channel.release.description: "La compilación que el proyecto de Raven publica cada noche a partir de su rama principal, descargada lista para usar (unos 40 MB). Aquí no se compila nada."
+raven.channel.testing.title: "Pruebas"
+raven.channel.testing.description: "Construido en tu biblioteca a partir del commit que fija decanter, con sus correcciones, o del commit más reciente de su rama. Necesita herramientas de compilación y alrededor de 1,5 GB."
+raven.channel.save_error: "No se ha podido guardar el canal: %{error}"
+raven.nightly.title: "Nightly"
+raven.nightly.absent: "Raven no está descargado."
+raven.nightly.installed: "Nightly compilada desde el commit %{commit} · %{size}"
+raven.nightly.installed_measuring: "Nightly compilada desde el commit %{commit}"
+raven.nightly.download: "Descargar…"
+raven.nightly.update: "Actualizar"
+raven.nightly.downloading: "Obteniendo la nightly: %{stage}"
+raven.nightly.stage.downloading: "Descargando: %{received}"
+raven.nightly.stage.downloading_total: "Descargando: %{received} de %{total}"
+raven.nightly.stopped: "Descarga cancelada."
+raven.nightly.failed: "La descarga ha fallado: %{error}"
+raven.nightly.confirm.title: "¿Descargar Raven?"
+raven.nightly.confirm.text: "decanter descargará de GitHub la nightly que el proyecto de Raven publica para Linux x86_64 (raven-nightly-linux-x86_64.tar.gz, unos 40 MB; unos 115 MB descomprimida), la comprobará con el SHA-256 que esa misma versión publica en SHA256SUMS y la descomprimirá en tu biblioteca tal cual, sin compilar nada ni descargar herramientas de compilación. Trae dentro los componentes, las fuentes y los certificados raíz que necesita, así que no se descarga nada de Microsoft. Al actualizar se vuelve a descargar la nightly tal como esté publicada ese día. Es código de terceros que decanter no revisa."
+raven.nightly.confirm.unstable: "La nightly se vuelve a compilar cada noche con el código más reciente de la rama principal de Raven y no se ha probado con decanter: puede ser inestable, y un programa que ayer funcionaba puede no funcionar hoy."
+raven.nightly.confirm.yes: "Descargar"
+raven.confirm_remove.nightly_body_size: "La nightly de Raven se eliminará de tu biblioteca y liberará %{size}. Tus programas de Windows siguen en la lista; al descargar Raven de nuevo se obtiene la nightly publicada ese día."
+raven.confirm_remove.nightly_body: "La nightly de Raven se eliminará de tu biblioteca. Tus programas de Windows siguen en la lista; al descargar Raven de nuevo se obtiene la nightly publicada ese día."
+raven.programs.needs_download: "Descarga Raven para ejecutarlo."

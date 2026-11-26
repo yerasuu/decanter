@@ -111,9 +111,15 @@ server). A new licence is an owner decision: it is added to the allow-list in th
 
 decanter does not link or ship the programs it runs. Wine/Proton (through umu-run), psport, AnyPS5, Raven and any
 other runtime are separate programs started as their own processes, built or downloaded on the user's machine. They
-keep their own terms: psport is GPL-2.0-only (https://github.com/yerasuu/psport, its own LICENSES.md) and Raven, built
-from a pinned commit only when the user asks for it in its section, is GPL-3.0-or-later
-(https://github.com/mirkobrombin/raven), with the guest components its build compiles from its own MIT sources.
+keep their own terms: psport is GPL-2.0-only (https://github.com/yerasuu/psport, its own LICENSES.md) and Raven is
+GPL-3.0-or-later (https://github.com/mirkobrombin/raven), with guest components from its own MIT sources. Raven comes
+onto the user's machine only when the user asks for it in its section, in one of two ways, the library's channel.
+On Release, the user's machine downloads the nightly that Raven's project publishes on its own GitHub release
+(https://github.com/mirkobrombin/raven/releases/tag/nightly), checked against the `SHA256SUMS` of that release and
+unpacked as it is; the same release publishes the corresponding source beside it (`raven-nightly-source.tar.gz`), and
+the tarball carries Raven's `SOURCE.txt`, `LICENSE`, `LICENSES/` and the notices of what it bundles, under their own
+terms. decanter does not redistribute or modify it. On Testing, Raven is built there from a pinned commit (or its
+branch's newest), and the rest of this paragraph is about that build.
 Raven's installer components are also compiled there from the releases its `provision-installer.py` pins by
 SHA-256 and downloads from each project's own site: zlib 1.3.1 (zlib License, https://zlib.net), the Independent
 JPEG Group's libjpeg 10 (IJG License, https://www.ijg.org), LibTIFF 4.7.1 (libtiff License,

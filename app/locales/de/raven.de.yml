@@ -1,6 +1,6 @@
 raven.experimental: Experimentell
-raven.description: 'Raven ist eine frühe Windows-Laufzeit für Linux (useraven.org). decanter baut sie in deiner Bibliothek aus einem festgelegten Commit oder, auf Wunsch, aus dem neuesten Commit ihres Branches und nutzt sie für die Windows-Programme, die du hier hinzufügst. Viele Programme starten noch nicht: Vorerst ist sie zum Ausprobieren da.'
-raven.license: Raven ist freie Software (GPL-3.0 oder neuer). Sie wird nicht mit decanter ausgeliefert; ihr Code wird beim Bauen von GitHub heruntergeladen.
+raven.description: "Raven ist eine frühe Windows-Laufzeit für Linux (useraven.org). decanter lädt den Nightly-Build herunter, den das Projekt veröffentlicht, oder baut sie in deiner Bibliothek aus einem festgelegten Commit oder dem neuesten Commit ihres Branches, je nach dem Kanal, den du unten wählst, und nutzt sie für die Windows-Programme, die du hier hinzufügst. Viele Programme starten noch nicht: Vorerst ist sie zum Ausprobieren da."
+raven.license: "Raven ist freie Software (GPL-3.0 oder neuer). Sie wird nicht mit decanter ausgeliefert: Sie wird vom Projekt auf GitHub heruntergeladen, entweder als Nightly-Build, den das Projekt neben seinem Quellcode veröffentlicht, oder als Code, um sie hier zu bauen."
 raven.build.title: Build
 raven.build.absent: Raven ist nicht gebaut.
 raven.build.built: 'Läuft auf Commit %{commit} · %{size}'
@@ -72,3 +72,27 @@ raven.confirm_delete.title: Diesen Build löschen?
 raven.confirm_delete.body: 'Der Build von Commit %{commit} wird aus deiner Bibliothek entfernt. Baust du diesen Commit erneut, wird er von Grund auf kompiliert.'
 raven.confirm_delete.confirm: Build %{commit} löschen
 raven.errors.use: 'Der Wechsel zu diesem Build ist fehlgeschlagen: %{error}'
+raven.channel.title: "Raven-Kanal"
+raven.channel.release.title: "Nightly"
+raven.channel.release.description: "Der Build, den Ravens Projekt jede Nacht aus seinem Hauptbranch veröffentlicht, fertig heruntergeladen (etwa 40 MB). Hier wird nichts kompiliert."
+raven.channel.testing.title: "Testen"
+raven.channel.testing.description: "In deiner Bibliothek gebaut aus dem Commit, den decanter festlegt, mit decanters Korrekturen, oder aus dem neuesten Commit ihres Branches. Braucht Build-Werkzeuge und etwa 1,5 GB."
+raven.channel.save_error: "Der Kanal konnte nicht gespeichert werden: %{error}"
+raven.nightly.title: "Nightly"
+raven.nightly.absent: "Raven ist nicht heruntergeladen."
+raven.nightly.installed: "Nightly aus Commit %{commit} · %{size}"
+raven.nightly.installed_measuring: "Nightly aus Commit %{commit}"
+raven.nightly.download: "Herunterladen…"
+raven.nightly.update: "Aktualisieren"
+raven.nightly.downloading: "Nightly wird geholt: %{stage}"
+raven.nightly.stage.downloading: "Wird heruntergeladen: %{received}"
+raven.nightly.stage.downloading_total: "Wird heruntergeladen: %{received} von %{total}"
+raven.nightly.stopped: "Download abgebrochen."
+raven.nightly.failed: "Der Download ist fehlgeschlagen: %{error}"
+raven.nightly.confirm.title: "Raven herunterladen?"
+raven.nightly.confirm.text: "decanter lädt von GitHub den Nightly-Build herunter, den Ravens Projekt für Linux x86_64 veröffentlicht (raven-nightly-linux-x86_64.tar.gz, etwa 40 MB, entpackt etwa 115 MB), prüft ihn gegen den SHA-256, den dasselbe Release in SHA256SUMS veröffentlicht, und entpackt ihn unverändert in deine Bibliothek, ohne etwas zu kompilieren oder Build-Werkzeuge herunterzuladen. Er enthält die Komponenten, Schriften und Stammzertifikate, die er braucht, daher wird nichts von Microsoft heruntergeladen. Beim Aktualisieren wird der Nightly-Build so heruntergeladen, wie er an dem Tag veröffentlicht ist. Es ist Code von Dritten, den decanter nicht prüft."
+raven.nightly.confirm.unstable: "Der Nightly-Build wird jede Nacht aus dem neuesten Code von Ravens Hauptbranch neu gebaut und wurde nicht mit decanter getestet: Er kann instabil sein, und ein Programm, das gestern lief, läuft heute vielleicht nicht."
+raven.nightly.confirm.yes: "Herunterladen"
+raven.confirm_remove.nightly_body_size: "Ravens Nightly-Build wird aus deiner Bibliothek entfernt und gibt %{size} frei. Deine Windows-Programme bleiben in der Liste; wenn du Raven erneut herunterlädst, bekommst du den an dem Tag veröffentlichten Nightly-Build."
+raven.confirm_remove.nightly_body: "Ravens Nightly-Build wird aus deiner Bibliothek entfernt. Deine Windows-Programme bleiben in der Liste; wenn du Raven erneut herunterlädst, bekommst du den an dem Tag veröffentlichten Nightly-Build."
+raven.programs.needs_download: "Lade Raven herunter, um es auszuführen."

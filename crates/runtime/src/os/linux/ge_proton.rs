@@ -2,9 +2,6 @@
 //! the pin and unpacked into the library, for what needs a Proton build without Steam (psport's
 //! FSR 4.1.1 recording). Games keep the builds umu downloads itself.
 
-mod unpack;
-
-use std::fs::{File, TryLockError};
 use std::io;
 use std::path::{Path, PathBuf};
 
@@ -12,8 +9,8 @@ use anyhow::{Context as _, bail};
 use decanter_core::runner::{Installed, Origin, Pin, Progress, Stage, Status, Tag};
 use sha2::Sha512;
 
+use super::archive::{self, Caps, Layout, Leftovers};
 use crate::download::{self, Expected};
-use unpack::unpack;
 
 const REPO: &str = "GloriousEggroll/proton-ge-custom";
 
@@ -42,10 +39,17 @@ struct GeProtonPin {
 const MAX_ARCHIVE_BYTES: u64 = 1 << 30;
 
 /// What umu and psport's script read from a Proton folder.
-pub(super) const REQUIRED: [&str; 2] = ["proton", "toolmanifest.vdf"];
+const REQUIRED: [&str; 2] = ["proton", "toolmanifest.vdf"];
 
-/// Held by the one install running, so the leftovers of any other (`.`-named) are a crash's.
-const LOCK: &str = ".lock";
+/// Measured for GE-Proton11-9 unpacked: 8,931 entries, 1.6 GB, the largest file 72 MB; the caps
+/// leave room for later releases, not for another kind of archive.
+const CAPS: Caps = Caps {
+    entries: 32_000,
+    unpacked_bytes: 4 << 30,
+    file_bytes: 512 << 20,
+};
+
+const WHAT: &str = "GE-Proton";
 
 fn folder() -> Option<PathBuf> {
     decanter_core::bootstrap::data_dir().map(|data_dir| data_dir.join("runners").join("ge-proton"))
@@ -151,14 +155,17 @@ async fn install(folder: &Path, target: &Path, on_progress: &mut dyn FnMut(Progr
     tokio::fs::create_dir_all(folder)
         .await
         .context("creating the library's GE-Proton folder")?;
-    let lock = lock(folder).await?;
+    let lock = archive::lock(folder, WHAT).await?;
     if is_installed(target) {
         return Ok(());
     }
     let pid = std::process::id();
-    let archive = folder.join(format!(".{}.{pid}.tar.gz", pin.tag));
+    let tarball = folder.join(format!(".{}.{pid}.tar.gz", pin.tag));
     let staging = folder.join(format!(".{}.{pid}.part", pin.tag));
-    let leftovers = Leftovers(vec![archive.clone(), staging.clone()]);
+    let leftovers = Leftovers {
+        what: WHAT,
+        paths: vec![tarball.clone(), staging.clone()],
+    };
     let url = format!(
         "https://github.com/{REPO}/releases/download/{tag}/{asset}.tar.gz",
         tag = pin.tag,
@@ -178,7 +185,7 @@ async fn install(folder: &Path, target: &Path, on_progress: &mut dyn FnMut(Progr
     };
     download::fetch::<Sha512>(
         &url,
-        &archive,
+        &tarball,
         &expected,
         download::github_releases(),
         |received, total| {
@@ -198,95 +205,28 @@ async fn install(folder: &Path, target: &Path, on_progress: &mut dyn FnMut(Progr
         total: None,
         item: None,
     });
-    unpack(&archive, &staging, pin.asset).await?;
+    let layout = Layout {
+        what: WHAT,
+        top: Some(pin.asset),
+        caps: CAPS,
+    };
+    let top = archive::unpack(&tarball, &staging, &layout).await?;
+    if let Some(missing) = REQUIRED.iter().find(|file| !top.join(file).is_file()) {
+        bail!("GE-Proton's archive holds no {missing}");
+    }
     // A folder of the tag without `proton` is a copy cut short outside decanter's own staging.
     if let Err(err) = tokio::fs::remove_dir_all(target).await
         && err.kind() != io::ErrorKind::NotFound
     {
         return Err(err).context("removing an incomplete GE-Proton folder");
     }
-    tokio::fs::rename(staging.join(pin.asset), target)
+    tokio::fs::rename(&top, target)
         .await
         .context("moving GE-Proton into place")?;
     drop(leftovers);
     drop(lock);
     tracing::info!(path = %target.display(), "GE-Proton installed");
     Ok(())
-}
-
-/// Takes the folder's install lock, then removes what installs cut short by a crash left behind.
-async fn lock(folder: &Path) -> anyhow::Result<File> {
-    let folder = folder.to_owned();
-    let locked = tokio::task::spawn_blocking(move || {
-        let lock = File::create(folder.join(LOCK))?;
-        match lock.try_lock() {
-            Ok(()) => {}
-            Err(TryLockError::WouldBlock) => {
-                return Err(io::Error::new(
-                    io::ErrorKind::WouldBlock,
-                    "another decanter process is installing GE-Proton",
-                ));
-            }
-            Err(TryLockError::Error(err)) => return Err(err),
-        }
-        sweep_stale(&folder);
-        Ok(lock)
-    })
-    .await
-    .context("locking the GE-Proton folder")?;
-    locked.context("locking the GE-Proton folder")
-}
-
-/// Best effort, said in the log. Blocking file I/O.
-fn sweep_stale(folder: &Path) {
-    let Ok(entries) = std::fs::read_dir(folder) else {
-        return;
-    };
-    for entry in entries.flatten() {
-        let name = entry.file_name();
-        if name == LOCK || !name.to_string_lossy().starts_with('.') {
-            continue;
-        }
-        let path = entry.path();
-        let removed = if path.is_dir() {
-            std::fs::remove_dir_all(&path)
-        } else {
-            std::fs::remove_file(&path)
-        };
-        match removed {
-            Ok(()) => tracing::info!(path = %path.display(), "interrupted GE-Proton install removed"),
-            Err(err) => tracing::warn!(path = %path.display(), %err, "cannot remove an interrupted GE-Proton install"),
-        }
-    }
-}
-
-/// The archive and staging folder of an install that ends early, a cancel dropping its future
-/// included, removed on a thread of their own since a staging folder holds over a gigabyte.
-struct Leftovers(Vec<PathBuf>);
-
-impl Drop for Leftovers {
-    fn drop(&mut self) {
-        let paths = std::mem::take(&mut self.0);
-        let spawned = std::thread::Builder::new()
-            .name("ge-proton-cleanup".to_owned())
-            .spawn(move || {
-                for path in paths {
-                    let removed = if path.is_dir() {
-                        std::fs::remove_dir_all(&path)
-                    } else {
-                        std::fs::remove_file(&path)
-                    };
-                    if let Err(err) = removed
-                        && err.kind() != io::ErrorKind::NotFound
-                    {
-                        tracing::warn!(path = %path.display(), %err, "cannot remove what a GE-Proton install left");
-                    }
-                }
-            });
-        if let Err(err) = spawned {
-            tracing::warn!(%err, "cannot start removing what a GE-Proton install left");
-        }
-    }
 }
 
 async fn remove_other_versions(current: &Path) {

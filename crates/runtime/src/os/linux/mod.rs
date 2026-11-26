@@ -2,6 +2,7 @@
 //! of its own, and Linux programs run as themselves, with the prefix's path
 //! only naming their session.
 
+mod archive;
 mod ge_proton;
 mod prefix;
 mod proton;

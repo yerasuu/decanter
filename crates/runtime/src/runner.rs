@@ -8,6 +8,9 @@
 //! every step before it passed, and is a no-op for what is already there. A
 //! runner built from a [`Pin::Commit`] runs code nobody vetted for decanter,
 //! so it is built only once that commit was [`confirm`]ed.
+//!
+//! Raven answers for the library's [`RavenChannel`]: on Release, what it installs, lists, runs and
+//! removes is the nightly its project publishes; on Testing, the builds made here.
 
 use std::io;
 use std::path::PathBuf;
@@ -15,8 +18,8 @@ use std::path::PathBuf;
 use anyhow::bail;
 
 use decanter_core::capabilities::{Feature, Support};
-use decanter_core::platform;
-use decanter_core::runner::{Commit, Installed, Pin, Progress, Runner, Status};
+use decanter_core::runner::{Commit, Installed, Pin, Progress, Runner, Status, Tag};
+use decanter_core::{Db, platform};
 
 use crate::Launch;
 use crate::os;
@@ -25,16 +28,64 @@ use crate::os;
 const UMU_INSTALLS_PROTON: &str = "Proton builds are installed by umu at launch or by the user, not by decanter";
 const PS_PREPARES_PORTS: &str = "psport and AnyPS5 are prepared by decanter-ps";
 
-/// The commit of [mirkobrombin/raven](https://github.com/mirkobrombin/raven) decanter builds, the
-/// one its build was tried at (2026-11-26); bumped only after a build at the new one was tried.
+/// The commit of [mirkobrombin/raven](https://github.com/mirkobrombin/raven) decanter builds on
+/// Testing, the one its build was tried at (2026-11-26); bumped only after a build at the new one
+/// was tried.
 pub const RAVEN_COMMIT: &str = "db2fa95c93871cd2f0d48fc541997c7593f50d82";
 
-/// Everything of Raven's in the active library: its build, toolchain and
-/// build log, and the prefix and manifest of each program it runs.
+/// The rolling prerelease of Raven's repository that its CI republishes every night from its main
+/// branch, which Release downloads.
+pub const RAVEN_NIGHTLY: &str = "nightly";
+
+/// Which Raven a library runs, chosen in the Raven section.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RavenChannel {
+    /// [`RAVEN_NIGHTLY`], downloaded as its project publishes it.
+    Release,
+    /// Built here from [`RAVEN_COMMIT`] or a newer commit of its branch, with decanter's patch.
+    Testing,
+}
+
+impl RavenChannel {
+    /// The active library's. Blocking database read: off the UI thread. A library whose database
+    /// can't be read gets the default, Release.
+    #[must_use]
+    #[inline]
+    pub fn active() -> Self {
+        match Db::open_active().and_then(|db| db.raven_testing()) {
+            Ok(true) => Self::Testing,
+            Ok(false) => Self::Release,
+            Err(err) => {
+                tracing::warn!(%err, "could not read the Raven channel; using Release");
+                Self::Release
+            }
+        }
+    }
+
+    /// Makes `self` the active library's. Blocking database write: off the UI thread.
+    ///
+    /// # Errors
+    ///
+    /// Fails if there is no active library or its database cannot be written.
+    #[inline]
+    pub fn save(self) -> decanter_core::Result<()> {
+        Db::open_active()?.set_raven_testing(self == Self::Testing)
+    }
+}
+
+/// Everything of Raven's in the active library: its builds, toolchain and build log, the nightly's
+/// folder, and the prefix and manifest of each program it runs.
 #[must_use]
 #[inline]
 pub fn raven_dir() -> Option<PathBuf> {
     decanter_core::bootstrap::data_dir().map(|data_dir| data_dir.join("runners").join("raven"))
+}
+
+/// Where Release keeps the nightly, a folder per revision it was built from.
+#[must_use]
+#[inline]
+pub fn raven_nightly_dir() -> Option<PathBuf> {
+    raven_dir().map(|folder| folder.join(RAVEN_NIGHTLY))
 }
 
 /// Raven's [`RAVEN_COMMIT`] as a pin; `None` only if that constant were no commit id.
@@ -42,6 +93,13 @@ pub fn raven_dir() -> Option<PathBuf> {
 #[inline]
 pub fn raven_pin() -> Option<Pin> {
     Commit::try_new(RAVEN_COMMIT).map(Pin::Commit)
+}
+
+/// [`RAVEN_NIGHTLY`] as a pin, what Release prepares; `None` only if that constant were no tag.
+#[must_use]
+#[inline]
+pub fn raven_nightly_pin() -> Option<Pin> {
+    Tag::try_new(RAVEN_NIGHTLY).map(Pin::Release)
 }
 
 /// The default branch of Raven's repository and its newest commit, as the remote listed them and
@@ -64,28 +122,34 @@ pub async fn raven_head() -> anyhow::Result<RavenHead> {
     os::raven_head().await
 }
 
-/// The commit Raven runs at: the one chosen with [`raven_use`] while its build is there, else
-/// [`RAVEN_COMMIT`]. `None` where there is no Raven.
+/// The commit Raven runs at.
+///
+/// On Testing, the one chosen with [`raven_use`] while its build is
+/// there, else [`RAVEN_COMMIT`]; on Release, the revision the nightly downloaded was built from,
+/// `None` while there is none. `None` where there is no Raven. Blocking: reads the channel.
 #[must_use]
 #[inline]
 pub fn raven_in_use() -> Option<Commit> {
     os::raven_in_use()
 }
 
-/// Makes `commit`'s build the one Raven runs at from the next launch; [`RAVEN_COMMIT`] goes back
-/// to the pin.
+/// Makes `commit`'s build the one Raven runs at from the next launch.
+///
+/// [`RAVEN_COMMIT`] goes back to the pin. On Release there is one revision to run and nothing to choose.
 ///
 /// # Errors
 ///
-/// Fails if this system has no Raven, `commit` is not [`RAVEN_COMMIT`] and is not built, or the
-/// choice cannot be written.
+/// Fails if this system has no Raven, `commit` is not [`RAVEN_COMMIT`] and is not built (on
+/// Release, not downloaded), or the choice cannot be written.
 #[inline]
 pub async fn raven_use(commit: &Commit) -> io::Result<()> {
     os::raven_use(commit).await
 }
 
-/// Removes the builds of every commit but [`RAVEN_COMMIT`] and the one in use, as a new build
-/// replaces the one before it. Best effort, said in the log.
+/// Removes the builds a new build replaces.
+///
+/// Those of every commit but [`RAVEN_COMMIT`] and the one in use; on Release, where [`update`] removes the revision it replaces, it
+/// does nothing. Best effort, said in the log.
 #[inline]
 pub async fn raven_prune() {
     os::raven_prune().await;
@@ -115,8 +179,9 @@ pub fn status(runner: Runner) -> Status {
 }
 
 /// Records the owner's yes to building `pin`, which [`prepare`] asks for
-/// before it builds a [`Pin::Commit`]; a release, checked against its pin
-/// when it is downloaded, needs none.
+/// before it builds a [`Pin::Commit`]; a release, checked when it is
+/// downloaded against its pin or the hash it publishes (Raven's nightly),
+/// needs none.
 ///
 /// # Errors
 ///
@@ -166,8 +231,11 @@ pub async fn update(runner: Runner, on_progress: &mut dyn FnMut(Progress)) -> an
     }
 }
 
-/// Removes `pin`; one that is not there is already removed. With Raven's last
-/// build go its toolchain, its build log, the confirmation and the choice.
+/// Removes `pin`; one that is not there is already removed.
+///
+/// With Raven's last
+/// build go its toolchain, its build log, the confirmation and the choice; on
+/// Release, `pin` is a downloaded revision, or the nightly itself for all of them.
 ///
 /// # Errors
 ///
@@ -184,7 +252,8 @@ pub async fn remove(runner: Runner, pin: &Pin) -> io::Result<()> {
 }
 
 /// The log of the last build of `pin`; `None` for a runner that is only
-/// ever downloaded, or where there is no library to keep it in.
+/// ever downloaded (Raven on Release), or where there is no library to keep
+/// it in. Blocking for Raven: reads the channel.
 #[must_use]
 #[inline]
 pub fn log_path(runner: Runner, pin: &Pin) -> Option<PathBuf> {
@@ -194,14 +263,16 @@ pub fn log_path(runner: Runner, pin: &Pin) -> Option<PathBuf> {
     }
 }
 
+/// The Linux program that runs a Windows program under Raven.
+///
 /// `launch`, of a Windows program in its Raven prefix ([`Launch::prefix`]), turned into the
-/// Linux program that runs it under Raven, inside the toolchain that built Raven, with its session
-/// named after that prefix.
+/// Linux program that runs it under Raven, with its session named after that prefix: the nightly
+/// as it was published on Release, inside the toolchain that built Raven on Testing.
 ///
 /// # Errors
 ///
-/// Fails if this system has no Raven, none is built, `launch` has no prefix, or a path in it is
-/// not UTF-8.
+/// Fails if this system has no Raven, none is built or downloaded, `launch` has no prefix, or a
+/// path in it is not UTF-8.
 #[inline]
 pub async fn raven_launch(launch: Launch) -> anyhow::Result<Launch> {
     os::raven_launch(launch).await

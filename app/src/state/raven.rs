@@ -1,18 +1,20 @@
-//! The Raven section's state (decision #1069): Raven's builds in the active library, each built
-//! only when the player confirms it, at the pinned commit or at the newest commit of Raven's branch
-//! once a check asked for it (#1238), which one runs, and the Windows programs of the active profile
-//! that run with it.
+//! The Raven section's state (decision #1069): the library's Raven channel; on Release, the nightly
+//! Raven's project publishes, downloaded once the player confirms it; on Testing, Raven's builds in
+//! the active library, each built only when the player confirms it, at the pinned commit or at the
+//! newest commit of Raven's branch once a check asked for it (#1238), and which one runs; and the
+//! Windows programs of the active profile that run with it.
 //!
 //! Created the first time the section opens or a file is dropped on it, and kept after that, so a
-//! build outlives switching to another section. Cancelling a build is dropping its task: the
-//! build's tools end with their process group ([`decanter_runtime::runner`]).
+//! build or download outlives switching to another section. Cancelling one is dropping its task: a
+//! build's tools end with their process group, a download's files go with it
+//! ([`decanter_runtime::runner`]).
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use decanter_core::InstalledGame;
 use decanter_core::runner::{Commit, Pin, Progress, Runner, Stage};
 use decanter_ps::paths;
-use decanter_runtime::runner::{self, RavenHead};
+use decanter_runtime::runner::{self, RavenChannel, RavenHead};
 use futures::StreamExt as _;
 use futures::channel::mpsc;
 use gpui::{App, AppContext as _, AsyncApp, Context, Entity, Global, Task, WeakEntity};
@@ -24,7 +26,16 @@ use crate::runners;
 /// The end of a failed build's log the section shows; the whole of it is in the file.
 const SHOWN_LINES: usize = 12;
 
-/// A finished build: its commit and what its folder takes on disk, once measured.
+/// What a build or a download gets: a commit built here (Testing), or the nightly (Release), whose
+/// commit is known only once it is downloaded.
+#[derive(Clone, PartialEq, Eq)]
+pub enum Target {
+    Build(Commit),
+    Nightly,
+}
+
+/// A finished build or a downloaded nightly: its commit and what its folder takes on disk, once
+/// measured.
 pub struct Built {
     pub commit: Commit,
     pub size: Option<u64>,
@@ -33,23 +44,27 @@ pub struct Built {
 pub struct Raven {
     profile_id: Option<String>,
     programs: Vec<InstalledGame>,
+    /// Read off the UI thread with what is built.
+    channel: Option<RavenChannel>,
     built: Vec<Built>,
     /// The commit Raven runs at, which may not be built.
     in_use: Option<Commit>,
     /// The branch's newest commit, from the last check.
     head: Option<Result<RavenHead, Text>>,
     checking: bool,
-    /// The commit whose build the section asks the confirmation for.
-    confirming: Option<Commit>,
+    /// What the section asks the confirmation for.
+    confirming: Option<Target>,
     /// The confirmation the section asks for before removing Raven.
     confirming_remove: bool,
     /// The build whose delete waits for the confirmation.
     confirming_delete: Option<Commit>,
-    /// The build running, which dropping stops.
-    building: Option<(Commit, Task<()>)>,
+    /// The build or download running, which dropping stops.
+    building: Option<(Target, Task<()>)>,
     progress: Option<Progress>,
     removing: bool,
     error: Option<Text>,
+    /// The build log, read with what is built, while it is there.
+    log: Option<PathBuf>,
     /// The end of the build log after a failed build.
     log_tail: Vec<String>,
     /// What the latest add, drop or removal did, a line per file, and whether any failed.
@@ -72,6 +87,7 @@ impl Raven {
             let mut this = Self {
                 profile_id: None,
                 programs: Vec::new(),
+                channel: None,
                 built: Vec::new(),
                 in_use: None,
                 head: None,
@@ -83,6 +99,7 @@ impl Raven {
                 progress: None,
                 removing: false,
                 error: None,
+                log: None,
                 log_tail: Vec::new(),
                 notice: None,
             };
@@ -100,6 +117,10 @@ impl Raven {
 
     pub const fn profile_id(&self) -> Option<&String> {
         self.profile_id.as_ref()
+    }
+
+    pub const fn channel(&self) -> Option<RavenChannel> {
+        self.channel
     }
 
     pub fn built(&self) -> &[Built] {
@@ -129,7 +150,7 @@ impl Raven {
         self.checking
     }
 
-    pub const fn confirming(&self) -> Option<&Commit> {
+    pub const fn confirming(&self) -> Option<&Target> {
         self.confirming.as_ref()
     }
 
@@ -141,8 +162,8 @@ impl Raven {
         self.confirming_delete.as_ref()
     }
 
-    pub fn building(&self) -> Option<&Commit> {
-        self.building.as_ref().map(|(commit, _)| commit)
+    pub fn building(&self) -> Option<&Target> {
+        self.building.as_ref().map(|(target, _)| target)
     }
 
     pub const fn is_building(&self) -> bool {
@@ -169,9 +190,40 @@ impl Raven {
         self.notice.as_ref()
     }
 
-    /// The build log, one for every commit, where there is a library to keep it in.
-    pub fn log_path() -> Option<PathBuf> {
-        runner::raven_pin().and_then(|pin| runners::log_path(&paths::active(), Runner::Raven, &pin))
+    pub fn log(&self) -> Option<&Path> {
+        self.log.as_deref()
+    }
+
+    /// Makes `channel` the library's; never while a build, a download or a removal runs, since
+    /// each works on the channel it started on.
+    pub fn set_channel(&self, channel: RavenChannel, cx: &mut Context<Self>) {
+        if self.channel == Some(channel) || self.building.is_some() || self.removing {
+            return;
+        }
+        cx.spawn(async move |this, cx| {
+            let saved = cx.background_spawn(async move { channel.save() }).await;
+            let _ = this.update(cx, |this, cx| {
+                match saved {
+                    Ok(()) => {
+                        tracing::info!(?channel, "Raven channel changed");
+                        this.channel = Some(channel);
+                        this.error = None;
+                    }
+                    Err(err) => {
+                        tracing::warn!(?channel, %err, "could not save the Raven channel");
+                        this.error = Some(Text::new("raven.channel.save_error").arg("error", err));
+                    }
+                }
+                this.confirming = None;
+                this.confirming_remove = false;
+                this.confirming_delete = None;
+                this.head = None;
+                this.log_tail.clear();
+                cx.notify();
+            });
+            reload(&this, cx).await;
+        })
+        .detach();
     }
 
     fn sync_profile(&mut self, cx: &mut Context<Self>) {
@@ -230,11 +282,11 @@ impl Raven {
         .detach();
     }
 
-    /// The section's Compilar for `commit`: the confirmation comes first, every time, since it
-    /// says what the build downloads and takes.
-    pub fn ask_build(&mut self, commit: &Commit, cx: &mut Context<Self>) {
+    /// The section's Compilar for a commit, or Descargar for the nightly: the confirmation comes
+    /// first, every time, since it says what the build or the download fetches and takes.
+    pub fn ask_build(&mut self, target: Target, cx: &mut Context<Self>) {
         if self.building.is_none() && !self.removing {
-            self.confirming = Some(commit.clone());
+            self.confirming = Some(target);
             self.confirming_remove = false;
             self.confirming_delete = None;
             self.error = None;
@@ -262,11 +314,22 @@ impl Raven {
         cx.notify();
     }
 
-    /// The player's yes, recorded before the build starts.
+    /// The player's yes, recorded before the build or the download starts.
     pub fn confirm_build(&mut self, cx: &mut Context<Self>) {
-        let Some(commit) = self.confirming.take() else {
-            return;
-        };
+        if let Some(target) = self.confirming.take() {
+            self.start(target, cx);
+        }
+    }
+
+    /// The nightly's Actualizar: what the player confirmed when it was first downloaded, fetched
+    /// again as it is published now.
+    pub fn update_nightly(&mut self, cx: &mut Context<Self>) {
+        if self.confirming.is_none() {
+            self.start(Target::Nightly, cx);
+        }
+    }
+
+    fn start(&mut self, target: Target, cx: &mut Context<Self>) {
         if self.building.is_some() || self.removing {
             cx.notify();
             return;
@@ -275,27 +338,34 @@ impl Raven {
         self.error = None;
         self.log_tail.clear();
         let task = cx.spawn({
-            let commit = commit.clone();
-            async move |this, cx| build(&this, &commit, cx).await
+            let target = target.clone();
+            async move |this, cx| build(&this, &target, cx).await
         });
-        self.building = Some((commit, task));
+        self.building = Some((target, task));
         cx.notify();
     }
 
-    /// Stops the build: its task goes, and with it the build's tools and its folder.
+    /// Stops the build or the download: its task goes, and with it the build's tools and its
+    /// folder, or the download's files.
     pub fn stop_build(&mut self, cx: &mut Context<Self>) {
-        if let Some((_, task)) = self.building.take() {
-            tracing::info!("Raven build stopped by the player");
+        if let Some((target, task)) = self.building.take() {
+            tracing::info!(
+                nightly = target == Target::Nightly,
+                "Raven build or download stopped by the player"
+            );
             drop(task);
             self.progress = None;
-            self.error = Some(Text::new("raven.build.stopped"));
+            self.error = Some(Text::new(match target {
+                Target::Build(_) => "raven.build.stopped",
+                Target::Nightly => "raven.nightly.stopped",
+            }));
             cx.notify();
             self.reload(cx);
         }
     }
 
-    /// Removes every build of Raven and, with the last, its toolchain; never while a program runs
-    /// or a build runs.
+    /// Removes every build of Raven and, with the last, its toolchain, or every nightly downloaded;
+    /// never while a program runs or a build runs.
     pub fn remove_build(&mut self, cx: &mut Context<Self>) {
         self.confirming_remove = false;
         // The build in use goes last, so a removal cut short leaves Raven runnable.
@@ -452,8 +522,15 @@ fn notice(outcome: Vec<(String, Result<InstalledGame, Text>)>) -> Option<(Vec<Te
 
 async fn reload(this: &WeakEntity<Raven>, cx: &mut AsyncApp) {
     let root = paths::active();
-    let (built, in_use) = cx
+    let (channel, built, in_use, log) = cx
         .background_spawn(async move {
+            let channel = RavenChannel::active();
+            // The folder a commit's files are in: a build's checkout and its build tree, or a
+            // downloaded nightly.
+            let folder = match channel {
+                RavenChannel::Release => runner::raven_nightly_dir(),
+                RavenChannel::Testing => runner::raven_dir(),
+            };
             let status = runners::status(&root, Runner::Raven).await;
             let built = status
                 .installed()
@@ -463,24 +540,34 @@ async fn reload(this: &WeakEntity<Raven>, cx: &mut AsyncApp) {
                     Pin::Release(_) => None,
                 })
                 .map(|commit| {
-                    // The commit's folder: the checkout and its build tree, which Raven runs from.
-                    let size = runner::raven_dir()
+                    let size = folder
+                        .as_ref()
                         .and_then(|folder| decanter_core::directory_size(&folder.join(commit.as_str())).ok());
                     Built { commit, size }
                 })
                 .collect();
-            (built, runner::raven_in_use())
+            let log = log_path(&root).filter(|log| log.is_file());
+            (channel, built, runner::raven_in_use(), log)
         })
         .await;
     let _ = this.update(cx, |this, cx| {
+        this.channel = Some(channel);
         this.built = built;
         this.in_use = in_use;
+        this.log = log;
         cx.notify();
     });
 }
 
-/// What was just built is what runs, and the build it replaces goes ([`runner::raven_prune`]).
-async fn build(this: &WeakEntity<Raven>, commit: &Commit, cx: &mut AsyncApp) {
+/// The build log, one for every commit, where there is a library to keep it in and the channel
+/// builds. Blocking: reads the channel.
+fn log_path(root: &paths::Root) -> Option<PathBuf> {
+    runner::raven_pin().and_then(|pin| runners::log_path(root, Runner::Raven, &pin))
+}
+
+/// What was just built is what runs, and the build it replaces goes ([`runner::raven_prune`]); a
+/// nightly's update removes the one it replaces itself.
+async fn build(this: &WeakEntity<Raven>, target: &Target, cx: &mut AsyncApp) {
     let (sender, mut receiver) = mpsc::unbounded::<Progress>();
     let shown = this.clone();
     let _shown = cx.spawn(async move |cx| {
@@ -512,17 +599,9 @@ async fn build(this: &WeakEntity<Raven>, commit: &Commit, cx: &mut AsyncApp) {
         }
     };
     let root = paths::active();
-    let pin = Pin::Commit(commit.clone());
-    let built = match runners::confirm(&root, Runner::Raven, &pin).await {
-        Ok(()) => runners::prepare(&root, Runner::Raven, &pin, &mut report, &mut |_| {}).await,
-        Err(err) => Err(err),
-    };
-    let (error, log_tail) = match built {
-        Ok(_) => (adopt(commit).await, Vec::new()),
-        Err(err) => {
-            tracing::warn!(error = %err, "Raven build failed");
-            (Some(err.text()), log_tail().await)
-        }
+    let (error, log_tail) = match target {
+        Target::Build(commit) => build_commit(root, commit, &mut report, cx).await,
+        Target::Nightly => (download_nightly(&root, &mut report).await, Vec::new()),
     };
     // Reloaded before `building` is cleared: dropping that task is dropping this one.
     reload(this, cx).await;
@@ -544,8 +623,51 @@ async fn adopt(commit: &Commit) -> Option<Text> {
     None
 }
 
-async fn log_tail() -> Vec<String> {
-    let Some(path) = Raven::log_path() else {
+/// The player's yes recorded, then the build; why it failed and the end of its log if it did.
+async fn build_commit(
+    root: paths::Root,
+    commit: &Commit,
+    report: &mut dyn FnMut(Progress),
+    cx: &AsyncApp,
+) -> (Option<Text>, Vec<String>) {
+    let pin = Pin::Commit(commit.clone());
+    let built = match runners::confirm(&root, Runner::Raven, &pin).await {
+        Ok(()) => runners::prepare(&root, Runner::Raven, &pin, report, &mut |_| {}).await,
+        Err(err) => Err(err),
+    };
+    match built {
+        Ok(_) => (adopt(commit).await, Vec::new()),
+        Err(err) => {
+            tracing::warn!(error = %err, "Raven build failed");
+            let log = cx.background_spawn(async move { log_path(&root) }).await;
+            (Some(err.text()), log_tail(log).await)
+        }
+    }
+}
+
+/// Confirmed, since the nightly records no confirmation of its own, then fetched as it is published
+/// now.
+async fn download_nightly(root: &paths::Root, report: &mut dyn FnMut(Progress)) -> Option<Text> {
+    let Some(pin) = runner::raven_nightly_pin() else {
+        tracing::error!(tag = runner::RAVEN_NIGHTLY, "Raven's nightly is no release tag");
+        return Some(Text::new("raven.nightly.failed").arg("error", runner::RAVEN_NIGHTLY));
+    };
+    let downloaded = match runners::confirm(root, Runner::Raven, &pin).await {
+        Ok(()) => runners::update(root, Runner::Raven, report, &mut |_| {}).await,
+        Err(err) => Err(err),
+    };
+    let Err(err) = downloaded else {
+        return None;
+    };
+    tracing::warn!(error = %err, "Raven's nightly download failed");
+    Some(match err {
+        runners::Error::Prepare(_, err) => Text::new("raven.nightly.failed").arg("error", format!("{err:#}")),
+        err => err.text(),
+    })
+}
+
+async fn log_tail(log: Option<PathBuf>) -> Vec<String> {
+    let Some(path) = log else {
         return Vec::new();
     };
     let Ok(text) = tokio::fs::read_to_string(&path).await else {

@@ -1,23 +1,24 @@
-//! The Raven section (decision #1069): Raven's build, built here only after the player confirms
-//! what it downloads and takes, and the Windows programs that run with it, added with a file
-//! picker or dropped on the section. Experimental, and says so.
+//! The Raven section (decision #1069): the library's Raven channel; Raven's nightly (Release) or
+//! its build (Testing), downloaded or built here only after the player confirms what it fetches
+//! and takes; and the Windows programs that run with it, added with a file picker or dropped on the
+//! section. Experimental, and says so.
 
 use std::borrow::Cow;
 use std::collections::VecDeque;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use decanter_core::InstalledGame;
-use decanter_core::runner::{Commit, Progress, Runner};
+use decanter_core::runner::{Commit, Progress, Runner, Stage};
 use decanter_ps::process::{Job, State};
-use decanter_runtime::runner::{self, RavenHead};
+use decanter_runtime::runner::{self, RavenChannel, RavenHead};
 use gpui::{AnyElement, App, Context, Div, Entity, SharedString, Window, div, prelude::*, px, rgb};
 use rust_i18n::t;
 
 use crate::i18n::Text;
 use crate::runners;
-use crate::state::{AppState, Raven, RavenBuilt};
+use crate::state::{AppState, Raven, RavenBuilt, RavenTarget};
 use crate::theme;
-use crate::widgets::{ButtonKind, button, confirm_panel, progress_bar};
+use crate::widgets::{ButtonKind, button, checkbox_large, confirm_panel, nav, progress_bar};
 
 /// The end of a failed run's output shown under its program; the whole run is in its log.
 const SHOWN_RUN_LINES: usize = 8;
@@ -75,47 +76,106 @@ impl Render for RavenView {
             .child(header)
             .child(theme::muted(t!("raven.description")))
             .child(theme::muted(t!("raven.license")).text_size(px(11.5)))
+            .child(channel_card(&self.raven, cx))
             .child(build_card(&self.raven, cx))
             .child(self.programs_card(cx));
         theme::page("raven-page", column)
     }
 }
 
-/// The build in use with its commit and size, or none; the branch's newest commit once checked;
-/// building with its progress and Cancelar, or why the last build failed with the end of its log;
-/// and the other builds to run or delete.
+/// Release and Testing, as the PS section's Ajustes shows psport's; not while a build, a download
+/// or a removal runs, since each works on the channel it started on.
+fn channel_card(raven: &Entity<Raven>, cx: &App) -> AnyElement {
+    let state = raven.read(cx);
+    let busy = state.is_building() || state.is_removing();
+    theme::card()
+        .p_4()
+        .gap_2()
+        .child(theme::h3(t!("raven.channel.title")))
+        .child(
+            theme::card()
+                .child(channel_row(raven, state, RavenChannel::Release, busy, false))
+                .child(channel_row(raven, state, RavenChannel::Testing, busy, true)),
+        )
+        .into_any_element()
+}
+
+fn channel_row(raven: &Entity<Raven>, state: &Raven, channel: RavenChannel, busy: bool, last: bool) -> AnyElement {
+    let (id, title, description) = match channel {
+        RavenChannel::Release => (
+            "raven-channel-release",
+            t!("raven.channel.release.title"),
+            t!("raven.channel.release.description"),
+        ),
+        RavenChannel::Testing => (
+            "raven-channel-testing",
+            t!("raven.channel.testing.title"),
+            t!("raven.channel.testing.description"),
+        ),
+    };
+    let raven = raven.clone();
+    nav::tab_stop(theme::list_row(id, last))
+        .when(!busy, |row| {
+            row.cursor_pointer()
+                .on_click(move |_, _, cx| raven.update(cx, |raven, cx| raven.set_channel(channel, cx)))
+        })
+        .child(checkbox_large(state.channel() == Some(channel)))
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .min_w_0()
+                .child(SharedString::from(title))
+                .child(theme::muted(description)),
+        )
+        .into_any_element()
+}
+
+/// The build or nightly in use with its commit and size, or none; on Testing, the branch's newest
+/// commit once checked; building or downloading with its progress and Cancelar, or why the last
+/// one failed, with the end of a build's log; and, on Testing, the other builds to run or delete.
 fn build_card(raven: &Entity<Raven>, cx: &App) -> AnyElement {
     let state = raven.read(cx);
     let busy = state.is_building() || state.is_removing();
+    let is_release = state.channel() == Some(RavenChannel::Release);
     let pinned = Commit::try_new(runner::RAVEN_COMMIT);
     let tail = (!state.log_tail().is_empty()).then(|| {
         theme::mono()
             .text_size(px(11.))
             .children(state.log_tail().iter().map(|line| div().truncate().child(line.clone())))
     });
+    // A crash between a nightly's install and the removal of the one it replaced can leave two,
+    // which Eliminar removes together, since Release has nothing to choose between.
     let others = state
         .built()
         .iter()
-        .filter(|built| state.in_use() != Some(&built.commit));
+        .filter(|built| !is_release && state.in_use() != Some(&built.commit));
     let count = others.clone().count();
     let rows = others
         .enumerate()
         .map(|(index, built)| build_row(raven, index, built, pinned.as_ref(), busy, index + 1 == count));
+    let title = if is_release {
+        t!("raven.nightly.title")
+    } else {
+        t!("raven.build.title")
+    };
     theme::card()
         .p_4()
         .gap_2()
-        .child(theme::h3(t!("raven.build.title")))
+        .child(theme::h3(title))
         .child(status(state))
-        .children(state.head().map(|head| head_line(state, head)))
-        .children(
-            state
-                .confirming()
-                .map(|commit| confirmation(raven, commit, pinned.as_ref())),
-        )
-        .children(
-            (state.is_confirming_remove() && !state.built().is_empty())
-                .then(|| remove_confirmation(raven, state.built().iter().filter_map(|built| built.size).sum())),
-        )
+        .children(state.head().filter(|_| !is_release).map(|head| head_line(state, head)))
+        .children(state.confirming().map(|target| match target {
+            RavenTarget::Build(commit) => confirmation(raven, commit, pinned.as_ref()),
+            RavenTarget::Nightly => nightly_confirmation(raven),
+        }))
+        .children((state.is_confirming_remove() && !state.built().is_empty()).then(|| {
+            remove_confirmation(
+                raven,
+                is_release,
+                state.built().iter().filter_map(|built| built.size).sum(),
+            )
+        }))
         .children(
             state
                 .confirming_delete()
@@ -131,22 +191,35 @@ fn build_card(raven: &Entity<Raven>, cx: &App) -> AnyElement {
         .into_any_element()
 }
 
-/// Building with its progress, removing, or the build Raven runs with its commit and size.
+/// Building or downloading with its progress, removing, or the build or nightly Raven runs with its
+/// commit and size.
 fn status(state: &Raven) -> Div {
-    if let Some(commit) = state.building() {
-        return progress(commit, state.progress());
+    if let Some(target) = state.building() {
+        return progress(target, state.progress());
     }
     if state.is_removing() {
         return theme::muted(t!("raven.build.removing"));
     }
+    let is_release = state.channel() == Some(RavenChannel::Release);
     let Some(built) = state.in_use_built() else {
-        return div().child(t!("raven.build.absent"));
+        return div().child(if is_release {
+            t!("raven.nightly.absent")
+        } else {
+            t!("raven.build.absent")
+        });
     };
     let commit = built.commit.short().to_owned();
-    div().child(SharedString::from(built.size.map_or_else(
-        || t!("raven.build.built_measuring", commit = commit),
-        |size| t!("raven.build.built", commit = commit, size = crate::format::bytes(size)),
-    )))
+    let text = match (is_release, built.size) {
+        (true, Some(size)) => t!(
+            "raven.nightly.installed",
+            commit = commit,
+            size = crate::format::bytes(size)
+        ),
+        (true, None) => t!("raven.nightly.installed_measuring", commit = commit),
+        (false, Some(size)) => t!("raven.build.built", commit = commit, size = crate::format::bytes(size)),
+        (false, None) => t!("raven.build.built_measuring", commit = commit),
+    };
+    div().child(SharedString::from(text))
 }
 
 /// What the last check found: Raven already runs the branch's newest commit, a newer one, or why
@@ -168,8 +241,9 @@ fn head_line(state: &Raven, head: &Result<RavenHead, Text>) -> Div {
     }
 }
 
-/// Cancelar while building; otherwise Buscar actualizaciones, building the branch's newest commit
-/// or the pinned one, going back to the pinned one, and Eliminar; and the build log.
+/// Cancelar while building or downloading; otherwise, on Release, downloading or updating the
+/// nightly and Eliminar; on Testing, Buscar actualizaciones, building the branch's newest commit or
+/// the pinned one, going back to the pinned one, and Eliminar; and the build log while there is one.
 fn actions(raven: &Entity<Raven>, state: &Raven, pinned: Option<&Commit>) -> Div {
     let mut actions = div().flex().flex_wrap().gap_2().mt_2();
     if state.is_building() {
@@ -178,13 +252,60 @@ fn actions(raven: &Entity<Raven>, state: &Raven, pinned: Option<&Commit>) -> Div
             button("raven-cancel", ButtonKind::Secondary, t!("raven.build.cancel"), false)
                 .on_click(move |_, _, cx| raven.update(cx, Raven::stop_build)),
         );
+    } else if state.channel() == Some(RavenChannel::Release) {
+        actions = actions.children(nightly_buttons(raven, state));
     } else {
         actions = actions
             .child(check_button(raven, state))
             .children(build_buttons(raven, state, pinned));
     }
-    let log = Raven::log_path().filter(|path| path.is_file());
+    let log = state.log().map(Path::to_path_buf);
     actions.children(log.map(|log| open_button("raven-build-log", t!("raven.build.open_log"), log)))
+}
+
+/// Descargar, which asks first, while no nightly is here; Actualizar, which fetches the nightly as
+/// it is published now, once one is; and Eliminar.
+fn nightly_buttons(raven: &Entity<Raven>, state: &Raven) -> Vec<AnyElement> {
+    let asking = state.confirming().is_some() || state.is_confirming_remove();
+    let blocked = asking || state.is_removing();
+    let mut buttons = Vec::with_capacity(2);
+    if state.built().is_empty() {
+        let raven = raven.clone();
+        buttons.push(
+            button(
+                "raven-download",
+                ButtonKind::Primary,
+                t!("raven.nightly.download"),
+                blocked,
+            )
+            .when(!blocked, |b| {
+                b.on_click(move |_, _, cx| raven.update(cx, |raven, cx| raven.ask_build(RavenTarget::Nightly, cx)))
+            })
+            .into_any_element(),
+        );
+        return buttons;
+    }
+    let (update, remove) = (raven.clone(), raven.clone());
+    buttons.push(
+        button(
+            "raven-update",
+            ButtonKind::Secondary,
+            t!("raven.nightly.update"),
+            blocked,
+        )
+        .when(!blocked, |b| {
+            b.on_click(move |_, _, cx| update.update(cx, Raven::update_nightly))
+        })
+        .into_any_element(),
+    );
+    buttons.push(
+        button("raven-remove", ButtonKind::Secondary, t!("raven.build.remove"), blocked)
+            .when(!blocked, |b| {
+                b.on_click(move |_, _, cx| remove.update(cx, Raven::ask_remove))
+            })
+            .into_any_element(),
+    );
+    buttons
 }
 
 fn check_button(raven: &Entity<Raven>, state: &Raven) -> gpui::Stateful<Div> {
@@ -215,7 +336,9 @@ fn build_buttons(raven: &Entity<Raven>, state: &Raven, pinned: Option<&Commit>) 
         let label = t!("raven.update.build", commit = head.commit.short());
         buttons.push(
             button("raven-build-newest", ButtonKind::Primary, label, false)
-                .on_click(move |_, _, cx| raven.update(cx, |raven, cx| raven.ask_build(&commit, cx)))
+                .on_click(move |_, _, cx| {
+                    raven.update(cx, |raven, cx| raven.ask_build(RavenTarget::Build(commit.clone()), cx));
+                })
                 .into_any_element(),
         );
     }
@@ -229,7 +352,9 @@ fn build_buttons(raven: &Entity<Raven>, state: &Raven, pinned: Option<&Commit>) 
             let (raven, pin) = (raven.clone(), pin.clone());
             buttons.push(
                 button("raven-build", ButtonKind::Primary, label, false)
-                    .on_click(move |_, _, cx| raven.update(cx, |raven, cx| raven.ask_build(&pin, cx)))
+                    .on_click(move |_, _, cx| {
+                        raven.update(cx, |raven, cx| raven.ask_build(RavenTarget::Build(pin.clone()), cx));
+                    })
                     .into_any_element(),
             );
         }
@@ -372,13 +497,54 @@ fn confirmation(raven: &Entity<Raven>, commit: &Commit, pinned: Option<&Commit>)
         .into_any_element()
 }
 
-/// What removing takes away, with the size when it is measured.
-fn remove_confirmation(raven: &Entity<Raven>, size: u64) -> AnyElement {
+/// What downloading the nightly fetches, from where, what it takes, and that it changes every
+/// night, with the player's yes or no.
+fn nightly_confirmation(raven: &Entity<Raven>) -> AnyElement {
     let (yes, no) = (raven.clone(), raven.clone());
-    let body = if size > 0 {
-        t!("raven.confirm_remove.body_size", size = crate::format::bytes(size))
-    } else {
-        t!("raven.confirm_remove.body")
+    div()
+        .flex()
+        .flex_col()
+        .gap_2()
+        .p_3()
+        .border_1()
+        .border_color(rgb(theme::ACCENT_GOLD))
+        .rounded_md()
+        .child(theme::h3(t!("raven.nightly.confirm.title")))
+        .child(theme::mono().child(t!("raven.confirm.repo", repo = REPOSITORY)))
+        .child(div().child(SharedString::from(t!("raven.nightly.confirm.text"))))
+        .child(theme::error(t!("raven.nightly.confirm.unstable")))
+        .child(
+            div()
+                .flex()
+                .gap_2()
+                .child(
+                    button(
+                        "raven-confirm",
+                        ButtonKind::Primary,
+                        t!("raven.nightly.confirm.yes"),
+                        false,
+                    )
+                    .on_click(move |_, _, cx| yes.update(cx, Raven::confirm_build)),
+                )
+                .child(
+                    button("raven-confirm-no", ButtonKind::Secondary, t!("raven.confirm.no"), false)
+                        .on_click(move |_, _, cx| no.update(cx, Raven::cancel_confirm)),
+                ),
+        )
+        .into_any_element()
+}
+
+/// What removing takes away, with the size when it is measured.
+fn remove_confirmation(raven: &Entity<Raven>, is_release: bool, size: u64) -> AnyElement {
+    let (yes, no) = (raven.clone(), raven.clone());
+    let body = match (is_release, size > 0) {
+        (true, true) => t!(
+            "raven.confirm_remove.nightly_body_size",
+            size = crate::format::bytes(size)
+        ),
+        (true, false) => t!("raven.confirm_remove.nightly_body"),
+        (false, true) => t!("raven.confirm_remove.body_size", size = crate::format::bytes(size)),
+        (false, false) => t!("raven.confirm_remove.body"),
     };
     confirm_panel(
         "raven-confirm-remove",
@@ -404,27 +570,67 @@ fn delete_confirmation(raven: &Entity<Raven>, commit: &Commit) -> AnyElement {
     .into_any_element()
 }
 
-fn progress(commit: &Commit, progress: Option<&Progress>) -> Div {
-    let (text, fraction) = progress.map_or_else(
-        || (t!("raven.build.stage.starting"), None),
-        |progress| runners::progress(Runner::Raven, progress),
-    );
+fn progress(target: &RavenTarget, progress: Option<&Progress>) -> Div {
+    let (line, fraction) = match target {
+        RavenTarget::Build(commit) => {
+            let (text, fraction) = progress.map_or_else(
+                || (t!("raven.build.stage.starting"), None),
+                |progress| runners::progress(Runner::Raven, progress),
+            );
+            (
+                t!("raven.build.building", commit = commit.short(), stage = text),
+                fraction,
+            )
+        }
+        RavenTarget::Nightly => {
+            let (text, fraction) = progress.map_or_else(|| (t!("raven.build.stage.starting"), None), nightly_progress);
+            (t!("raven.nightly.downloading", stage = text), fraction)
+        }
+    };
     div()
         .flex()
         .flex_col()
         .gap_1()
-        .child(theme::muted(t!(
-            "raven.build.building",
-            commit = commit.short(),
-            stage = text
-        )))
+        .child(theme::muted(line))
         .child(progress_bar("raven-progress", fraction, 4.))
+}
+
+/// The nightly's download is one tarball, then its unpacking; nothing in it is built. The bar is
+/// the build's, whose download stage counts the same bytes.
+fn nightly_progress(progress: &Progress) -> (Cow<'static, str>, Option<f64>) {
+    let (_, fraction) = runners::progress(Runner::Raven, progress);
+    let text = match (&progress.stage, progress.total) {
+        (Stage::Downloading, Some(total)) => t!(
+            "raven.nightly.stage.downloading_total",
+            received = crate::format::bytes(progress.received),
+            total = crate::format::bytes(total)
+        ),
+        (Stage::Downloading, None) => t!(
+            "raven.nightly.stage.downloading",
+            received = crate::format::bytes(progress.received)
+        ),
+        (
+            Stage::Unpacking
+            | Stage::Verifying
+            | Stage::Sources
+            | Stage::Configuring
+            | Stage::Compiling
+            | Stage::Assembling,
+            _,
+        ) => t!("raven.build.stage.unpacking"),
+    };
+    (text, fraction)
 }
 
 impl RavenView {
     fn programs_card(&self, cx: &mut Context<Self>) -> AnyElement {
         let state = self.raven.read(cx);
         let is_built = state.in_use_built().is_some() && !state.is_building() && !state.is_removing();
+        let needs = if state.channel() == Some(RavenChannel::Release) {
+            t!("raven.programs.needs_download")
+        } else {
+            t!("raven.programs.needs_build")
+        };
         let profile_id = state.profile_id().cloned();
         let background = AppState::get(cx).background.read(cx);
         let count = state.programs().len();
@@ -440,6 +646,7 @@ impl RavenView {
                     program,
                     background.running.contains(&program.game_id),
                     is_built,
+                    &needs,
                     job,
                     profile_id.as_deref(),
                     index + 1 == count,
@@ -486,6 +693,7 @@ fn program_row(
     program: &InstalledGame,
     is_running: bool,
     is_built: bool,
+    needs: &str,
     job: Option<&Job>,
     profile_id: Option<&str>,
     last: bool,
@@ -583,7 +791,7 @@ fn program_row(
                         .child(theme::muted(path).text_size(px(11.)).truncate()),
                 )
                 .when(!is_built && !is_running, |row| {
-                    row.child(theme::muted(t!("raven.programs.needs_build")).text_size(px(11.)))
+                    row.child(theme::muted(needs.to_owned()).text_size(px(11.)))
                 })
                 .child(actions),
         )
