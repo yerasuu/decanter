@@ -187,7 +187,7 @@ IDL files and headers under mingw-w64's ZPL-2.1 and their own notices), GNU Biso
 «Añadir…» (a file picker) or dropping files on the section adds Windows programs (a PE executable, read by
 `app/src/external/probe`, never run, changed or moved). Dropped anywhere else in the window, a program is still
 added as an external game of the library ([drop-executable.md](drop-executable.md)). Each program has
-«Ejecutar»/«Detener», «Quitar» (its manifest, its prefix and the `.apps` and `.layers` folders beside it) and «Registro», the log of its last run; a run
+«Ejecutar»/«Detener», «Quitar» (its manifest, its prefix and the `.apps`, `.layers` and `.snapshots` folders beside it) and «Registro», the log of its last run; a run
 that fails shows the end of its output under the program.
 
 A program runs through the launch interface's `raven` kind (`app/src/launch/raven.rs`): Raven, started from the
@@ -277,7 +277,7 @@ Still missing from decanter's build:
 
 Programs take their arguments after `--`; anything between the program and `--` is read as a further PE module
 to load (`native/main.cpp`), so decanter passes none. Raven keeps two folders beside each prefix,
-`<prefix>.apps` and `<prefix>.layers`. No GUI program, installer or game has been run against this pin.
+`<prefix>.apps`, `<prefix>.layers` and, from the snapshot Raven takes before an installer, `<prefix>.snapshots`. No GUI program, installer or game has been run against this pin.
 
 ## Patches
 

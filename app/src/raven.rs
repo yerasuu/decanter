@@ -97,8 +97,8 @@ pub fn add(profile_id: &str, path: &Path) -> Result<InstalledGame, Text> {
     Ok(program)
 }
 
-/// Forgets the program and deletes its Raven prefix with the `.apps` and `.layers` folders Raven keeps
-/// beside it. Blocking.
+/// Forgets the program and deletes its Raven prefix with the `.apps`, `.layers` and `.snapshots`
+/// folders Raven keeps beside it. Blocking.
 ///
 /// # Errors
 /// When the manifest or the prefix can't be removed; the text is ready to show.
@@ -110,7 +110,7 @@ pub fn remove(profile_id: &str, id: &str) -> Result<(), Text> {
         .remove_manifest(profile_id, Storefront::Unspecified, id)
         .map_err(|err| Text::new("raven.errors.remove").arg("error", err))?;
     if let Some(prefix) = prefix(id) {
-        for folder in [".apps", ".layers"].map(|suffix| {
+        for folder in [".apps", ".layers", ".snapshots"].map(|suffix| {
             let mut name = prefix.as_os_str().to_owned();
             name.push(suffix);
             PathBuf::from(name)
