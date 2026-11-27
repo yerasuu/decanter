@@ -28,6 +28,7 @@ pub(super) fn plan(account_id: &str, game: &InstalledGame, executable: PathBuf) 
         ("prefix", prefix.path().display().to_string()),
     ];
     launch.prefix = Some(prefix);
+    launch.folder_grant = game.folder_grant;
     Some(Planned {
         launch,
         launcher: LAUNCHER,

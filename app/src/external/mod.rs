@@ -132,6 +132,7 @@ pub fn save(profile_id: &str, id: &str, draft: Draft) -> Result<(), Text> {
         branch: None,
         language: None,
         dlcs: Default::default(),
+        folder_grant: None,
         cloud_save_path: None,
         cloud_save_last_sync: None,
         umu_id: draft.umu.as_ref().map(|umu| umu.id.clone()),

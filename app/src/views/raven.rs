@@ -7,8 +7,8 @@ use std::borrow::Cow;
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 
-use decanter_core::InstalledGame;
 use decanter_core::runner::{Commit, Progress, Runner, Stage};
+use decanter_core::{FolderGrant, InstalledGame};
 use decanter_ps::process::{Job, State};
 use decanter_runtime::runner::{self, RavenChannel, RavenHead};
 use gpui::{AnyElement, App, Context, Div, Entity, SharedString, Window, div, prelude::*, px, rgb};
@@ -18,7 +18,9 @@ use crate::i18n::Text;
 use crate::runners;
 use crate::state::{AppState, Raven, RavenBuilt, RavenTarget};
 use crate::theme;
-use crate::widgets::{ButtonKind, button, checkbox_large, confirm_panel, nav, progress_bar};
+use crate::widgets::{
+    ButtonKind, Select, button, checkbox_large, confirm_panel, nav, progress_bar, select::SelectStyle,
+};
 
 /// The end of a failed run's output shown under its program; the whole run is in its log.
 const SHOWN_RUN_LINES: usize = 8;
@@ -682,7 +684,8 @@ impl RavenView {
     }
 }
 
-/// One program: Ejecutar or Detener, Quitar, its run log, and the end of a run that failed.
+/// One program: Ejecutar or Detener, Quitar, its run log, how much of its folder it may reach, and
+/// the end of a run that failed.
 #[expect(
     clippy::too_many_arguments,
     reason = "a row reads what the card already holds, rather than reading it again per row"
@@ -788,7 +791,8 @@ fn program_row(
                         .flex_1()
                         .min_w_0()
                         .child(div().truncate().child(program.name.clone()))
-                        .child(theme::muted(path).text_size(px(11.)).truncate()),
+                        .child(theme::muted(path).text_size(px(11.)).truncate())
+                        .child(folder_grant(raven, index, program, is_running)),
                 )
                 .when(!is_built && !is_running, |row| {
                     row.child(theme::muted(needs.to_owned()).text_size(px(11.)))
@@ -797,6 +801,69 @@ fn program_row(
         )
         .children(output.map(|output| div().px(px(18.)).pb_3().child(output)))
         .into_any_element()
+}
+
+/// Raven's sandbox keeps a program out of its executable's folder unless the player grants it here;
+/// not changed while it runs, since the grant is given at its start.
+fn folder_grant(raven: &Entity<Raven>, index: usize, program: &InstalledGame, is_running: bool) -> Div {
+    let control = if is_running {
+        theme::muted(grant_label(program.folder_grant))
+            .text_size(px(11.))
+            .into_any_element()
+    } else {
+        let options = [None, Some(FolderGrant::Read), Some(FolderGrant::Write)].map(|grant| {
+            (
+                SharedString::from(grant_value(grant)),
+                SharedString::from(grant_label(grant)),
+            )
+        });
+        let (raven, id) = (raven.clone(), program.game_id.clone());
+        Select::new(
+            ("raven-folder-grant", index),
+            options,
+            grant_value(program.folder_grant),
+        )
+        .style(SelectStyle::Small)
+        .on_change(move |value, _, cx| {
+            let grant = match value.as_ref() {
+                "read" => Some(FolderGrant::Read),
+                "write" => Some(FolderGrant::Write),
+                _ => None,
+            };
+            raven.update(cx, |raven, cx| raven.set_folder_grant(&id, grant, cx));
+        })
+        .into_any_element()
+    };
+    div()
+        .flex()
+        .flex_col()
+        .gap_1()
+        .mt_1()
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap_2()
+                .child(theme::muted(t!("raven.programs.folder_grant.label")).text_size(px(11.)))
+                .child(control),
+        )
+        .child(theme::muted(t!("raven.programs.folder_grant.hint")).text_size(px(11.)))
+}
+
+const fn grant_value(grant: Option<FolderGrant>) -> &'static str {
+    match grant {
+        None => "none",
+        Some(FolderGrant::Read) => "read",
+        Some(FolderGrant::Write) => "write",
+    }
+}
+
+fn grant_label(grant: Option<FolderGrant>) -> Cow<'static, str> {
+    match grant {
+        None => t!("raven.programs.folder_grant.none"),
+        Some(FolderGrant::Read) => t!("raven.programs.folder_grant.read"),
+        Some(FolderGrant::Write) => t!("raven.programs.folder_grant.write"),
+    }
 }
 
 /// Raven's own last word on why a program stopped, put plainly, for the two ways it stops a program

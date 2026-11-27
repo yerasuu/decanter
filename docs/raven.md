@@ -248,8 +248,8 @@ IDL files and headers under mingw-w64's ZPL-2.1 and their own notices), GNU Biso
 «Añadir…» (a file picker) or dropping files on the section adds Windows programs (a PE executable, read by
 `app/src/external/probe`, never run, changed or moved). Dropped anywhere else in the window, a program is still
 added as an external game of the library ([drop-executable.md](drop-executable.md)). Each program has
-«Ejecutar»/«Detener», «Quitar» (its manifest, its prefix and the `.apps`, `.layers` and `.snapshots` folders beside it) and «Registro», the log of its last run; a run
-that fails shows the end of its output under the program.
+«Ejecutar»/«Detener», «Quitar» (its manifest, its prefix and the `.apps`, `.layers` and `.snapshots` folders beside it), «Registro», the log of its last run, and «Acceso a su carpeta»
+([Its folder](#its-folder)); a run that fails shows the end of its output under the program.
 
 A program runs through the launch interface's `raven` kind (`app/src/launch/raven.rs`): Raven, as a Linux
 program whose session is named by the program's prefix, so Detener and closing decanter reach it like any other
@@ -260,8 +260,12 @@ game. On Release it is the nightly's `runtime/raven`, started directly; on Testi
 
 ```sh
 RAVEN_WARM=0 RAVEN_PREFIX=<prefix> raven --run-process --execution=native --timeout-ms=86400000 [--desktop=wayland] \
-    --stdio=inherit program.exe
+    --stdio=inherit --grant-read=<file or folder> | --grant-write=<folder> <prefix>/drive_c/launch/program.exe
 ```
+
+The process starts in the prefix (its working directory): the guest starts in `C:\` whatever it is, and the program's
+own folder is not held, which would keep a removable drive from being unmounted. The program is
+`<prefix>/drive_c/launch/program.exe` or, with «Lectura y escritura», its own path ([Its folder](#its-folder)).
 
 - `RAVEN_PREFIX` is the only way Raven is told its prefix (its `C:` drive, `registry.dat`, fonts); Raven creates
   it on the first run.
@@ -281,6 +285,37 @@ RAVEN_WARM=0 RAVEN_PREFIX=<prefix> raven --run-process --execution=native --time
 A failed run that ends on Raven's `missing PE module: X` or `unimplemented native API X` also says, in the
 player's language, which library or function stopped it.
 
+### Its folder
+
+Raven's sandbox lets a program reach of the host only its prefix, what it is granted at launch, what the person picks
+in Raven's file dialog and what the prefix's `sandbox.conf` grants. Started from the host, Raven grants the program
+the folder of the path it was given, read and write, unless that folder is inside the prefix, and takes that folder
+from the path as given, without resolving symlinks (`native/main.cpp` at the pin, lines 408-440): a program dropped
+from a large folder (a sync folder, `~/Downloads`) could otherwise change all of it. So decanter starts it through a
+symlink inside its prefix, `<prefix>/drive_c/launch/<file name of the .exe>` pointing at the program's file, which
+the guest sees as `C:\launch\<name>.exe` (`crates/runtime/src/os/linux/raven/link.rs`). Tried on 2026-11-27 with the
+nightly `6eca23bd06`: through the link the program runs and every open of its own folder through `Z:` is refused
+(and noted in the prefix's `sandbox.log`); with no grant at all Raven cannot open the link's target and exits 1 without a word (tried on 2026-11-27), which is why the executable alone is granted read; with `--grant-read=` its folder, it reads it and is still refused writing.
+
+The link is made anew right before each start: neither `drive_c` nor `launch` may be a symlink, the file name must be
+a plain one (no `/`, `\`, NUL, `.` or `..`) and the program's path absolute, and only a symlink at that name is
+removed; anything else there stops the start with an error, untouched.
+
+Each program's row has «Acceso a su carpeta» (`FolderGrant` in its manifest, absent for none; a manifest from before
+the setting, or with a value decanter does not know, reads as none), applied from its next start:
+
+| Value | How it starts |
+| --- | --- |
+| «Ninguno» (default) | through the link with `--grant-read=<its .exe>`: only the file, nothing else of its folder |
+| «Lectura» | through the link with `--grant-read=<its folder>`: it reads its folder through `Z:\<its folder>` |
+| «Lectura y escritura» | from its own path with `--grant-write=<its folder>`, as Raven starts it on its own: its folder read and write |
+
+Through the link Raven also looks for the program's DLLs, and the program for the files beside it
+(`GetModuleFileName`), in `C:\launch\`, not in its real folder; so «Lectura» reaches its folder only by its `Z:`
+path, and a portable program that loads DLLs or data from beside itself needs «Lectura y escritura», which starts it
+from its own path. The setting lives in the manifest, outside the prefix, since the program can write anything in its
+prefix.
+
 ## Where its files live
 
 Everything is inside the active library (docs/data-in-library.md):
@@ -297,6 +332,11 @@ Everything is inside the active library (docs/data-in-library.md):
 | `<library>/decanter/runners/raven/confirmed` | The commit the player confirmed |
 | `<library>/decanter/runners/raven/manifests/<profile>/` | One manifest per program, in the external games' format (the same code writes a `libraryfolders.vdf` beside `manifests/`) |
 | `<library>/decanter/runners/raven/prefixes/<id>/` | Each program's Raven prefix |
+| `<library>/decanter/runners/raven/prefixes/<id>/drive_c/launch/<name>.exe` | The symlink to the program's file it is started through ([Its folder](#its-folder)) |
+
+«Quitar» removes the prefix with `std::fs::remove_dir_all`, which does not follow symbolic links and removes the link
+itself ([`std::fs::remove_dir_all`](https://doc.rust-lang.org/1.98.0/std/fs/fn.remove_dir_all.html), Rust 1.98, the
+toolchain the build uses), so the program's own file stays where it is.
 
 ## What runs and what does not yet
 

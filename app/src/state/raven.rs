@@ -11,8 +11,8 @@
 
 use std::path::{Path, PathBuf};
 
-use decanter_core::InstalledGame;
 use decanter_core::runner::{Commit, Pin, Progress, Runner, Stage};
+use decanter_core::{FolderGrant, InstalledGame};
 use decanter_ps::paths;
 use decanter_runtime::runner::{self, RavenChannel, RavenHead};
 use futures::StreamExt as _;
@@ -476,6 +476,23 @@ impl Raven {
                 .await;
             let _ = this.update(cx, |this, cx| {
                 this.notice = notice(outcome);
+                this.reload_programs(cx);
+            });
+        })
+        .detach();
+    }
+
+    /// How much of its folder the program may reach, from its next start.
+    pub fn set_folder_grant(&mut self, id: &str, grant: Option<FolderGrant>, cx: &mut Context<Self>) {
+        let (Some(profile_id), id) = (self.profile_id.clone(), id.to_owned()) else {
+            return;
+        };
+        cx.spawn(async move |this, cx| {
+            let saved = cx
+                .background_spawn(async move { crate::raven::set_folder_grant(&profile_id, &id, grant) })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                this.notice = saved.err().map(|err| (vec![err], true));
                 this.reload_programs(cx);
             });
         })

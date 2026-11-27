@@ -886,6 +886,7 @@ fn new_record(target: Target<'_>, install_dir: String, build_version: &str, size
         last_played: None,
         proton: None,
         dlcs: std::collections::BTreeMap::new(),
+        folder_grant: None,
         branch: None,
         language: None,
         cloud_save_path: None,

@@ -139,6 +139,7 @@ pub fn add(profile_id: &str, found: &SteamGame) -> Result<(), Text> {
         branch: None,
         language: None,
         dlcs: Default::default(),
+        folder_grant: None,
         cloud_save_path: None,
         cloud_save_last_sync: None,
         umu_id: None,

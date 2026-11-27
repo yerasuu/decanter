@@ -583,6 +583,7 @@ async fn install_into(
                 last_played,
                 proton,
                 dlcs,
+                folder_grant: None,
                 branch: branch.map(str::to_string),
                 language: header.language.clone(),
                 cloud_save_path,

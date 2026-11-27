@@ -2,6 +2,8 @@
 
 use std::path::PathBuf;
 
+use decanter_core::FolderGrant;
+
 use crate::prefix::Prefix;
 use crate::proton::Proton;
 
@@ -10,7 +12,7 @@ use crate::proton::Proton;
 /// What only one system's backend reads is plain data here too, so that a
 /// launch is built the same way everywhere: the Proton fields (`prefix`,
 /// `proton`, `game_id`, `store`, `dll_overrides`) and the Linux ones
-/// (`native`, `gamemoded`, `identity`) are ignored on Windows and macOS, and
+/// (`native`, `gamemoded`, `identity`, `folder_grant`) are ignored on Windows and macOS, and
 /// `stop_file` on Linux.
 #[derive(Debug, Clone)]
 #[non_exhaustive]
@@ -28,6 +30,9 @@ pub struct Launch {
     /// in the game's own directory already wins, because that is where
     /// Wine looks first for a non-system DLL.
     pub dll_overrides: Vec<(String, String)>,
+    /// Under Raven, the executable's folder granted to the program, which Raven's sandbox
+    /// otherwise keeps from it; ignored everywhere else.
+    pub folder_grant: Option<FolderGrant>,
     /// Extra environment, applied last — so it wins over everything above.
     pub env: Vec<(String, String)>,
     /// Host path to the executable. Under Proton, a bare name (`wineboot`)
@@ -136,6 +141,7 @@ impl Launch {
             stop_file: None,
             proton: Proton::default(),
             dll_overrides: Vec::new(),
+            folder_grant: None,
             env: Vec::new(),
             gamemoded: None,
         }

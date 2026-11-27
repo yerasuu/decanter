@@ -114,6 +114,9 @@ pub struct InstalledGame {
     /// the app rather than as apps of their own — there is one directory,
     /// so there is one manifest.
     pub dlcs: BTreeMap<String, InstalledDlc>,
+    /// What a program of the Raven section may reach of the folder its executable is in; `None`,
+    /// also what a manifest from before the setting reads as, is nothing of it.
+    pub folder_grant: Option<FolderGrant>,
     /// The storefront's own product id.
     pub game_id: String,
     /// Directory name under `common/`, from the storefront's own manifest
@@ -152,6 +155,35 @@ pub struct InstalledGame {
     /// launcher (HoYoPlay, say) that is itself the other game: its login,
     /// anticheat and data live in that prefix, not one of its own.
     pub prefix_of: Option<String>,
+}
+
+/// How much of its executable's folder a Raven program is granted, which Raven's sandbox otherwise
+/// keeps from it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FolderGrant {
+    Read,
+    /// Read and write.
+    Write,
+}
+
+impl FolderGrant {
+    const fn as_str(self) -> &'static str {
+        match self {
+            Self::Read => "read",
+            Self::Write => "write",
+        }
+    }
+
+    fn parse(text: &str) -> Option<Self> {
+        match text {
+            "read" => Some(Self::Read),
+            "write" => Some(Self::Write),
+            _ => {
+                tracing::warn!(value = text, "unknown FolderGrant in a manifest; granting nothing");
+                None
+            }
+        }
+    }
 }
 
 /// Image URLs for a game added from outside any storefront, kept in its
@@ -272,6 +304,7 @@ impl InstalledGame {
             umu_id: root.get("UmuId").map(str::to_owned),
             umu_store: root.get("UmuStore").map(str::to_owned),
             prefix_of: root.get("PrefixOf").map(str::to_owned),
+            folder_grant: root.get("FolderGrant").and_then(FolderGrant::parse),
             art: root
                 .get_block("Art")
                 .map(|art| GameArt {
@@ -361,6 +394,9 @@ impl InstalledGame {
         }
         if let Some(host) = self.prefix_of.as_ref() {
             root.insert("PrefixOf", host.clone());
+        }
+        if let Some(grant) = self.folder_grant {
+            root.insert("FolderGrant", grant.as_str());
         }
         if self.art != GameArt::default() {
             let mut art = Value::block();

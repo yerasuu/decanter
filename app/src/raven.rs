@@ -6,7 +6,7 @@
 
 use std::path::{Path, PathBuf};
 
-use decanter_core::{GameArt, InstalledGame, Library, Storefront};
+use decanter_core::{FolderGrant, GameArt, InstalledGame, Library, Storefront};
 
 use crate::external::probe::{self, Kind};
 use crate::i18n::Text;
@@ -82,6 +82,7 @@ pub fn add(profile_id: &str, path: &Path) -> Result<InstalledGame, Text> {
         branch: None,
         language: None,
         dlcs: Default::default(),
+        folder_grant: None,
         cloud_save_path: None,
         cloud_save_last_sync: None,
         umu_id: None,
@@ -133,6 +134,32 @@ fn remove_folder(profile_id: &str, id: &str, folder: &Path) -> Result<(), Text> 
             Err(Text::new("raven.errors.remove").arg("error", err))
         }
     }
+}
+
+/// Records how much of its executable's folder the program may reach, from its next start. Kept in
+/// its manifest, outside the prefix, since the program can write anything inside that. Blocking.
+///
+/// # Errors
+/// When the program's manifest is gone or can't be written; the text is ready to show.
+pub fn set_folder_grant(profile_id: &str, id: &str, grant: Option<FolderGrant>) -> Result<(), Text> {
+    let Some(store) = store() else {
+        return Err(Text::new("raven.errors.no_library"));
+    };
+    let Some(mut program) = store.read_manifest(profile_id, Storefront::Unspecified, id) else {
+        tracing::warn!(
+            profile_id,
+            id,
+            "no manifest for the Raven program whose folder grant changed"
+        );
+        return Err(Text::new("raven.errors.not_found"));
+    };
+    program.folder_grant = grant;
+    store.write_manifest(&program).map_err(|err| {
+        tracing::error!(profile_id, id, %err, "could not save a Raven program's folder grant");
+        Text::new("raven.errors.folder_grant").arg("error", err)
+    })?;
+    tracing::info!(profile_id, id, ?grant, "Raven program's folder grant changed");
+    Ok(())
 }
 
 /// Stamps the program's manifest with when its session ended. Best-effort, as for a game.

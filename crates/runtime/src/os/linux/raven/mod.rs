@@ -14,13 +14,16 @@
 //! goes with it.
 
 mod build;
+mod link;
 mod nightly;
 
+use std::ffi::OsString;
 use std::fs::{File, TryLockError};
 use std::io;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context as _, bail};
+use decanter_core::FolderGrant;
 use decanter_core::runner::{Commit, Installed, Origin, Pin, Progress, Stage, Status};
 use decanter_nix::{Recipe, Toolchain};
 
@@ -385,20 +388,37 @@ pub(crate) async fn raven_launch(mut launch: Launch) -> anyhow::Result<Launch> {
     let Some(prefix) = launch.prefix.as_ref().map(|prefix| prefix.path().to_owned()) else {
         bail!("no Raven prefix to run {} in", launch.executable.display());
     };
-    // Taken here, since below the executable becomes Raven's runtime.
+    tokio::fs::create_dir_all(&prefix)
+        .await
+        .with_context(|| format!("creating the Raven prefix {}", prefix.display()))?;
+    let grant = grant_option(&launch)?;
+    // Started from its own folder Raven grants the program that folder read and write, which is
+    // what Write asks for; through the link its DLLs and the files beside it are looked for in
+    // `C:\launch`, so a program granted its whole folder is better started from there.
+    let program = if launch.folder_grant == Some(FolderGrant::Write) {
+        launch.executable.clone()
+    } else {
+        link::place(&prefix, &launch.executable).await?
+    };
+    // No Raven program sees the host's working directory, since its guest starts in `C:\`; the
+    // prefix is used so that the program's folder is not held as one, which would keep a removable
+    // drive it is on from being unmounted.
     if launch.working_directory.is_none() {
-        launch.working_directory = launch.executable.parent().map(Path::to_path_buf);
+        launch.working_directory = Some(prefix.clone());
     }
+    tracing::info!(
+        executable = %launch.executable.display(),
+        program = %program.display(),
+        grant = grant.as_deref().unwrap_or_default(),
+        "Raven program's host access"
+    );
     match channel {
-        RavenChannel::Release => nightly_command(&mut launch, &prefix)?,
-        RavenChannel::Testing => built_command(&mut launch, &prefix).await?,
+        RavenChannel::Release => nightly_command(&mut launch, &prefix, &program, grant)?,
+        RavenChannel::Testing => built_command(&mut launch, &prefix, &program, grant).await?,
     }
     // Raven leaves a warm host listening for 10 s after a start, and it carries the session's
     // environment, so the session would be taken for running that long after the program exits.
     launch.env.push(("RAVEN_WARM".to_owned(), "0".to_owned()));
-    tokio::fs::create_dir_all(&prefix)
-        .await
-        .with_context(|| format!("creating the Raven prefix {}", prefix.display()))?;
     tracing::debug!(
         executable = %launch.executable.display(),
         prefix = %prefix.display(),
@@ -409,13 +429,34 @@ pub(crate) async fn raven_launch(mut launch: Launch) -> anyhow::Result<Launch> {
     Ok(launch)
 }
 
+/// Raven's option granting the program what its setting asks: the folder of its executable, or with no
+/// grant the executable alone, since Raven opens the program through the link in `C:\launch` and the
+/// confinement would otherwise refuse the link's target.
+fn grant_option(launch: &Launch) -> anyhow::Result<Option<String>> {
+    let (option, path) = match launch.folder_grant {
+        None => ("--grant-read", launch.executable.as_path()),
+        Some(grant) => {
+            let Some(folder) = launch.executable.parent() else {
+                bail!("{} is in no folder to grant", launch.executable.display());
+            };
+            let option = match grant {
+                FolderGrant::Read => "--grant-read",
+                FolderGrant::Write => "--grant-write",
+            };
+            (option, folder)
+        }
+    };
+    Ok(Some(format!("{option}={}", utf8(path.as_os_str())?)))
+}
+
 /// The nightly run as it was published, with no toolchain around it.
-fn nightly_command(launch: &mut Launch, prefix: &Path) -> anyhow::Result<()> {
+fn nightly_command(launch: &mut Launch, prefix: &Path, program: &Path, grant: Option<String>) -> anyhow::Result<()> {
     let Some(binary) = nightly::binary() else {
         bail!("Raven is not downloaded; download it in the Raven section first");
     };
     let mut args: Vec<String> = options().iter().map(|&option| option.to_owned()).collect();
-    args.push(utf8(launch.executable.as_os_str())?);
+    args.extend(grant);
+    args.push(utf8(program.as_os_str())?);
     launch.env.push(("RAVEN_PREFIX".to_owned(), utf8(prefix.as_os_str())?));
     launch.executable = binary;
     launch.args = args;
@@ -423,7 +464,12 @@ fn nightly_command(launch: &mut Launch, prefix: &Path) -> anyhow::Result<()> {
 }
 
 /// The build Raven runs at, entered through the toolchain that built it.
-async fn built_command(launch: &mut Launch, prefix: &Path) -> anyhow::Result<()> {
+async fn built_command(
+    launch: &mut Launch,
+    prefix: &Path,
+    program: &Path,
+    grant: Option<String>,
+) -> anyhow::Result<()> {
     let folder = folder()?;
     let Some(commit) = built_in_use() else {
         bail!("Raven's pinned commit {RAVEN_COMMIT:?} is no commit id");
@@ -434,7 +480,7 @@ async fn built_command(launch: &mut Launch, prefix: &Path) -> anyhow::Result<()>
     }
     let toolchain_dir = folder.join(TOOLCHAIN);
     let toolchain = built_with(&toolchain_dir, &checkout).await?;
-    let (script, variables) = invocation(&checkout.join(BINARY), &launch.executable, prefix);
+    let (script, variables) = invocation(&checkout.join(BINARY), program, prefix, grant);
     let command = toolchain
         .command(&toolchain_dir, &RECIPE, &checkout, &script)
         .await
@@ -460,7 +506,8 @@ async fn built_command(launch: &mut Launch, prefix: &Path) -> anyhow::Result<()>
 }
 
 /// How Raven is asked to run a program, in the order Raven reads its options, its prefix only from
-/// `RAVEN_PREFIX` (its README and `native/main.cpp` at [`RAVEN_COMMIT`]). Without `--timeout-ms` it
+/// `RAVEN_PREFIX` (its README and `native/main.cpp` at [`RAVEN_COMMIT`]); a `--grant-` option
+/// follows them, before the program. Without `--timeout-ms` it
 /// kills the program after 5 s, and without a terminal a console program's output is not passed
 /// on, so the run gets Raven's longest timeout (24 h) and inherited standard streams for its log.
 /// `--desktop=wayland` opens the Wayland connection only once the program shows a window; without
@@ -488,17 +535,26 @@ fn options() -> &'static [&'static str] {
 
 /// [`options`] as a script for the toolchain's shell, and the variables it and Raven read, since
 /// nix-shell's `--run` passes no arguments through.
-fn invocation(binary: &Path, executable: &Path, prefix: &Path) -> (String, [(&'static str, PathBuf); 3]) {
+fn invocation(
+    binary: &Path,
+    program: &Path,
+    prefix: &Path,
+    grant: Option<String>,
+) -> (String, Vec<(&'static str, OsString)>) {
+    let mut variables = Vec::with_capacity(4);
+    variables.push(("DECANTER_RAVEN", binary.as_os_str().to_owned()));
+    variables.push(("DECANTER_RAVEN_EXE", program.as_os_str().to_owned()));
+    variables.push(("RAVEN_PREFIX", prefix.as_os_str().to_owned()));
+    let granted = grant.map_or("", |option| {
+        variables.push(("DECANTER_RAVEN_GRANT", option.into()));
+        " \"$DECANTER_RAVEN_GRANT\""
+    });
     (
         format!(
-            "exec \"$DECANTER_RAVEN\" {} \"$DECANTER_RAVEN_EXE\"",
+            "exec \"$DECANTER_RAVEN\" {}{granted} \"$DECANTER_RAVEN_EXE\"",
             options().join(" ")
         ),
-        [
-            ("DECANTER_RAVEN", binary.to_owned()),
-            ("DECANTER_RAVEN_EXE", executable.to_owned()),
-            ("RAVEN_PREFIX", prefix.to_owned()),
-        ],
+        variables,
     )
 }
 
