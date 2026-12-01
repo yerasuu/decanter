@@ -28,7 +28,7 @@ mod umu;
 use std::path::{Path, PathBuf};
 
 pub use headless::play as play_headless;
-pub use umu::reset_prefix;
+pub use umu::{open_registry_editor, reset_prefix};
 
 use decanter_core::capabilities::Feature;
 use decanter_core::{InstalledGame, platform};

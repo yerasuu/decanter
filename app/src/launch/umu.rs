@@ -156,6 +156,31 @@ pub(super) fn is_running(account_id: &str, game_id: &str) -> bool {
     crate::core::prefix_for(account_id, game_id).is_some_and(|prefix| !prefix.processes().is_empty())
 }
 
+/// Opens Wine's `regedit` in a game's prefix, under the Proton and umu id the game launches with,
+/// so what is edited is the registry the game will read. Returns once the editor is closed.
+pub async fn open_registry_editor(account_id: String, game_id: String) -> Result<(), Text> {
+    let Some(game) = crate::core::installed_game(&account_id, &game_id) else {
+        return Err(Text::new("messages.errors.not_installed"));
+    };
+    let Some(prefix) = crate::core::prefix_for(&account_id, &game_id) else {
+        return Err(Text::new("messages.errors.no_prefix"));
+    };
+    let mut launch =
+        identified(Launch::new("regedit", super::session_key(&account_id, &game_id)), &game).prefix(prefix);
+    launch.proton = crate::core::proton_for(&game);
+    let session = crate::achv_try!(
+        decanter_runtime::start(launch)
+            .await
+            .inspect_err(|err| tracing::error!(account_id, game_id, %err, "regedit failed to start"))
+            .map_err(|err| Text::new("messages.errors.open_regedit").arg("error", err))
+    );
+    tracing::info!(account_id, game_id, "registry editor opened");
+    if let Err(err) = session.wait().await {
+        tracing::warn!(account_id, game_id, %err, "registry editor ended with a failure status");
+    }
+    Ok(())
+}
+
 /// Throws a game's prefix away so umu builds a fresh one next launch.
 ///
 /// The escape hatch for a prefix a game has wrecked — the reason each

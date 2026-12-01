@@ -90,6 +90,22 @@ impl CompatibilityTab {
         cx.notify();
     }
 
+    fn open_registry_editor(&mut self, cx: &mut Context<Self>) {
+        let account_id = self.target.account_id.clone();
+        let game_id = self.target.product_id.clone();
+        self.busy = true;
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let outcome = crate::launch::open_registry_editor(account_id, game_id).await;
+            let _ = this.update(cx, |this, cx| {
+                this.error = outcome.err();
+                this.busy = false;
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
     fn reset_prefix(&mut self, cx: &mut Context<Self>) {
         let account_id = self.target.account_id.clone();
         let game_id = self.target.product_id.clone();
@@ -186,6 +202,17 @@ impl Render for CompatibilityTab {
             })
         });
 
+        let regedit_disabled = !self.created || self.busy;
+        let regedit = button(
+            "open-regedit",
+            ButtonKind::Secondary,
+            t!("library.properties.compatibility.open_regedit"),
+            regedit_disabled,
+        )
+        .when(!regedit_disabled, |b| {
+            b.on_click(cx.listener(|this, _, _, cx| this.open_registry_editor(cx)))
+        });
+
         pane()
             .child(
                 rows()
@@ -203,7 +230,7 @@ impl Render for CompatibilityTab {
                             .map(|summary| row(t!("mods.dll.compat_label"), summary)),
                     ),
             )
-            .child(field_row().child(proton).child(open).child(reset))
+            .child(field_row().child(proton).child(open).child(regedit).child(reset))
             .children(error_line(self.error.as_ref()))
             .child(self.tools.clone())
     }
