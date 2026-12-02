@@ -279,8 +279,11 @@ pub(super) struct SavedFilter {
 ///   and installable on its own — `Ultima Underworld 1+2` beside the two
 ///   games it granted — so the container is a duplicate row for something
 ///   already in the list.
+///
+/// A Steam entry is the exception: it is never installable from here because
+/// Steam installs it, yet it is a game of the library like any other.
 pub(super) fn belongs_in_the_library(entry: &LibraryEntry) -> bool {
-    if !entry.installable {
+    if !entry.installable && entry.game.storefront != Storefront::Steam {
         return false;
     }
     entry.kind == GameKind::Game || entry.game.title != entry.game.id
