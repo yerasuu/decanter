@@ -24,21 +24,48 @@ pub(super) struct DlcTab {
     dlcs: Vec<CachedGame>,
     goodies: Vec<CachedGame>,
     busy: Option<String>,
+    /// Set while the missing DLC are being installed in turn, so a failure or a
+    /// cancelled download ends the run instead of retrying the same one.
+    install_pending: bool,
+    /// Each DLC is queued once per opening, so one that finishes without showing up
+    /// as installed cannot loop.
+    tried: Vec<String>,
     error: Option<Text>,
 }
 
 impl DlcTab {
-    pub(super) fn new(target: Rc<Target>) -> Self {
+    pub(super) fn new(target: Rc<Target>, cx: &mut Context<Self>) -> Self {
         let mut this = Self {
             target,
             installed: None,
             dlcs: Vec::new(),
             goodies: Vec::new(),
             busy: None,
+            install_pending: false,
+            tried: Vec::new(),
             error: None,
         };
         this.reload();
+        this.install_next_missing(cx);
         this
+    }
+
+    /// Content DLC comes with the game, so opening the tab queues what is
+    /// still missing, one at a time; extras are not installable and stay out.
+    fn install_next_missing(&mut self, cx: &mut Context<Self>) {
+        let Some(installed) = &self.installed else {
+            return;
+        };
+        let next = self
+            .dlcs
+            .iter()
+            .find(|dlc| !installed.dlcs.contains_key(&dlc.product_id) && !self.tried.contains(&dlc.product_id))
+            .cloned();
+        if let Some(dlc) = next {
+            self.install_pending = true;
+            self.tried.push(dlc.product_id.clone());
+            self.toggle(&dlc, true, cx);
+        }
     }
 
     fn reload(&mut self) {
@@ -68,6 +95,9 @@ impl DlcTab {
     }
 
     fn toggle(&mut self, dlc: &CachedGame, on: bool, cx: &mut Context<Self>) {
+        if !on {
+            self.install_pending = false;
+        }
         let target = Rc::clone(&self.target);
         let dlc_id = dlc.product_id.clone();
         let title = dlc.title.clone();
@@ -130,9 +160,17 @@ impl DlcTab {
             let _ = this.update(cx, |this, cx| {
                 this.busy = None;
                 match outcome {
-                    Ended::Done(()) => this.reload(),
-                    Ended::Cancelled | Ended::Paused { .. } => {}
-                    Ended::Failed(error) => this.error = Some(error),
+                    Ended::Done(()) => {
+                        this.reload();
+                        if on && this.install_pending {
+                            this.install_next_missing(cx);
+                        }
+                    }
+                    Ended::Cancelled | Ended::Paused { .. } => this.install_pending = false,
+                    Ended::Failed(error) => {
+                        this.install_pending = false;
+                        this.error = Some(error);
+                    }
                 }
                 cx.notify();
             });

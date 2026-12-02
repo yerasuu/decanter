@@ -245,7 +245,7 @@ fn build_pane(tab: Tab, target: &Rc<Target>, window: &mut Window, cx: &mut App) 
             cx.new(|cx| epic_cloud_saves::EpicCloudSavesTab::new(target, cx)).into()
         }
         Tab::CloudSaves => cx.new(|cx| cloud_saves::CloudSavesTab::new(target, window, cx)).into(),
-        Tab::Dlc => cx.new(|_| dlc::DlcTab::new(target)).into(),
+        Tab::Dlc => cx.new(|cx| dlc::DlcTab::new(target, cx)).into(),
         Tab::Betas => cx.new(|cx| releases::BetasTab::new(target, cx)).into(),
         Tab::Versions => cx.new(|cx| releases::VersionsTab::new(target, cx)).into(),
         Tab::Compatibility => cx.new(|cx| compatibility::CompatibilityTab::new(target, cx)).into(),
