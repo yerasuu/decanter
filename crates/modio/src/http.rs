@@ -239,7 +239,7 @@ async fn pace() {
     let pace = u64::try_from(PACE.as_millis()).unwrap_or(u64::MAX);
     let now = now_ms();
     let slot = NEXT_SLOT
-        .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |next| {
+        .try_update(Ordering::Relaxed, Ordering::Relaxed, |next| {
             Some(next.max(now).saturating_add(pace))
         })
         .map_or(now, |previous| previous.max(now));

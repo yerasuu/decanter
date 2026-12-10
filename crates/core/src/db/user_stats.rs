@@ -1,7 +1,7 @@
 //! A game's user stats, offline-first: the local tables answer whether or not GOG can be reached,
 //! and a refresh from GOG never overwrites a value recorded here and not yet synced back.
 
-use rusqlite::types::{FromSql, FromSqlError, FromSqlResult, ToSql, ToSqlOutput, ValueRef};
+use rusqlite::types::{Assign, FromSql, FromSqlError, FromSqlResult, ToSql, ValueRef};
 use rusqlite::{OptionalExtension as _, Row, params};
 
 use super::{Db, Error, Result};
@@ -124,11 +124,11 @@ impl StatValue {
 
 impl ToSql for StatValue {
     #[inline]
-    fn to_sql(&self) -> rusqlite::Result<ToSqlOutput<'_>> {
-        Ok(match *self {
-            Self::Int(value) => ToSqlOutput::from(value),
-            Self::Float(value) => ToSqlOutput::from(value),
-        })
+    fn to_sql(&self, assign: Assign) -> rusqlite::Result<()> {
+        match *self {
+            Self::Int(value) => assign.assign_int(i64::from(value)),
+            Self::Float(value) => assign.assign_real(value),
+        }
     }
 }
 

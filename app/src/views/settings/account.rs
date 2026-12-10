@@ -437,15 +437,22 @@ impl AccountTab {
         else {
             return;
         };
-        let Some(view) = session_renewal::open(row.account.clone(), true, cx) else {
-            return;
-        };
+        let opening = session_renewal::open(row.account.clone(), true, cx);
         let account_id = account_id.to_owned();
-        cx.subscribe(&view, move |this, _, session_renewal::Renewed(name), cx| {
-            if let Some(renewed) = this.row_mut(&account_id, storefront) {
-                renewed.session = SessionCheck::Valid(name.clone());
-            }
-            this.reload_accounts(cx);
+        cx.spawn(async move |this, cx| {
+            let Some(view) = opening.await else {
+                return;
+            };
+            this.update(cx, |_, cx| {
+                cx.subscribe(&view, move |this, _, session_renewal::Renewed(name), cx| {
+                    if let Some(renewed) = this.row_mut(&account_id, storefront) {
+                        renewed.session = SessionCheck::Valid(name.clone());
+                    }
+                    this.reload_accounts(cx);
+                })
+                .detach();
+            })
+            .ok();
         })
         .detach();
     }

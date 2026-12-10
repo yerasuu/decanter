@@ -247,7 +247,7 @@ impl GogLibrary {
         };
         tracing::info!(account_id, "gog session closed, offering renewal");
         cx.defer(move |cx| {
-            crate::views::session_renewal::open(account, false, cx);
+            crate::views::session_renewal::open(account, false, cx).detach();
         });
     }
 

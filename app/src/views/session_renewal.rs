@@ -10,7 +10,8 @@ use std::rc::Rc;
 
 use decanter_core::{Account, Storefront};
 use gpui::{
-    App, AppContext as _, Context, Entity, EventEmitter, IntoElement, Subscription, Window, div, prelude::*, px, rgb,
+    App, AppContext as _, Context, Entity, EventEmitter, IntoElement, Subscription, Task, Window, div, prelude::*, px,
+    rgb,
 };
 use rust_i18n::t;
 
@@ -46,15 +47,21 @@ impl EventEmitter<Renewed> for SessionRenewal {}
 
 /// Opens the renewal window for `account`. `renew_now` skips the offer and
 /// starts renewing, for a caller where the user already asked to.
-pub fn open(account: Account, renew_now: bool, cx: &mut App) -> Option<Entity<SessionRenewal>> {
+pub fn open(account: Account, renew_now: bool, cx: &mut App) -> Task<Option<Entity<SessionRenewal>>> {
     let title = t!("library.session_renewal.window_title").into_owned();
     let options = chrome::window_options(&title, 520., 400., 420., 320., cx);
-    cx.open_window(options, |window, cx| {
+    let opening = cx.open_window(options, move |window, cx| {
         cx.new(|cx| SessionRenewal::new(account, renew_now, title, window, cx))
+    });
+    cx.spawn(async move |cx| {
+        let opened = match opening.await {
+            Ok(handle) => handle.update(cx, |_, _, cx| cx.entity()),
+            Err(err) => Err(err),
+        };
+        opened
+            .inspect_err(|err| tracing::error!(%err, "cannot open the session renewal window"))
+            .ok()
     })
-    .and_then(|handle| handle.update(cx, |_, _, cx| cx.entity()))
-    .inspect_err(|err| tracing::error!(%err, "cannot open the session renewal window"))
-    .ok()
 }
 
 /// Files a GOG login under `profile_id`, or renames the account already

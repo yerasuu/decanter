@@ -16,24 +16,24 @@ publish = false
 [dependencies]
 decanter-report = { path = "../report" }
 # s3db speaks anyhow and its Backend trait is an async_trait; the prefix layer implements it.
-anyhow = "1.0.104"
+anyhow = "1.0.105"
 async-trait = "0.1.92"
 axum = { version = "=0.8.4", default-features = false, features = ["http1", "tokio", "query", "json"] }
-chrono = { version = "0.4.45", default-features = false, features = ["clock"] }
-getrandom = { version = "0.3.4", features = ["std"] }
-rustix = { version = "1.1.4", default-features = false, features = ["fs", "process"] }
-hyper = { version = "1.11.0", default-features = false, features = ["http1", "server"] }
-hyper-util = { version = "0.1.20", default-features = false, features = ["tokio", "server-graceful"] }
+chrono = { version = "0.4.46", default-features = false, features = ["clock"] }
+getrandom = { version = "0.4.4", features = ["std"] }
+rustix = { version = "1.1.6", default-features = false, features = ["fs", "process"] }
+hyper = { version = "1.13.1", default-features = false, features = ["http1", "server"] }
+hyper-util = { version = "0.1.22", default-features = false, features = ["tokio", "server-graceful"] }
 # The storage engine, its own project: pinned by tag like gitquarry pins it, never a branch, so a rebuild resolves
 # the exact same engine. Its rust-version (1.97) sets this crate's.
 s3db = { git = "https://github.com/yerasuu/s3db", tag = "v0.6.1" }
-serde = { version = "1.0.229", features = ["derive"] }
-serde_json = "1.0.151"
-sha2 = "0.10.9"
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+sha2 = "0.11.3"
 subtle = "2.6.1"
 tower = { version = "0.5.3", default-features = false, features = ["util"] }
-tokio = { version = "1.53.2", features = ["rt-multi-thread", "macros", "net", "fs", "time", "signal", "io-util", "sync"] }
-toml = { version = "0.8.23", default-features = false, features = ["parse"] }
+tokio = { version = "1.54.1", features = ["rt-multi-thread", "macros", "net", "fs", "time", "signal", "io-util", "sync"] }
+toml = { version = "1.2.3", default-features = false, features = ["parse", "serde"] }
 tracing = "0.1.44"
 tracing-subscriber = { version = "0.3.23", default-features = false, features = ["fmt", "std"] }
 

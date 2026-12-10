@@ -202,13 +202,15 @@ pub fn show_main_window(cx: &mut App) {
         return;
     }
     let options = chrome::window_options("Decanter", 1280., 820., 900., 600., cx);
-    match cx.open_window(options, |window, cx| cx.new(|cx| Root::new(window, cx))) {
-        Ok(handle) => cx.global_mut::<Lifecycle>().main = Some(handle),
+    let opening = cx.open_window(options, |window, cx| cx.new(|cx| Root::new(window, cx)));
+    cx.spawn(async move |cx| match opening.await {
+        Ok(handle) => cx.update(|cx| cx.global_mut::<Lifecycle>().main = Some(handle)),
         Err(err) => {
             tracing::error!(%err, "cannot open the main window");
-            cx.quit();
+            cx.update(|cx| cx.quit());
         }
-    }
+    })
+    .detach();
 }
 
 /// The ✕ in the topbar: stops every running game, then closes — or, with

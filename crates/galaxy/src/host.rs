@@ -70,7 +70,7 @@ pub(crate) struct GameSlot {
 impl GameSlot {
     pub(crate) fn claim(game: &Arc<Registered>) -> Option<Self> {
         game.connections
-            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |held| {
+            .try_update(Ordering::AcqRel, Ordering::Acquire, |held| {
                 (held < MAX_CONNECTIONS_PER_GAME).then(|| held.saturating_add(1))
             })
             .ok()
@@ -87,7 +87,7 @@ impl Drop for GameSlot {
         let _released = self
             .game
             .connections
-            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |held| held.checked_sub(1));
+            .try_update(Ordering::AcqRel, Ordering::Acquire, |held| held.checked_sub(1));
     }
 }
 

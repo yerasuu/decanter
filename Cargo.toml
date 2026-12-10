@@ -33,8 +33,8 @@ exclude = ["crates/hook", "crates/galaxy-service", "crates/reports-server"]
 version = "0.4.0"
 authors = []
 edition = "2024"
-# gpui at the pinned zed rev calls `std::hint::cold_path`, stable since 1.95.
-rust-version = "1.95"
+# gpui at the pinned zed rev calls `std::hint::cold_path`, stable since 1.95; the gpui repo pins 1.100.
+rust-version = "1.100"
 license = "GPL-3.0-or-later"
 
 # One version of each dependency for the whole workspace; members pick the
@@ -57,13 +57,13 @@ decanter-runtime = { path = "crates/runtime" }
 decanter-thunderstore = { path = "crates/thunderstore" }
 
 # --- User interface ---
-# Zed's repository at a pinned commit: the crates.io release of gpui no
+# gpui's own repository (split out of Zed) at a pinned commit: the crates.io release of gpui no
 # longer builds.
-gpui = { git = "https://github.com/zed-industries/zed", rev = "6ceb6fee8738274589b59139df27efc191ec2231" }
-gpui_platform = { git = "https://github.com/zed-industries/zed", rev = "6ceb6fee8738274589b59139df27efc191ec2231" }
+gpui = { git = "https://github.com/zed-industries/gpui", rev = "fff4fc1a98860f7ad9df3b543baec3b7f0c19743" }
+gpui_platform = { git = "https://github.com/zed-industries/gpui", rev = "fff4fc1a98860f7ad9df3b543baec3b7f0c19743" }
 rfd = "0.18.0"
 image = { version = "0.25.10", default-features = false, features = ["jpeg", "png", "webp", "gif", "bmp", "ico"] }
-unicode-segmentation = "1.13.3"
+unicode-segmentation = "1.14.0"
 open = "5.4.5"
 rust-i18n = "4.2.4"
 
@@ -74,7 +74,7 @@ futures-util = "0.3.34"
 # `default-tls` pulls in native-tls, which links the system's OpenSSL —
 # rustls is pure Rust, no system TLS library to find at build or link time.
 reqwest = { version = "0.13.5", default-features = false, features = ["rustls", "http2"] }
-url = "2.5.8"
+url = "2.5.9"
 flate2 = "1.1.11"
 # The LZMA body of an Amazon Games manifest; pure Rust, with `optimization` (its only unsafe code) left off.
 lzma-rust2 = { version = "=0.25.0", default-features = false }
@@ -82,7 +82,7 @@ lzma-rust2 = { version = "=0.25.0", default-features = false }
 # zip and 7z, pure Rust decoders only: no AES (an encrypted archive is refused); no zstd, whose crate builds C; no
 # bzip2, whose libbz2-rs-sys carries the bzip2-1.0.6 licence scripts/licenses.py does not list; and no
 # LZMA in zip, whose dictionary size nothing would cap before it is allocated (7z's is checked).
-base64 = "0.22.1"
+base64 = "0.23.1"
 zip = { version = "=9.1.3", default-features = false, features = ["deflate-flate2", "deflate64"] }
 sevenz-rust2 = { version = "=0.24.1", default-features = false, features = ["deflate", "ppmd"] }
 # RAR through RARLAB's UnRAR 7.1.0 source, which unrar_sys compiles as C++ (decision #1727); its licence
@@ -90,25 +90,25 @@ sevenz-rust2 = { version = "=0.24.1", default-features = false, features = ["def
 unrar = "=0.5.8"
 
 # --- Data, files and the command line ---
-serde = "1.0.229"
-serde_json = "1.0.154"
-toml = "1.2.1"
+serde = "1.0.230"
+serde_json = "1.0.157"
+toml = "1.2.3"
 # A macOS build's Info.plist, which names the app bundle's executable; XML or
 # binary, both of which bundles ship (decision #892).
-plist = { version = "1.10.3", default-features = false }
-rusqlite = "0.42.0"
-chrono = "0.4.45"
-uuid = "1.29.2"
+plist = { version = "1.10.5", default-features = false }
+rusqlite = "0.44.0"
+chrono = "0.4.46"
+uuid = "1.29.3"
 dirs = "7.0.0"
-clap = "4.6.7"
+clap = "4.6.10"
 # The local Galaxy service's messages (crates/galaxy), generated from its vendored .proto files by
 # protox, a pure-Rust compiler, instead of a protoc binary the nix shell and CI would have to provide.
-prost = { version = "0.14.5", default-features = false, features = ["derive", "std"] }
-prost-build = "0.14.5"
+prost = { version = "0.14.6", default-features = false, features = ["derive", "std"] }
+prost-build = "0.14.6"
 protox = "0.10.0"
 
 # --- Errors and logging ---
-anyhow = "1.0.104"
+anyhow = "1.0.105"
 thiserror = "2.0.21"
 tracing = "0.1.44"
 tracing-subscriber = "0.3.23"
@@ -118,13 +118,13 @@ tracing-subscriber = "0.3.23"
 argon2 = { version = "0.6.0", default-features = false }
 chacha20poly1305 = { version = "0.11.0", default-features = false }
 # Salts and nonces of the secrets file; already locked through the TLS and cipher stacks.
-getrandom = "0.4.3"
+getrandom = "0.4.4"
 # Secrets zeroed when dropped (decanter_core::secrets::Secret); already locked through the
 # keyring and TLS stacks.
-zeroize = "1.9.1"
+zeroize = "1.9.2"
 # Already in the graph through the TLS stack; listed for the nix-portable
 # checksum in crates/ps.
-sha2 = "0.11.1"
+sha2 = "0.11.3"
 # The SHA-1 of every Epic Games manifest, chunk and file (crates/epic); pure Rust and already locked
 # through uuid, where the sha2 family has no SHA-1.
 sha1_smol = "1.0.1"
@@ -138,18 +138,18 @@ minisign-verify = "=0.3.0"
 rsa = { version = "=0.9.10", default-features = false }
 # The OS keyring as decanter_core::secrets uses it: keyring-core with the store crate of each
 # platform, which `keyring`'s own docs advise for applications that choose their stores.
-keyring-core = "1.0.1"
+keyring-core = "1.1.0"
 
 # --- Build scripts ---
 # Embeds the application icon and version info into decanter.exe (app/build.rs, Windows targets only).
 embed-resource = "3.0.12"
 
 # --- Linux only ---
-ksni = "0.3.7"
-nix = { version = "0.31.3", default-features = false }
+ksni = "0.3.8"
+nix = { version = "0.32.0", default-features = false }
 # Already in the graph through ksni, GPUI and the keyring; decanter talks to
 # KGlobalAccel and the notification server with it, on the tokio runtime.
-zbus = { version = "6.2.1", default-features = false, features = ["tokio", "proxy"] }
+zbus = { version = "6.6.0", default-features = false, features = ["tokio", "proxy"] }
 zbus-secret-service-keyring-store = "1.0.1"
 
 # --- Windows only ---
@@ -159,16 +159,16 @@ win32job = "2.1.0"
 windows-native-keyring-store = "1.1.0"
 
 # --- macOS only ---
-apple-native-keyring-store = "1.0.2"
+apple-native-keyring-store = "1.0.3"
 
 # --- Windows and macOS, not Linux ---
 # Free disk space where nix's statvfs isn't used (Windows, macOS).
-fs4 = { version = "1.1.0", default-features = false }
+fs4 = { version = "1.1.1", default-features = false }
 # The close-game shortcut on Windows and macOS; Linux registers it with
 # KGlobalAccel over D-Bus.
-global-hotkey = "0.10.0"
+global-hotkey = "0.11.0"
 # The tray on Windows and macOS; Linux keeps ksni (see app/src/platform/linux/tray.rs).
-tray-icon = { version = "0.26.1", default-features = false }
+tray-icon = { version = "0.28.0", default-features = false }
 # The system language where no POSIX locale variable carries it (Windows'
 # user default locale, macOS's preferred languages); already locked through
 # cosmic-text.

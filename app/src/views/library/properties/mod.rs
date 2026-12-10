@@ -33,8 +33,8 @@ use std::rc::Rc;
 
 use decanter_core::{Game, Storefront};
 use gpui::{
-    AnyView, App, AppContext as _, Context, Div, FocusHandle, FontWeight, KeyDownEvent, SharedString, Window, div,
-    prelude::*, px, rgb,
+    AnyView, App, AppContext as _, Context, Div, FocusHandle, FontWeight, KeyDownEvent, SharedString, TaskExt as _,
+    Window, div, prelude::*, px, rgb,
 };
 use rust_i18n::t;
 
@@ -134,11 +134,10 @@ fn open_window(game: Game, account_id: String, tab: Tab, cx: &mut App) {
         title: game.title,
     });
     let options = chrome::window_options(&title, 640., 560., 480., 360., cx);
-    if let Err(err) = cx.open_window(options, |window, cx| {
+    cx.open_window(options, move |window, cx| {
         cx.new(|cx| PropertiesWindow::new(target, title, tab, window, cx))
-    }) {
-        tracing::error!(%err, "cannot open the properties window");
-    }
+    })
+    .detach_and_log_err(cx);
 }
 
 struct PropertiesWindow {
