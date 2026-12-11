@@ -89,6 +89,7 @@ external.form.save.copying: 프리픽스 복사 중...
 external.form.save.moving: 프리픽스 이동 중...
 external.form.errors.name_for_art: 이미지를 검색하려면 이름을 입력하세요.
 external.form.errors.name_for_umu: UMU에서 검색하려면 이름을 입력하세요.
+external.form.errors.name_for_installer: '설치하려면 이름을 입력하세요. 설치 프로그램은 해당 게임의 프리픽스에서 실행됩니다.'
 external.form.errors.missing: 이름과 실행 파일을 입력하세요.
 external.form.errors.no_executable: 해당 실행 파일이 존재하지 않습니다.
 external.art.no_key: 키가 없어 Steam에서만 검색했습니다.

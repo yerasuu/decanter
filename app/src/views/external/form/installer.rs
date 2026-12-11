@@ -22,6 +22,11 @@ fn installer_extensions() -> &'static [&'static str] {
 
 impl GameForm {
     pub(super) fn run_installer(&mut self, cx: &mut Context<Self>) {
+        if self.name.read(cx).text().trim().is_empty() {
+            self.error = Some(Text::new("external.form.errors.name_for_installer"));
+            cx.notify();
+            return;
+        }
         let (profile_id, id, proton, library_root) = (
             self.profile_id.clone(),
             self.id.clone(),

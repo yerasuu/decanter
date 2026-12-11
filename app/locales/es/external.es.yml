@@ -89,6 +89,7 @@ external.form.save.copying: Copiando el prefijo...
 external.form.save.moving: Moviendo el prefijo...
 external.form.errors.name_for_art: Escribe un nombre para buscar sus imágenes.
 external.form.errors.name_for_umu: Escribe un nombre para buscarlo en UMU.
+external.form.errors.name_for_installer: 'Escribe un nombre para instalarlo: el instalador se ejecuta en el prefijo de ese juego.'
 external.form.errors.missing: Indica un nombre y un ejecutable.
 external.form.errors.no_executable: Ese ejecutable no existe.
 external.art.no_key: sin clave, solo se ha buscado en Steam.

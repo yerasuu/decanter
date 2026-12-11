@@ -89,6 +89,7 @@ external.form.save.copying: Copiando o prefixo...
 external.form.save.moving: Movendo o prefixo...
 external.form.errors.name_for_art: Digite um nome para pesquisar as imagens dele.
 external.form.errors.name_for_umu: Digite um nome para pesquisá-lo no UMU.
+external.form.errors.name_for_installer: 'Digite um nome para instalá-lo: o instalador é executado no prefixo desse jogo.'
 external.form.errors.missing: Digite um nome e um executável.
 external.form.errors.no_executable: Esse executável não existe.
 external.art.no_key: sem chave, só a Steam foi pesquisada.

@@ -89,6 +89,7 @@ external.form.save.copying: Prefix wird kopiert...
 external.form.save.moving: Prefix wird verschoben...
 external.form.errors.name_for_art: Gib einen Namen ein, um nach den Bildern zu suchen.
 external.form.errors.name_for_umu: Gib einen Namen ein, um auf UMU danach zu suchen.
+external.form.errors.name_for_installer: 'Gib einen Namen ein, um es zu installieren: Das Installationsprogramm läuft im Prefix dieses Spiels.'
 external.form.errors.missing: Gib einen Namen und eine ausführbare Datei an.
 external.form.errors.no_executable: Diese ausführbare Datei existiert nicht.
 external.art.no_key: kein Schlüssel, es wurde nur Steam durchsucht.
