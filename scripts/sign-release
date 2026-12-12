@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
-# Signs a release's AppImage with the release key and uploads the
-# signature next to it, so decanter's updater will install it (decision
-# #400). Run by hand after the CI has uploaded the AppImage to the
+# Signs a release's AppImage, and its per-architecture update manifests
+# (scripts/release-manifest), with the release key and uploads the
+# signatures next to them, so decanter's updater will install it (decisions
+# #400 and #1797). Run by hand after the CI has uploaded the AppImage to the
 # release: the signing key never leaves this machine, so a compromised
 # workflow can't ship an update.
 #
@@ -59,3 +60,19 @@ minisign -V -p "$public_key" -m "$appimage"
 
 gh release upload --repo "$repo" --clobber -- "$tag" "$appimage.minisig"
 echo "signed and uploaded $asset.minisig for $tag"
+
+# The manifest names every file the updater installs by hash, so its one
+# signature covers them all. Releases from before the manifests have none.
+manifests_dir="$out_dir/manifests"
+rm -rf "$manifests_dir"
+mkdir -p "$manifests_dir"
+if gh release download --repo "$repo" --pattern 'manifest-*.json' --dir "$manifests_dir" -- "$tag" 2>/dev/null; then
+    for manifest in "$manifests_dir"/manifest-*.json; do
+        minisign -S -s "$secret_key" -m "$manifest" -t "decanter $tag"
+        minisign -V -p "$public_key" -m "$manifest"
+        gh release upload --repo "$repo" --clobber -- "$tag" "$manifest.minisig"
+        echo "signed and uploaded $(basename "$manifest").minisig for $tag"
+    done
+else
+    echo "no update manifests in $tag, only the AppImage was signed"
+fi

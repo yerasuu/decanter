@@ -1,0 +1,171 @@
+#!/usr/bin/env python3
+"""Builds what decanter's file-level updater reads from a release: a manifest of an AppDir, each file
+compressed under its sha256, and a patch against the previous release for each large file that changed
+(docs/autoupdate-design.md, decision #1797).
+
+  scripts/release-manifest APPDIR ARCH TAG OUT_DIR [--previous PREV_DIR]
+
+OUT_DIR gets `manifest-ARCH.json`, `obj-<sha256>.zst` per file and `patch-<from>-<to>.zst`. Release assets
+are flat, hence the prefixes. PREV_DIR holds the previous release's `manifest-ARCH.json` and the `obj-*.zst`
+it names; without it, or when it lacks a file, that file simply has no patch.
+
+Patches are `zstd --patch-from` with a 2 GiB window, so a reader must decompress with `--long=31`. A patch
+that isn't smaller than the file's own object is dropped. The manifest is signed by scripts/sign-release,
+never by the CI; nothing here needs a secret.
+"""
+
+import argparse
+import hashlib
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+from collections.abc import Iterator
+from pathlib import Path
+
+FORMAT = 1
+PATCH_MIN_BYTES = 1024 * 1024
+ZSTD_LEVEL = "-19"
+WINDOW_LOG = "--long=31"
+
+
+def sha256(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as handle:
+        while chunk := handle.read(1024 * 1024):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def zstd(*args: str) -> None:
+    subprocess.run(["zstd", "-q", "-f", "-T0", *args], check=True)
+
+
+def walk(root: Path) -> Iterator[Path]:
+    for directory, names, files in os.walk(root):
+        names.sort()
+        for name in sorted(files):
+            yield Path(directory) / name
+
+
+def describe(root: Path, out_dir: Path) -> tuple[list[dict[str, object]], list[dict[str, str]]]:
+    """Files and symlinks of `root`; every file's object is written once into `out_dir`."""
+    files: list[dict[str, object]] = []
+    links: list[dict[str, str]] = []
+    for path in walk(root):
+        relative = path.relative_to(root).as_posix()
+        if path.is_symlink():
+            links.append({"path": relative, "target": os.readlink(path)})
+            continue
+        digest = sha256(path)
+        obj = out_dir / f"obj-{digest}.zst"
+        if not obj.exists():
+            zstd(ZSTD_LEVEL, str(path), "-o", str(obj))
+        files.append(
+            {
+                "path": relative,
+                "mode": format(path.stat().st_mode & 0o777, "04o"),
+                "size": path.stat().st_size,
+                "sha256": digest,
+                "object": obj.name,
+            }
+        )
+    return files, links
+
+
+def patches(
+    root: Path, files: list[dict[str, object]], arch: str, previous: Path | None, out_dir: Path
+) -> list[dict[str, object]]:
+    if previous is None:
+        return []
+    manifest = previous / f"manifest-{arch}.json"
+    if not manifest.is_file():
+        print(f"no previous manifest-{arch}.json in {previous}: no patches", file=sys.stderr)
+        return []
+    old = json.loads(manifest.read_text())
+    if old.get("version") != FORMAT:
+        print(f"previous manifest has format {old.get('version')}: no patches", file=sys.stderr)
+        return []
+    before = {entry["path"]: entry for entry in old["files"]}
+    made: list[dict[str, object]] = []
+    with tempfile.TemporaryDirectory() as scratch:
+        for entry in files:
+            path = str(entry["path"])
+            was = before.get(path)
+            size = entry["size"]
+            if not isinstance(size, int) or size < PATCH_MIN_BYTES:
+                continue
+            if was is None or was["sha256"] == entry["sha256"]:
+                continue
+            base_object = previous / was["object"]
+            if not base_object.is_file():
+                print(f"{path}: previous object {base_object.name} missing, no patch", file=sys.stderr)
+                continue
+            base = Path(scratch) / "base"
+            zstd(WINDOW_LOG, "-d", str(base_object), "-o", str(base))
+            if sha256(base) != was["sha256"]:
+                raise SystemExit(f"{path}: previous object doesn't match its manifest")
+            name = f"patch-{str(was['sha256'])[:16]}-{str(entry['sha256'])[:16]}.zst"
+            patch = out_dir / name
+            zstd(ZSTD_LEVEL, WINDOW_LOG, f"--patch-from={base}", str(root / path), "-o", str(patch))
+            whole = (out_dir / str(entry["object"])).stat().st_size
+            patch_size = patch.stat().st_size
+            if patch_size >= whole:
+                patch.unlink()
+                print(f"{path}: patch {patch_size} bytes not smaller than object {whole}, dropped")
+                continue
+            made.append(
+                {
+                    "path": path,
+                    "from_tag": old["tag"],
+                    "from_sha256": was["sha256"],
+                    "to_sha256": entry["sha256"],
+                    "asset": name,
+                    "size": patch_size,
+                }
+            )
+            print(f"{path}: patch {patch_size} bytes, object {whole} bytes, file {size} bytes")
+    return made
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("appdir", type=Path)
+    parser.add_argument("arch")
+    parser.add_argument("tag")
+    parser.add_argument("out_dir", type=Path)
+    parser.add_argument("--previous", type=Path)
+    args = parser.parse_args()
+
+    if not re.fullmatch(r"v[0-9]+\.[0-9]+\.[0-9]+", args.tag):
+        raise SystemExit(f"not a vX.Y.Z tag: {args.tag}")
+    if not re.fullmatch(r"[a-z0-9_]+", args.arch):
+        raise SystemExit(f"not an architecture: {args.arch}")
+    if not args.appdir.is_dir():
+        raise SystemExit(f"no AppDir at {args.appdir}")
+    if shutil.which("zstd") is None:
+        raise SystemExit("zstd is not installed")
+    args.out_dir.mkdir(parents=True, exist_ok=True)
+
+    files, links = describe(args.appdir, args.out_dir)
+    manifest = {
+        "version": FORMAT,
+        "tag": args.tag,
+        "arch": args.arch,
+        "files": files,
+        "links": links,
+        "patches": patches(args.appdir, files, args.arch, args.previous, args.out_dir),
+    }
+    target = args.out_dir / f"manifest-{args.arch}.json"
+    target.write_text(json.dumps(manifest, indent=2, sort_keys=True) + "\n")
+
+    whole = sum(int(str(entry["size"])) for entry in files)
+    packed = sum((args.out_dir / str(entry["object"])).stat().st_size for entry in files)
+    print(f"{target.name}: {len(files)} files, {len(links)} links, {whole} bytes, {packed} compressed")
+
+
+if __name__ == "__main__":
+    main()

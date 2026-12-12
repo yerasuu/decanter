@@ -170,7 +170,9 @@ Los 117 commits caben en unos 12, cada uno con su porqué:
   4. El tag anotado y firmado sobre `main`.
   5. En decanter, cuando la CI ha subido el AppImage a la versión, `scripts/sign-release X.Y.Z`
      lo descarga, lo firma con minisign y sube `Decanter-x86_64.AppImage.minisig` (decisión #400).
-     Sin esa firma, decanter no ofrece instalar la versión por sí mismo.
+     Sin esa firma, decanter no ofrece instalar la versión por sí mismo. El mismo comando firma
+     también `manifest-<arch>.json`, que la CI sube con los ficheros comprimidos y el parche contra
+     la versión anterior (`scripts/release-manifest`, decisión #1797).
 - **Clave de firma de las versiones de decanter** (se crea una vez y es tuya; ni la CI ni los
   agentes la tocan):
   - `nix-shell -p minisign --run 'minisign -G -s ~/.minisign/decanter.key -p keys/release.pub'`
