@@ -25,6 +25,7 @@ mod dlc;
 mod epic_cloud_saves;
 mod general;
 mod language;
+mod launch_options;
 mod local_files;
 mod releases;
 mod updates;

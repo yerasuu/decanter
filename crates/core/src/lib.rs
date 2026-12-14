@@ -13,6 +13,7 @@ mod db;
 mod disk;
 mod fingerprint;
 mod game_tools;
+pub mod launch_options;
 mod launcher_env;
 mod library;
 pub mod migrate;
@@ -34,7 +35,7 @@ pub use catalog::{Game, GameSystem, InstallState, Storefront, UnknownStorefront}
 pub use collections::Collection;
 pub use db::{
     CachedAchievement, CachedGame, Db, Error, HookDiagnostic, Playtime, Result, StatDefinition, StatKind, StatValue,
-    SteamAutomatic, SteamMark, UserStat,
+    SteamAutomatic, SteamMark, StoredLaunchOptions, UserStat,
 };
 pub use disk::disk_usage;
 pub use fingerprint::install_fingerprint;

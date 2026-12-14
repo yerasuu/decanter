@@ -10,6 +10,7 @@ use decanter_core::runner::Runner;
 use gpui::{Context, Entity, SharedString, Window, prelude::*};
 use rust_i18n::t;
 
+use super::launch_options::LaunchOptionsPanel;
 use super::{Target, error_line, field_row, not_installed, pane, row, rows};
 use crate::capabilities::Caps;
 use crate::i18n::Text;
@@ -27,6 +28,7 @@ pub(super) struct CompatibilityTab {
     busy: bool,
     error: Option<Text>,
     tools: Entity<GameToolsPanel>,
+    launch_options: Entity<LaunchOptionsPanel>,
     /// The DLL overrides the enabled mods add, read-only here: they are changed in Mods.
     mod_overrides: Option<String>,
 }
@@ -35,6 +37,7 @@ impl CompatibilityTab {
     pub(super) fn new(target: Rc<Target>, cx: &mut Context<Self>) -> Self {
         let key = crate::taskbar::key(target.storefront, &target.product_id);
         let mut this = Self {
+            launch_options: cx.new(|cx| LaunchOptionsPanel::new(key.clone(), cx)),
             tools: cx.new(|_| GameToolsPanel::new(key)),
             target,
             installed: None,
@@ -145,7 +148,8 @@ impl Render for CompatibilityTab {
         if self.native {
             return pane()
                 .child(theme::muted(t!("library.properties.compatibility.native")))
-                .child(self.tools.clone());
+                .child(self.tools.clone())
+                .child(self.launch_options.clone());
         }
 
         let options = std::iter::once((
@@ -233,6 +237,7 @@ impl Render for CompatibilityTab {
             .child(field_row().child(proton).child(open).child(regedit).child(reset))
             .children(error_line(self.error.as_ref()))
             .child(self.tools.clone())
+            .child(self.launch_options.clone())
     }
 }
 

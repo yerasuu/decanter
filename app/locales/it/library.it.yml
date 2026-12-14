@@ -332,3 +332,17 @@ library.properties.steam.beta: Ramo beta
 library.properties.steam.install_path: Percorso di installazione
 library.properties.steam.last_updated: Ultimo aggiornamento
 library.steam.log.mods_failed: 'Non è stato possibile copiare le mod nella cartella del gioco: %{error}'
+library.properties.launch_options.title: "Opzioni di avvio"
+library.properties.launch_options.intro: "Aggiunte all'avvio di questo gioco la prossima volta che lo avvii. Le parole si separano come in una shell e le virgolette le raggruppano."
+library.properties.launch_options.env: "Variabili d'ambiente"
+library.properties.launch_options.args: "Parametri"
+library.properties.launch_options.env_placeholder: "FOO=1 \"BAR=due parole\""
+library.properties.launch_options.args_placeholder: "-windowed -nointro"
+library.properties.launch_options.save: "Salva"
+library.properties.launch_options.saved: "Salvato"
+library.properties.launch_options.errors.unclosed_quote: "Una virgoletta non è chiusa."
+library.properties.launch_options.errors.trailing_backslash: "Un backslash non è seguito da nulla."
+library.properties.launch_options.errors.not_assignment: "\"%{detail}\" deve essere NOME=valore."
+library.properties.launch_options.errors.invalid_name: "\"%{detail}\" non è un nome di variabile valido."
+library.properties.launch_options.errors.reserved: "%{detail} è impostata da Decanter stesso e non può essere modificata."
+library.properties.launch_options.errors.other: "Queste opzioni non si possono leggere."

@@ -332,3 +332,17 @@ library.properties.steam.beta: Branche bêta
 library.properties.steam.install_path: 'Chemin d''installation'
 library.properties.steam.last_updated: Dernière mise à jour
 library.steam.log.mods_failed: 'Les mods n’ont pas pu être copiés dans le dossier du jeu : %{error}'
+library.properties.launch_options.title: "Options de lancement"
+library.properties.launch_options.intro: "Ajoutées au lancement de ce jeu au prochain démarrage. Les mots sont séparés comme dans un shell et les guillemets les regroupent."
+library.properties.launch_options.env: "Variables d'environnement"
+library.properties.launch_options.args: "Paramètres"
+library.properties.launch_options.env_placeholder: "FOO=1 \"BAR=deux mots\""
+library.properties.launch_options.args_placeholder: "-windowed -nointro"
+library.properties.launch_options.save: "Enregistrer"
+library.properties.launch_options.saved: "Enregistré"
+library.properties.launch_options.errors.unclosed_quote: "Un guillemet n'est pas fermé."
+library.properties.launch_options.errors.trailing_backslash: "Une barre oblique inverse n'est suivie de rien."
+library.properties.launch_options.errors.not_assignment: "« %{detail} » doit être NOM=valeur."
+library.properties.launch_options.errors.invalid_name: "« %{detail} » n'est pas un nom de variable valide."
+library.properties.launch_options.errors.reserved: "%{detail} est défini par Decanter lui-même et ne peut pas être modifié."
+library.properties.launch_options.errors.other: "Ces options sont illisibles."

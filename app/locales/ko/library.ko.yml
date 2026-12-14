@@ -332,3 +332,17 @@ library.properties.steam.beta: 베타 브랜치
 library.properties.steam.install_path: 설치 경로
 library.properties.steam.last_updated: 마지막 업데이트
 library.steam.log.mods_failed: '모드를 게임 폴더로 복사하지 못했습니다: %{error}'
+library.properties.launch_options.title: "실행 옵션"
+library.properties.launch_options.intro: "다음에 이 게임을 실행할 때 추가됩니다. 단어는 셸처럼 나뉘며 따옴표로 묶을 수 있습니다."
+library.properties.launch_options.env: "환경 변수"
+library.properties.launch_options.args: "인수"
+library.properties.launch_options.env_placeholder: "FOO=1 \"BAR=two words\""
+library.properties.launch_options.args_placeholder: "-windowed -nointro"
+library.properties.launch_options.save: "저장"
+library.properties.launch_options.saved: "저장됨"
+library.properties.launch_options.errors.unclosed_quote: "따옴표가 닫히지 않았습니다."
+library.properties.launch_options.errors.trailing_backslash: "백슬래시 뒤에 아무것도 없습니다."
+library.properties.launch_options.errors.not_assignment: "\"%{detail}\"은(는) 이름=값 형식이어야 합니다."
+library.properties.launch_options.errors.invalid_name: "\"%{detail}\"은(는) 올바른 변수 이름이 아닙니다."
+library.properties.launch_options.errors.reserved: "%{detail}은(는) Decanter가 직접 설정하므로 바꿀 수 없습니다."
+library.properties.launch_options.errors.other: "이 옵션을 읽을 수 없습니다."

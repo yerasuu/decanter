@@ -14,6 +14,7 @@ mod game_language;
 mod game_options;
 mod games;
 mod hidden_folders;
+mod launch_options;
 mod library_caches;
 mod playtime;
 mod settings;
@@ -28,6 +29,7 @@ use rusqlite::{Connection, OpenFlags};
 pub use self::{
     achievements::{CachedAchievement, HookDiagnostic},
     games::CachedGame,
+    launch_options::StoredLaunchOptions,
     playtime::Playtime,
     steam_compat::{SteamAutomatic, SteamMark},
     user_stats::{StatDefinition, StatKind, StatValue, UserStat},
@@ -203,6 +205,12 @@ CREATE TABLE IF NOT EXISTS game_options (
     PRIMARY KEY (game_key, option)
 );
 
+CREATE TABLE IF NOT EXISTS game_launch_options (
+    game_key  TEXT PRIMARY KEY,
+    env       TEXT NOT NULL,
+    args      TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS dump_sizes (
     dir          TEXT PRIMARY KEY,
     size         INTEGER NOT NULL,
@@ -249,7 +257,7 @@ DROP TABLE IF EXISTS game_links;
 /// Stamped in `PRAGMA user_version` once [`Db::open`] has migrated a file, so the next open of
 /// the same file skips the migration. Bump it whenever `SCHEMA` or a migration below changes,
 /// otherwise existing databases never run the new step.
-const SCHEMA_VERSION: i64 = 15;
+const SCHEMA_VERSION: i64 = 16;
 
 pub struct Db {
     pub(crate) conn: Connection,

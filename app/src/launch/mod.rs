@@ -106,6 +106,9 @@ struct Planned {
     /// The launch is of the Windows program, which [`Planned::prepare`] turns
     /// into Raven's own, since finding the toolchain that built Raven awaits.
     is_raven: bool,
+    /// The environment the user added to this game, set after everything decanter adds in
+    /// [`Planned::prepare`] so that it wins over all of it.
+    custom_env: Vec<(String, String)>,
 }
 
 impl Planned {
@@ -126,6 +129,7 @@ impl Planned {
                     .map(|(name, value)| (name.to_owned(), value)),
             );
         }
+        self.launch.env.append(&mut self.custom_env);
         if self.is_raven {
             self.launch = decanter_runtime::runner::raven_launch(self.launch).await?;
         }
@@ -249,6 +253,7 @@ async fn ready(account_id: &str, game: &InstalledGame) -> Result<Ready, Unready>
     let Some(mut planned) = Planned::plan(kind, account_id, game, executable) else {
         return Err(Unready::Logged("no launch planned, see the log"));
     };
+    apply_launch_options(game, &mut planned);
     if let Some(play) = &play {
         planned.facts.extend(play.facts());
         if kind == Kind::Umu {
@@ -262,6 +267,32 @@ async fn ready(account_id: &str, game: &InstalledGame) -> Result<Ready, Unready>
         play,
         hinted,
     })
+}
+
+/// What the user added to `game`'s launch: arguments after the game's own, environment kept for
+/// [`Planned::prepare`]. A line that no longer parses is left out and said in the log, so the
+/// game doesn't start with half of what was typed.
+fn apply_launch_options(game: &InstalledGame, planned: &mut Planned) {
+    let key = crate::taskbar::key(game.storefront, &game.game_id);
+    let stored = match crate::core::db().map(|db| db.launch_options(&key)) {
+        Ok(Ok(stored)) => stored,
+        Ok(Err(err)) => {
+            tracing::warn!(game_id = %game.game_id, %err, "cannot read the game's launch options, starting without them");
+            return;
+        }
+        Err(err) => {
+            tracing::warn!(game_id = %game.game_id, %err, "no database for the game's launch options, starting without them");
+            return;
+        }
+    };
+    match decanter_core::launch_options::parse_env(&stored.env) {
+        Ok(env) => planned.custom_env = env,
+        Err(err) => tracing::warn!(game_id = %game.game_id, %err, "ignoring the game's environment variables"),
+    }
+    match decanter_core::launch_options::split(&stored.args) {
+        Ok(args) => planned.launch.args.extend(args),
+        Err(err) => tracing::warn!(game_id = %game.game_id, %err, "ignoring the game's arguments"),
+    }
 }
 
 /// Runs `game` to completion, holding it in `running` for as long as its

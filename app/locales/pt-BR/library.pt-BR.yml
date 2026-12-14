@@ -332,3 +332,17 @@ library.properties.steam.beta: Ramo beta
 library.properties.steam.install_path: Caminho de instalação
 library.properties.steam.last_updated: Última atualização
 library.steam.log.mods_failed: 'Não foi possível copiar os mods para a pasta do jogo: %{error}'
+library.properties.launch_options.title: "Opções de inicialização"
+library.properties.launch_options.intro: "Adicionadas ao lançamento deste jogo na próxima vez que você o iniciar. As palavras são separadas como em um shell e as aspas as agrupam."
+library.properties.launch_options.env: "Variáveis de ambiente"
+library.properties.launch_options.args: "Parâmetros"
+library.properties.launch_options.env_placeholder: "FOO=1 \"BAR=duas palavras\""
+library.properties.launch_options.args_placeholder: "-windowed -nointro"
+library.properties.launch_options.save: "Salvar"
+library.properties.launch_options.saved: "Salvo"
+library.properties.launch_options.errors.unclosed_quote: "Há aspas sem fechar."
+library.properties.launch_options.errors.trailing_backslash: "Há uma barra invertida sem nada depois."
+library.properties.launch_options.errors.not_assignment: "\"%{detail}\" deve ser NOME=valor."
+library.properties.launch_options.errors.invalid_name: "\"%{detail}\" não é um nome de variável válido."
+library.properties.launch_options.errors.reserved: "%{detail} é definida pelo próprio Decanter e não pode ser alterada."
+library.properties.launch_options.errors.other: "Não foi possível ler estas opções."

@@ -36,6 +36,7 @@ pub(super) fn plan(account_id: &str, game: &InstalledGame, executable: PathBuf) 
         facts,
         mangohud,
         is_raven: true,
+        custom_env: Vec::new(),
     })
 }
 

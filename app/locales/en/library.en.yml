@@ -333,3 +333,17 @@ library.properties.steam.beta: Beta branch
 library.properties.steam.install_path: Install path
 library.properties.steam.last_updated: Last updated
 library.steam.log.mods_failed: 'The mods could not be copied into the game folder: %{error}'
+library.properties.launch_options.title: "Launch options"
+library.properties.launch_options.intro: "Added to this game's launch the next time you start it. Words are split like in a shell, quotes group them."
+library.properties.launch_options.env: "Environment variables"
+library.properties.launch_options.args: "Arguments"
+library.properties.launch_options.env_placeholder: "FOO=1 \"BAR=two words\""
+library.properties.launch_options.args_placeholder: "-windowed -nointro"
+library.properties.launch_options.save: "Save"
+library.properties.launch_options.saved: "Saved"
+library.properties.launch_options.errors.unclosed_quote: "A quote isn't closed."
+library.properties.launch_options.errors.trailing_backslash: "A backslash has nothing after it."
+library.properties.launch_options.errors.not_assignment: "\"%{detail}\" must be NAME=value."
+library.properties.launch_options.errors.invalid_name: "\"%{detail}\" isn't a valid variable name."
+library.properties.launch_options.errors.reserved: "%{detail} is set by Decanter itself and can't be changed."
+library.properties.launch_options.errors.other: "These options can't be read."

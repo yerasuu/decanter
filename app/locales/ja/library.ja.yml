@@ -332,3 +332,17 @@ library.properties.steam.beta: ベータブランチ
 library.properties.steam.install_path: インストール先
 library.properties.steam.last_updated: 最終更新
 library.steam.log.mods_failed: 'Mod をゲームのフォルダにコピーできませんでした：%{error}'
+library.properties.launch_options.title: "起動オプション"
+library.properties.launch_options.intro: "次にこのゲームを起動するときに追加されます。単語はシェルと同じように区切られ、引用符でまとめられます。"
+library.properties.launch_options.env: "環境変数"
+library.properties.launch_options.args: "引数"
+library.properties.launch_options.env_placeholder: "FOO=1 \"BAR=two words\""
+library.properties.launch_options.args_placeholder: "-windowed -nointro"
+library.properties.launch_options.save: "保存"
+library.properties.launch_options.saved: "保存しました"
+library.properties.launch_options.errors.unclosed_quote: "引用符が閉じられていません。"
+library.properties.launch_options.errors.trailing_backslash: "バックスラッシュの後ろに何もありません。"
+library.properties.launch_options.errors.not_assignment: "「%{detail}」は 名前=値 の形式にしてください。"
+library.properties.launch_options.errors.invalid_name: "「%{detail}」は有効な変数名ではありません。"
+library.properties.launch_options.errors.reserved: "%{detail} は Decanter 自身が設定するため変更できません。"
+library.properties.launch_options.errors.other: "これらのオプションを読み込めません。"

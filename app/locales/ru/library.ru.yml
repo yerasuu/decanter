@@ -332,3 +332,17 @@ library.properties.steam.beta: Бета-ветка
 library.properties.steam.install_path: Путь установки
 library.properties.steam.last_updated: Последнее обновление
 library.steam.log.mods_failed: 'Не удалось скопировать моды в папку игры: %{error}'
+library.properties.launch_options.title: "Параметры запуска"
+library.properties.launch_options.intro: "Добавляются к запуску этой игры при следующем старте. Слова разделяются как в оболочке, кавычки их объединяют."
+library.properties.launch_options.env: "Переменные окружения"
+library.properties.launch_options.args: "Аргументы"
+library.properties.launch_options.env_placeholder: "FOO=1 \"BAR=два слова\""
+library.properties.launch_options.args_placeholder: "-windowed -nointro"
+library.properties.launch_options.save: "Сохранить"
+library.properties.launch_options.saved: "Сохранено"
+library.properties.launch_options.errors.unclosed_quote: "Кавычка не закрыта."
+library.properties.launch_options.errors.trailing_backslash: "После обратной косой черты ничего нет."
+library.properties.launch_options.errors.not_assignment: "«%{detail}» должно быть вида ИМЯ=значение."
+library.properties.launch_options.errors.invalid_name: "«%{detail}» — недопустимое имя переменной."
+library.properties.launch_options.errors.reserved: "%{detail} задаёт сам Decanter, её нельзя изменить."
+library.properties.launch_options.errors.other: "Эти параметры не удаётся прочитать."

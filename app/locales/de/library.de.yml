@@ -332,3 +332,17 @@ library.properties.steam.beta: Beta-Zweig
 library.properties.steam.install_path: Installationspfad
 library.properties.steam.last_updated: Zuletzt aktualisiert
 library.steam.log.mods_failed: 'Die Mods konnten nicht in den Spielordner kopiert werden: %{error}'
+library.properties.launch_options.title: "Startoptionen"
+library.properties.launch_options.intro: "Werden beim nächsten Start dieses Spiels hinzugefügt. Wörter werden wie in einer Shell getrennt, Anführungszeichen fassen sie zusammen."
+library.properties.launch_options.env: "Umgebungsvariablen"
+library.properties.launch_options.args: "Parameter"
+library.properties.launch_options.env_placeholder: "FOO=1 \"BAR=zwei Wörter\""
+library.properties.launch_options.args_placeholder: "-windowed -nointro"
+library.properties.launch_options.save: "Speichern"
+library.properties.launch_options.saved: "Gespeichert"
+library.properties.launch_options.errors.unclosed_quote: "Ein Anführungszeichen ist nicht geschlossen."
+library.properties.launch_options.errors.trailing_backslash: "Nach einem Backslash fehlt ein Zeichen."
+library.properties.launch_options.errors.not_assignment: "„%{detail}“ muss NAME=Wert sein."
+library.properties.launch_options.errors.invalid_name: "„%{detail}“ ist kein gültiger Variablenname."
+library.properties.launch_options.errors.reserved: "%{detail} wird von Decanter selbst gesetzt und kann nicht geändert werden."
+library.properties.launch_options.errors.other: "Diese Optionen können nicht gelesen werden."
