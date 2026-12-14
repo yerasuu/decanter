@@ -340,9 +340,10 @@ fn row(label: impl Into<SharedString>, value: impl Into<SharedString>) -> Div {
         .child(div().child(value.into()))
 }
 
-/// `.field-row`: a line of controls, at most 520px wide.
+/// `.field-row`: a line of controls, at most 520px wide. It wraps because a button never shrinks,
+/// so a narrow window would otherwise cut the last ones off.
 fn field_row() -> Div {
-    div().flex().gap(px(10.)).mb_3().max_w(px(520.))
+    div().flex().flex_wrap().gap(px(10.)).mb_3().max_w(px(520.))
 }
 
 /// The tab body itself: a column whose blocks (rows, cards, error boxes)
