@@ -31,7 +31,7 @@ impl Entry {
             && is_hex(&self.delete_code, 32)
             && is_hex(&self.fingerprint, 16)
             && server_of(&self.url, &self.id).is_some()
-            && chrono::NaiveDate::parse_from_str(&self.day, "%Y-%m-%d").is_ok()
+            && jiff::civil::Date::strptime("%Y-%m-%d", &self.day).is_ok()
     }
 }
 

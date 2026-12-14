@@ -48,7 +48,7 @@ pub fn card(ps: &Entity<Ps>, cx: &App) -> AnyElement {
     let checked_at = state
         .checked_at()
         .filter(|_| !checking)
-        .map(|at| t!("ps.ports.checked_at", time = at.format("%H:%M").to_string()));
+        .map(|at| t!("ps.ports.checked_at", time = at.strftime("%H:%M").to_string()));
     let offers = match state.offers() {
         Some(Ok(offers)) => offers.as_slice(),
         Some(Err(_)) | None => &[],
@@ -170,8 +170,12 @@ fn version_row(
     if let Some(installed) = row.installed {
         let date = i64::try_from(installed.downloaded_at)
             .ok()
-            .and_then(|secs| chrono::DateTime::from_timestamp(secs, 0))
-            .map(|at| at.with_timezone(&chrono::Local).format("%Y-%m-%d").to_string())
+            .and_then(|secs| jiff::Timestamp::from_second(secs).ok())
+            .map(|at| {
+                at.to_zoned_datetime(jiff::tz::TimeZone::system())
+                    .strftime("%Y-%m-%d")
+                    .to_string()
+            })
             .unwrap_or_default();
         details.push(t!("ps.package.downloaded", date = date).into_owned());
     }

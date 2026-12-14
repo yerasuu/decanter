@@ -23,7 +23,7 @@ serde_json.workspace = true
 anyhow.workspace = true
 reqwest = { workspace = true, features = ["json", "query", "stream", "charset", "system-proxy"] }
 thiserror.workspace = true
-chrono = { workspace = true, features = ["serde"] }
+jiff.workspace = true
 md5.workspace = true
 flate2.workspace = true
 plist.workspace = true

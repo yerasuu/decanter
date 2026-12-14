@@ -5,8 +5,9 @@
 
 use core::time::Duration;
 
-use chrono::{DateTime, NaiveDateTime, SecondsFormat, Utc};
 use decanter_core::secrets::Secret;
+use jiff::tz::TimeZone;
+use jiff::{Timestamp, civil};
 use reqwest::header::{ACCEPT, CONTENT_ENCODING, ETAG, USER_AGENT};
 use reqwest::{Method, RequestBuilder, Url};
 use serde::Deserialize;
@@ -136,7 +137,7 @@ pub struct CloudObject {
     /// The md5, in lowercase hex, of the object as stored (compressed), when listed.
     pub hash: Option<String>,
     /// `None` when absent or not a timestamp this reads.
-    pub last_modified: Option<DateTime<Utc>>,
+    pub last_modified: Option<Timestamp>,
 }
 
 #[derive(Deserialize)]
@@ -153,19 +154,17 @@ struct Entry {
 #[non_exhaustive]
 pub struct Downloaded {
     pub body: Vec<u8>,
-    pub local_last_modified: Option<DateTime<Utc>>,
+    pub local_last_modified: Option<Timestamp>,
 }
 
 /// RFC 3339 with any offset, or ISO 8601 with no zone at all, which is read as UTC.
-fn parse_time(text: &str) -> Option<DateTime<Utc>> {
-    DateTime::parse_from_rfc3339(text)
-        .map(|time| time.with_timezone(&Utc))
-        .ok()
-        .or_else(|| {
-            NaiveDateTime::parse_from_str(text, "%Y-%m-%dT%H:%M:%S%.f")
-                .ok()
-                .map(|time| time.and_utc())
-        })
+fn parse_time(text: &str) -> Option<Timestamp> {
+    text.parse::<Timestamp>().ok().or_else(|| {
+        text.parse::<civil::DateTime>()
+            .ok()
+            .and_then(|time| time.to_zoned_datetime(TimeZone::UTC).ok())
+            .map(|time| time.timestamp())
+    })
 }
 
 impl Sessionless {
@@ -286,7 +285,7 @@ impl Sessionless {
         bucket: &Bucket,
         name: &str,
         gzipped: Vec<u8>,
-        local_last_modified: DateTime<Utc>,
+        local_last_modified: Timestamp,
     ) -> Result<(), Error> {
         let etag = format!("{:x}", md5::compute(&gzipped));
         let request = bucket
@@ -296,7 +295,10 @@ impl Sessionless {
             .header(ETAG, etag)
             .header(
                 LOCAL_LAST_MODIFIED,
-                local_last_modified.to_rfc3339_opts(SecondsFormat::Secs, false),
+                local_last_modified
+                    .to_zoned_datetime(TimeZone::UTC)
+                    .strftime("%Y-%m-%dT%H:%M:%S%:z")
+                    .to_string(),
             )
             .body(gzipped);
         self.answer(&UPLOAD, request, Host::CloudStorage.name()).await?;

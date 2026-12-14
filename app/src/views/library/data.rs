@@ -2,9 +2,10 @@
 //! favorites and playtime are all keyed by `(account_id, storefront,
 //! product_id)`, nothing to join against a bottle or Program for any of it.
 
-use chrono::{DateTime, Local};
 use decanter_core::{CachedAchievement, Collection, Db, Playtime, Storefront};
 use decanter_gog::LibraryEntry;
+use jiff::tz::TimeZone;
+use jiff::{Timestamp, ZonedDateTime};
 use rust_i18n::t;
 
 /// A cached achievement with its unlock time parsed once, on load, so the
@@ -17,7 +18,7 @@ pub(crate) struct Achievement {
 
 #[derive(Clone)]
 pub(crate) enum UnlockedAt {
-    At(DateTime<Local>),
+    At(ZonedDateTime),
     /// Neither shape below; shown as stored rather than hidden.
     Raw(String),
 }
@@ -26,15 +27,13 @@ impl UnlockedAt {
     /// GOG's API sends `2021-10-12T00:00:56+0000`; the hook stores RFC 3339
     /// (`+00:00`), see `decanter_gog::hook`.
     fn parse(raw: &str, achievement_key: &str) -> Self {
-        DateTime::parse_from_rfc3339(raw)
-            .or_else(|_| DateTime::parse_from_str(raw, "%Y-%m-%dT%H:%M:%S%z"))
-            .map_or_else(
-                |err| {
-                    tracing::warn!(achievement_key, raw, %err, "unparsable achievement unlock time, shown as stored");
-                    Self::Raw(raw.to_owned())
-                },
-                |at| Self::At(at.with_timezone(&Local)),
-            )
+        raw.parse::<Timestamp>().map_or_else(
+            |err| {
+                tracing::warn!(achievement_key, raw, %err, "unparsable achievement unlock time, shown as stored");
+                Self::Raw(raw.to_owned())
+            },
+            |at| Self::At(at.to_zoned_datetime(TimeZone::system())),
+        )
     }
 }
 

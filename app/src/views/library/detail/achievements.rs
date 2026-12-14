@@ -135,7 +135,7 @@ fn measure_width(this: WeakEntity<DetailView>) -> impl IntoElement {
 
 fn achievement_tile(achievement: &Achievement) -> Div {
     let unlocked_at = achievement.unlocked_at.as_ref().map(|at| match at {
-        UnlockedAt::At(at) => fmt::date_time(*at),
+        UnlockedAt::At(at) => fmt::date_time(at),
         UnlockedAt::Raw(raw) => raw.clone(),
     });
     let achievement = &achievement.cached;

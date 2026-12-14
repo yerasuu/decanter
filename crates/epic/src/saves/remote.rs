@@ -10,7 +10,8 @@
 use core::time::Duration;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
-use chrono::NaiveDateTime;
+use jiff::civil::DateTime;
+use jiff::tz::TimeZone;
 use reqwest::header::CONTENT_TYPE;
 use reqwest::{Method, StatusCode};
 use serde::Deserialize;
@@ -251,9 +252,10 @@ fn segments(key: &str) -> Option<Vec<&str>> {
 
 fn snapshot_time(name: &str) -> Option<i64> {
     let stem = name.strip_suffix(".manifest")?;
-    NaiveDateTime::parse_from_str(stem, SNAPSHOT_TIME)
+    DateTime::strptime(SNAPSHOT_TIME, stem)
         .ok()
-        .map(|time| time.and_utc().timestamp())
+        .and_then(|time| time.to_zoned_datetime(TimeZone::UTC).ok())
+        .map(|time| time.timestamp().as_second())
 }
 
 /// `Ok(None)` for no link, `Err` for one decanter will not fetch: not HTTPS, no host name, or

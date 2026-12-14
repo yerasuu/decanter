@@ -83,7 +83,7 @@ pub fn internal(what: &'static str, error: &dyn std::fmt::Display) -> Response {
 }
 
 pub fn today() -> String {
-    chrono::Utc::now().date_naive().format("%Y-%m-%d").to_string()
+    jiff::Timestamp::now().strftime("%Y-%m-%d").to_string()
 }
 
 pub fn denied(retry_after: std::time::Duration) -> Response {

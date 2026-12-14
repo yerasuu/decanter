@@ -38,7 +38,7 @@ pub struct PackageState {
     /// The `psport.exe` folder picked in Ajustes, which Jugar runs instead.
     manual_folder: Option<String>,
     checking: bool,
-    checked_at: Option<chrono::DateTime<chrono::Local>>,
+    checked_at: Option<jiff::ZonedDateTime>,
     /// The version downloading: bytes so far, and the total when known.
     downloading: Option<(Version, u64, Option<u64>)>,
     error: Option<Text>,
@@ -86,8 +86,8 @@ impl PackageState {
         self.checking
     }
 
-    pub const fn checked_at(&self) -> Option<chrono::DateTime<chrono::Local>> {
-        self.checked_at
+    pub const fn checked_at(&self) -> Option<&jiff::ZonedDateTime> {
+        self.checked_at.as_ref()
     }
 
     pub const fn downloading(&self) -> Option<&(Version, u64, Option<u64>)> {
@@ -347,7 +347,7 @@ async fn check(this: &WeakEntity<Ps>, root: &Root, asked: Asked, cx: &mut AsyncA
             let state = &mut this.package;
             state.offers = Some(offers.map_err(|err| package_error(&err)));
             state.checking = false;
-            state.checked_at = Some(chrono::Local::now());
+            state.checked_at = Some(jiff::ZonedDateTime::now());
             cx.notify();
             if asked == Asked::ByUser {
                 state.failed = None;

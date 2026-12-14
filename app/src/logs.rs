@@ -14,8 +14,10 @@ use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock, PoisonError, RwLock};
 use std::time::Duration;
 
-use chrono::{NaiveDate, Utc};
 use decanter_core::{private, redact};
+use jiff::Timestamp;
+use jiff::civil::Date;
+use jiff::tz::TimeZone;
 
 use tracing_subscriber::filter::{LevelFilter, Targets};
 use tracing_subscriber::layer::SubscriberExt as _;
@@ -116,7 +118,7 @@ pub fn open() {
         }
     };
     let debug = open_debug();
-    let day = Utc::now().date_naive();
+    let day = today();
     let path = path_for(&dir, day);
     match open_file(&path) {
         Ok(file) => {
@@ -224,8 +226,13 @@ fn scrubbed(bytes: &[u8]) -> String {
     redact::text(&String::from_utf8_lossy(bytes)).into_owned()
 }
 
-fn path_for(dir: &Path, day: NaiveDate) -> PathBuf {
-    dir.join(format!("decanter-{}.log", day.format("%Y-%m-%d")))
+/// The UTC day, so that every log file of one run rolls over at the same moment whatever the zone.
+fn today() -> Date {
+    Timestamp::now().to_zoned_datetime(TimeZone::UTC).date()
+}
+
+fn path_for(dir: &Path, day: Date) -> PathBuf {
+    dir.join(format!("decanter-{}.log", day.strftime("%Y-%m-%d")))
 }
 
 fn open_file(path: &Path) -> io::Result<File> {
@@ -238,14 +245,14 @@ fn open_file(path: &Path) -> io::Result<File> {
 /// decanter can stay open for days in the tray; each day still gets its own file, and the
 /// oldest go as new ones open.
 #[expect(clippy::infinite_loop, reason = "the watcher lives as long as the process")]
-fn watch_day(dir: PathBuf, mut day: NaiveDate) {
+fn watch_day(dir: PathBuf, mut day: Date) {
     let watcher = std::thread::Builder::new().name("log-day".to_owned()).spawn(move || {
         loop {
             std::thread::sleep(DAY_CHECK);
-            let today = Utc::now().date_naive();
-            if today != day {
-                day = today;
-                rotate(&dir, today);
+            let now = today();
+            if now != day {
+                day = now;
+                rotate(&dir, now);
             }
         }
     });
@@ -254,7 +261,7 @@ fn watch_day(dir: PathBuf, mut day: NaiveDate) {
     }
 }
 
-fn rotate(dir: &Path, day: NaiveDate) {
+fn rotate(dir: &Path, day: Date) {
     let Some(Some(current)) = FILE.get() else {
         return;
     };

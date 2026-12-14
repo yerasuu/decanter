@@ -6,7 +6,7 @@ use axum::extract::{Path, Query, State};
 use axum::http::header::{CONTENT_DISPOSITION, CONTENT_TYPE};
 use axum::http::{HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
-use chrono::NaiveDate;
+use jiff::civil::Date;
 use serde::Deserialize;
 
 use crate::app::{AppState, api_error, internal, not_found, today};
@@ -29,7 +29,7 @@ pub struct ListParams {
 }
 
 fn is_day(text: &str) -> bool {
-    text.len() == 10 && NaiveDate::parse_from_str(text, "%Y-%m-%d").is_ok()
+    text.len() == 10 && Date::strptime("%Y-%m-%d", text).is_ok()
 }
 
 /// An empty value means "no filter", as on the public form; anything else must have the one accepted shape.

@@ -10,9 +10,9 @@ use std::io::{self, BufRead as _, BufReader, BufWriter, Write as _};
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
-use chrono::Utc;
 use decanter_core::bootstrap::{self, Location};
 use decanter_core::{private, redact};
+use jiff::Timestamp;
 
 use crate::i18n::Text;
 
@@ -144,7 +144,7 @@ pub fn open_session(folder: &Path) -> io::Result<(fs::File, PathBuf)> {
     private::create_dir(&dir)?;
     complete_stale(&dir);
     prune(&dir, SESSIONS_KEPT.saturating_sub(1), session_stamp);
-    let stem = format!("{SESSION_PREFIX}{}", Utc::now().format("%Y%m%d-%H%M%S"));
+    let stem = format!("{SESSION_PREFIX}{}", Timestamp::now().strftime("%Y%m%d-%H%M%S"));
     let mut attempt: u32 = 1;
     loop {
         let name = if attempt == 1 {

@@ -139,13 +139,14 @@ impl AccountTab {
         let status = AppState::get(cx).library.read(cx).epic_status(account_id)?;
         let synced = status
             .last_sync
-            .and_then(|at| chrono::DateTime::from_timestamp(at, 0))
+            .and_then(|at| jiff::Timestamp::from_second(at).ok())
             .map_or_else(
                 || t!("epic.library.never"),
                 |at| {
                     t!(
                         "epic.library.synced",
-                        when = crate::views::library::fmt::date_time(at.with_timezone(&chrono::Local))
+                        when =
+                            crate::views::library::fmt::date_time(&at.to_zoned_datetime(jiff::tz::TimeZone::system()))
                     )
                 },
             );

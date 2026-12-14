@@ -47,7 +47,7 @@ pub fn card(ps: &Entity<Ps>, cx: &App) -> AnyElement {
     let checked_at = state
         .checked_at()
         .filter(|_| !checking)
-        .map(|at| t!("ps.ports.checked_at", time = at.format("%H:%M").to_string()));
+        .map(|at| t!("ps.ports.checked_at", time = at.strftime("%H:%M").to_string()));
     let failed_log = state
         .failed()
         .filter(|_| !busy)
@@ -301,8 +301,12 @@ fn build_row(
     let is_selected = selected == Some(&built.commit);
     let date = i64::try_from(built.built_at)
         .ok()
-        .and_then(|secs| chrono::DateTime::from_timestamp(secs, 0))
-        .map(|at| at.with_timezone(&chrono::Local).format("%Y-%m-%d %H:%M").to_string())
+        .and_then(|secs| jiff::Timestamp::from_second(secs).ok())
+        .map(|at| {
+            at.to_zoned_datetime(jiff::tz::TimeZone::system())
+                .strftime("%Y-%m-%d %H:%M")
+                .to_string()
+        })
         .unwrap_or_default();
     let details = t!(
         "ps.branch.built",

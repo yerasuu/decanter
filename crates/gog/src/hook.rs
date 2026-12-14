@@ -225,7 +225,9 @@ fn record_diagnostic(db: &Db, account_id: &str, product_id: &str, entry: &serde_
 /// (`+0000` offsets); the UI parses both (see
 /// `app/src/views/library/data.rs`).
 fn format_unlocked_at(unix_seconds: i64) -> String {
-    chrono::DateTime::from_timestamp(unix_seconds, 0)
+    jiff::Timestamp::from_second(unix_seconds)
         .unwrap_or_default()
-        .to_rfc3339()
+        .to_zoned_datetime(jiff::tz::TimeZone::UTC)
+        .strftime("%Y-%m-%dT%H:%M:%S%:z")
+        .to_string()
 }

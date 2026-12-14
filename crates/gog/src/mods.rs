@@ -53,7 +53,7 @@ pub async fn gog_mods() -> Option<Vec<GogMod>> {
         tracing::info!("no active library, GOG mods list unavailable");
         return None;
     };
-    let now = chrono::Utc::now().timestamp();
+    let now = jiff::Timestamp::now().as_second();
     if let Some(cached) = fresh_cache(&path, now).await {
         return Some(cached);
     }

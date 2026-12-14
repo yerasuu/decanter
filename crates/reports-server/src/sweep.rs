@@ -5,7 +5,8 @@
 
 use std::time::Duration;
 
-use chrono::{Days, Utc};
+use jiff::tz::TimeZone;
+use jiff::{Timestamp, ToSpan as _};
 
 use crate::app::AppState;
 
@@ -13,10 +14,12 @@ const EVERY: Duration = Duration::from_hours(24);
 const RECOVER_EVERY: Duration = Duration::from_mins(1);
 
 fn cutoff_day(days: u32) -> Option<String> {
-    Utc::now()
-        .date_naive()
-        .checked_sub_days(Days::new(u64::from(days)))
-        .map(|day| day.format("%Y-%m-%d").to_string())
+    Timestamp::now()
+        .to_zoned_datetime(TimeZone::UTC)
+        .date()
+        .checked_sub(i64::from(days).days())
+        .ok()
+        .map(|day| day.strftime("%Y-%m-%d").to_string())
 }
 
 pub async fn run_once(state: &AppState) {

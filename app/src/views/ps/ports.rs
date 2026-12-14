@@ -90,7 +90,7 @@ impl PortsView {
         let checked_at = state
             .and_then(PortState::checked_at)
             .filter(|_| checkable && !checking)
-            .map(|at| t!("ps.ports.checked_at", time = at.format("%H:%M").to_string()));
+            .map(|at| t!("ps.ports.checked_at", time = at.strftime("%H:%M").to_string()));
         let channel = port
             .binary_cache()
             .and(state)

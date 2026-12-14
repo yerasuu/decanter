@@ -421,5 +421,5 @@ fn cache(account_id: &str, games: &[EpicGame], complete: bool) -> Option<i64> {
         }
     }
     tracing::debug!(account_id, written, listed = games.len(), "cached the epic listing");
-    (written > 0).then(|| chrono::Utc::now().timestamp())
+    (written > 0).then(|| jiff::Timestamp::now().as_second())
 }

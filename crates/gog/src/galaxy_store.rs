@@ -84,9 +84,11 @@ impl GameStore for GalaxyStore {
             return Ok(());
         }
         // Every u32 of seconds is a valid time, so the default is never taken.
-        let at = chrono::DateTime::from_timestamp(NonZeroI64::from(unlocked_at).get(), 0)
+        let at = jiff::Timestamp::from_second(NonZeroI64::from(unlocked_at).get())
             .unwrap_or_default()
-            .to_rfc3339();
+            .to_zoned_datetime(jiff::tz::TimeZone::UTC)
+            .strftime("%Y-%m-%dT%H:%M:%S%:z")
+            .to_string();
         db.mark_local_unlock(
             &self.account_id,
             Storefront::Gog,
@@ -208,10 +210,8 @@ fn to_galaxy(cached: CachedAchievement) -> Achievement {
 
 /// GOG's `2021-10-12T00:00:56+0000` or the RFC 3339 that `mark_local_unlock` callers store.
 fn unix_seconds(raw: &str) -> Option<NonZeroU32> {
-    let at = chrono::DateTime::parse_from_rfc3339(raw)
-        .or_else(|_| chrono::DateTime::parse_from_str(raw, "%Y-%m-%dT%H:%M:%S%z"))
-        .ok()?;
-    u32::try_from(at.timestamp()).ok().and_then(NonZeroU32::new)
+    let at = raw.parse::<jiff::Timestamp>().ok()?;
+    u32::try_from(at.as_second()).ok().and_then(NonZeroU32::new)
 }
 
 fn to_galaxy_stat(stored: UserStat) -> Option<Stat> {

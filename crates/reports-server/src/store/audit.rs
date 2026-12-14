@@ -5,7 +5,7 @@
 //! minute list in random order.
 
 use anyhow::Result;
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use s3db::Cas;
 use serde::{Deserialize, Serialize};
 
@@ -42,19 +42,19 @@ pub struct AuditSummary {
 
 #[must_use]
 pub fn current_minute() -> u64 {
-    u64::try_from(Utc::now().timestamp()).unwrap_or_default() / 60
+    u64::try_from(Timestamp::now().as_second()).unwrap_or_default() / 60
 }
 
-fn time_of(minute: u64) -> Option<DateTime<Utc>> {
-    DateTime::from_timestamp(i64::try_from(minute.checked_mul(60)?).ok()?, 0)
+fn time_of(minute: u64) -> Option<Timestamp> {
+    Timestamp::from_second(i64::try_from(minute.checked_mul(60)?).ok()?).ok()
 }
 
 fn minute_text(minute: u64) -> String {
-    time_of(minute).map_or_else(String::new, |time| time.format("%Y-%m-%dT%H:%MZ").to_string())
+    time_of(minute).map_or_else(String::new, |time| time.strftime("%Y-%m-%dT%H:%MZ").to_string())
 }
 
 fn day_of(minute: u64) -> Option<String> {
-    time_of(minute).map(|time| time.format("%Y-%m-%d").to_string())
+    time_of(minute).map(|time| time.strftime("%Y-%m-%d").to_string())
 }
 
 /// Whether `text` is a record id as the listing hands it out, which is the only cursor the audit page accepts.

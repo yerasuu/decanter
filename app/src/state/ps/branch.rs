@@ -24,7 +24,7 @@ pub struct BranchState {
     /// The branch's newest commit, from the last check.
     head: Option<Result<Head, Text>>,
     checking: bool,
-    checked_at: Option<chrono::DateTime<chrono::Local>>,
+    checked_at: Option<jiff::ZonedDateTime>,
     /// The commit whose confirmation the card is asking for.
     confirming: Option<Head>,
     /// The build running, which dropping stops: its tools end with their Job Object.
@@ -53,8 +53,8 @@ impl BranchState {
         self.checking
     }
 
-    pub const fn checked_at(&self) -> Option<chrono::DateTime<chrono::Local>> {
-        self.checked_at
+    pub const fn checked_at(&self) -> Option<&jiff::ZonedDateTime> {
+        self.checked_at.as_ref()
     }
 
     pub const fn failed(&self) -> Option<&Head> {
@@ -139,7 +139,7 @@ impl Ps {
             let _ = this.update(cx, |this, cx| {
                 let state = &mut this.branch;
                 state.checking = false;
-                state.checked_at = Some(chrono::Local::now());
+                state.checked_at = Some(jiff::ZonedDateTime::now());
                 state.head = Some(head);
                 cx.notify();
             });

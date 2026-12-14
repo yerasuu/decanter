@@ -158,8 +158,8 @@ async fn grant(http: &reqwest::Client, call: &Call, form: &[(&str, &str); 2]) ->
 /// token that looks expired or eternal; `expires_at` is the fallback (spec, 13.5).
 fn expires_in(relative: Option<&serde_json::Number>, absolute: Option<&str>) -> Option<u64> {
     let from_now = || {
-        let at = chrono::DateTime::parse_from_rfc3339(absolute?).ok()?;
-        u64::try_from(at.timestamp().checked_sub(chrono::Utc::now().timestamp())?).ok()
+        let at = absolute?.parse::<jiff::Timestamp>().ok()?;
+        u64::try_from(at.as_second().checked_sub(jiff::Timestamp::now().as_second())?).ok()
     };
     relative
         .and_then(serde_json::Number::as_u64)

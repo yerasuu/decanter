@@ -100,9 +100,7 @@ impl Image {
 #[inline]
 #[must_use]
 pub fn parse_release_date(date: &str) -> Option<i64> {
-    chrono::DateTime::parse_from_str(date, "%Y-%m-%dT%H:%M:%S%z")
-        .ok()
-        .map(|parsed| parsed.timestamp())
+    date.parse::<jiff::Timestamp>().ok().map(jiff::Timestamp::as_second)
 }
 
 impl Sessionless {

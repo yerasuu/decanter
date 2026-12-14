@@ -28,7 +28,7 @@ mod remote;
 use std::collections::{BTreeMap, HashMap};
 use std::fmt;
 
-use chrono::Utc;
+use jiff::Timestamp;
 use tokio::task::spawn_blocking;
 
 pub use self::folder::{FolderFault, SaveFolder, SaveRoots, SaveSpec, save_folder};
@@ -287,8 +287,8 @@ pub async fn upload_saves(
     let packed = spawn_blocking(move || pack::pack(&app_name, &included))
         .await
         .map_err(|_| SaveError::Local("the save packing task panicked".to_owned()))??;
-    let started = Utc::now();
-    let name = format!("{}.manifest", started.format("%Y.%m.%d-%H.%M.%S"));
+    let started = Timestamp::now();
+    let name = format!("{}.manifest", started.strftime("%Y.%m.%d-%H.%M.%S"));
     if listing.has_snapshot(&name) {
         return Err(SaveError::Changed);
     }
@@ -350,7 +350,7 @@ pub async fn upload_saves(
         moved: Some(Direction::Upload),
         files: packed.files,
         bytes: packed.bytes,
-        last_sync: Some(Utc::now().timestamp().max(started.timestamp())),
+        last_sync: Some(Timestamp::now().as_second().max(started.as_second())),
     })
 }
 
@@ -529,7 +529,7 @@ async fn restore(
             moved: None,
             files: 0,
             bytes: 0,
-            last_sync: Some(Utc::now().timestamp().max(newest.time)),
+            last_sync: Some(Timestamp::now().as_second().max(newest.time)),
         });
     }
     let bodies = assemble(&client, listing, newest, &manifest, &plan, &placements).await?;
@@ -559,7 +559,7 @@ async fn restore(
         moved: Some(Direction::Download),
         files: written,
         bytes,
-        last_sync: Some(Utc::now().timestamp().max(newest.time)),
+        last_sync: Some(Timestamp::now().as_second().max(newest.time)),
     })
 }
 

@@ -12,9 +12,9 @@
 use std::collections::HashMap;
 
 use anyhow::Context as _;
-use chrono::DateTime;
 use decanter_core::secrets::Secret;
 use decanter_core::{CachedAchievement, Db, Storefront};
+use jiff::Timestamp;
 use reqwest::Method;
 use reqwest::header::CONTENT_TYPE;
 use serde_json::{Map, Value, json};
@@ -388,7 +388,7 @@ fn apply_unlocks(data: &Map<String, Value>, definitions: &mut Definitions, tally
             continue;
         };
         let unlocked_at = match state.get("unlockDate").and_then(Value::as_str) {
-            Some(raw) if raw.len() <= DATE_MAX_LEN && DateTime::parse_from_rfc3339(raw).is_ok() => Some(raw.to_owned()),
+            Some(raw) if raw.len() <= DATE_MAX_LEN && raw.parse::<Timestamp>().is_ok() => Some(raw.to_owned()),
             Some("N/A") | None => None,
             Some(_) => {
                 tally.dates_unreadable = tally.dates_unreadable.saturating_add(1);

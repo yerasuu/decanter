@@ -161,7 +161,7 @@ fn server_address(value: &str) -> Result<String, String> {
 }
 
 fn day(value: &str) -> Result<String, String> {
-    chrono::NaiveDate::parse_from_str(value, "%Y-%m-%d")
+    jiff::civil::Date::strptime("%Y-%m-%d", value)
         .map(|_| value.to_owned())
         .map_err(|_| format!("{value} isn't a day as YYYY-MM-DD"))
 }

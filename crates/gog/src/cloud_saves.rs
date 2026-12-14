@@ -15,11 +15,11 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use core::time::Duration;
 
 use anyhow::Context as _;
-use chrono::{DateTime, Utc};
 use decanter_core::platform;
 use decanter_core::secrets::Secret;
 use flate2::read::GzDecoder;
 use flate2::{Compression, GzBuilder};
+use jiff::Timestamp;
 use tokio::fs as async_fs;
 use tokio::task::spawn_blocking;
 
@@ -51,7 +51,7 @@ const GZIP_LEVEL: u32 = 6;
 pub struct CloudFile {
     pub relative_path: String,
     pub md5: String,
-    pub last_modified: DateTime<Utc>,
+    pub last_modified: Timestamp,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -114,7 +114,7 @@ struct Remote {
     name: String,
     hash: Option<String>,
     /// `None` when the listing's time did not parse, which reads as changed.
-    modified: Option<DateTime<Utc>>,
+    modified: Option<Timestamp>,
 }
 
 /// The cloud side as the decision reads it, by path below the location name.
@@ -179,7 +179,7 @@ pub async fn sync(
     last_sync: Option<i64>,
     force: Option<ForceDirection>,
 ) -> Result<SyncOutcome> {
-    let started = Utc::now().timestamp();
+    let started = Timestamp::now().as_second();
     let game_id = product_id
         .parse::<i64>()
         .ok()
@@ -565,7 +565,7 @@ async fn decided<'cloud>(
 ) -> Result<Plan<'cloud>> {
     let is_local_changed = |file: &LocalFile| last_sync.is_none_or(|synced| file.modified > synced);
     let is_cloud_changed = |remote: &Remote| match (last_sync, remote.modified) {
-        (Some(synced), Some(modified)) => modified.timestamp() > synced,
+        (Some(synced), Some(modified)) => modified.as_second() > synced,
         (None, _) | (_, None) => true,
     };
     let paths: BTreeSet<&String> = local.keys().chain(cloud.files.keys()).collect();
@@ -618,7 +618,7 @@ async fn decided<'cloud>(
                         // reading as changed next time.
                         Step::Touch {
                             relative: relative.clone(),
-                            modified: system_time(modified.map_or(started, |time| time.timestamp())),
+                            modified: system_time(modified.map_or(started, Timestamp::as_second)),
                         }
                     }
                 }
@@ -671,7 +671,7 @@ async fn is_same_by_hash(file: &LocalFile, remote: &Remote) -> Result<bool> {
 
 /// Downloads `remote` to compare it with `file` byte for byte: `Some` with the cloud's recorded
 /// time (`None` when it has none) when they are equal, `None` when they differ.
-async fn equal_content(store: &Store<'_>, file: &LocalFile, remote: &Remote) -> Result<Option<Option<DateTime<Utc>>>> {
+async fn equal_content(store: &Store<'_>, file: &LocalFile, remote: &Remote) -> Result<Option<Option<Timestamp>>> {
     let (body, modified) = download(store, remote).await?;
     let path = file.path.clone();
     let (local, _) = blocking(move || read_local(&path))
@@ -685,7 +685,7 @@ async fn equal_content(store: &Store<'_>, file: &LocalFile, remote: &Remote) -> 
 
 /// The body of `remote` with its gzip undone, and the file's own time: the uploader's header, else
 /// the listing's.
-async fn download(store: &Store<'_>, remote: &Remote) -> Result<(Vec<u8>, Option<DateTime<Utc>>)> {
+async fn download(store: &Store<'_>, remote: &Remote) -> Result<(Vec<u8>, Option<Timestamp>)> {
     let &Store {
         http,
         bucket,
@@ -769,7 +769,7 @@ async fn run(store: &Store<'_>, root: &Path, steps: Vec<Step<'_>>) -> Result<Mov
             }
             Step::Download { relative, remote } => {
                 let (body, recorded) = download(store, remote).await?;
-                let modified = recorded.map_or_else(SystemTime::now, |time| system_time(time.timestamp()));
+                let modified = recorded.map_or_else(SystemTime::now, |time| system_time(time.as_second()));
                 let path = local_path(root, &relative);
                 blocking(move || write_atomically(&path, &body, modified))
                     .await
@@ -838,7 +838,8 @@ async fn upload(store: &Store<'_>, path: &Path, name: &str) -> Result<()> {
         tracing::error!(product_id, name, error = %format_args!("{err:#}"), "reading save file to upload failed, aborting sync");
     })
     .with_context(|| format!("reading the save file {}", path.display()))?;
-    let modified = DateTime::from_timestamp(unix_seconds(mtime), 0)
+    let modified = Timestamp::from_second(unix_seconds(mtime))
+        .ok()
         .with_context(|| format!("the save file {} has a time out of range", path.display()))?;
     http.cloud_upload(bucket, name, gzipped, modified).await.map_err(|err| {
         if is_refusal(&err) {

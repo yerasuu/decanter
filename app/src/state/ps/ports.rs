@@ -70,7 +70,7 @@ pub struct PortState {
     /// An upstream check is running, from the periodic loop or the Ports view's button.
     checking: bool,
     /// When the last upstream check ended, so the Ports view tells a fresh answer from an old one.
-    checked_at: Option<chrono::DateTime<chrono::Local>>,
+    checked_at: Option<jiff::ZonedDateTime>,
     /// Release built locally because its prebuilt build was not there.
     pub(super) fell_back: bool,
     /// With the library it prepares in, since each library has its own checkout.
@@ -118,8 +118,8 @@ impl PortState {
         self.checking
     }
 
-    pub const fn checked_at(&self) -> Option<chrono::DateTime<chrono::Local>> {
-        self.checked_at
+    pub const fn checked_at(&self) -> Option<&jiff::ZonedDateTime> {
+        self.checked_at.as_ref()
     }
 
     pub const fn channel(&self) -> Option<Channel> {
@@ -842,7 +842,7 @@ pub(super) async fn check_once(this: &WeakEntity<Ps>, port: Port, root: &Root, r
     let _ = this.update(cx, |this, cx| {
         let state = this.ports.entry(port).or_insert_with(PortState::new);
         state.checking = false;
-        state.checked_at = Some(chrono::Local::now());
+        state.checked_at = Some(jiff::ZonedDateTime::now());
         cx.notify();
     });
 }
