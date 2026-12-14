@@ -149,7 +149,7 @@ A release is built from one tag and consists of:
 
 | File | What it carries |
 | --- | --- |
-| `decanter-VERSION-ARCH.AppImage` and the `.deb`, `.rpm` and pacman packages | The decanter binary and the libraries it links from the Nix store, **glibc and its loader included**, with `usr/share/licenses/decanter/` (LICENSE, LICENSES/, LICENSES.json, LICENSES.md and `BUNDLED-LIBRARIES.txt`, the store path of every bundled library) |
+| `decanter-VERSION-ARCH.AppImage` and the `.deb`, `.rpm` and pacman packages | The decanter binary and the libraries it links from the Nix store, **glibc and its loader included**, with `usr/share/licenses/decanter/` (LICENSE, LICENSES/, LICENSES.json, LICENSES.md and `BUNDLED-LIBRARIES.txt`, the store path of every bundled library). The AppImage also starts with the `appimage-squashfs-lite` runtime of [uruntime](https://github.com/VHSgunzo/uruntime) (MIT; pinned release and sha256 in `scripts/appimage`), a static binary that carries squashfuse (BSD-2-Clause) and unsquashfs from squashfs-tools (GPL-2.0-or-later, compatible with decanter's GPL-3.0-or-later; its source is squashfs-tools' own, at the version uruntime's `checksums.txt` pins) |
 | `decanter.exe` and `decanter-cli.exe` (Windows, from the tag's CI run) | The Windows binaries; the release page links LICENSES.md and the matching source archive |
 | Source (the tag's archive on GitHub) | The corresponding source of decanter and the pinned `Cargo.lock`; the bundled Nix libraries' source is named by their store paths and the pinned nixpkgs revision |
 

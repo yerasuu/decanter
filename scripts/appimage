@@ -28,7 +28,10 @@
 # how children get it stripped again.
 #
 # nixpkgs has no appimagetool, so the AppImage is put together by hand: an
-# AppImage is the type-2 runtime followed by a squashfs of the AppDir.
+# AppImage is a type-2 runtime followed by a squashfs of the AppDir. The runtime is
+# uruntime's squashfs-lite build rather than the AppImage project's: it mounts through
+# FUSE as before but falls back to extracting and running when FUSE isn't usable (no
+# /dev/fuse, no fusermount), which the AppImage project's runtime can't do.
 # The AppDir stays in target/appimage: scripts/packages wraps that same
 # build as .deb, .rpm and pacman packages.
 #
@@ -44,22 +47,22 @@ fi
 arch="$(uname -m)"
 # Pinned so the download can be checked; bump the version and every hash
 # together.
-runtime_version=20251108
+runtime_version=v0.8.5
 case "$arch" in
     x86_64)
         loader_name=ld-linux-x86-64.so.2
-        runtime_sha256=2fca8b443c92510f1483a883f60061ad09b46b978b2631c807cd873a47ec260d
+        runtime_sha256=95fcae18298788ee08e8fc29c4e33ac85dcd2b01fb631dda33d60b8ab8e5b4a5
         ;;
     aarch64)
         loader_name=ld-linux-aarch64.so.1
-        runtime_sha256=00cbdfcf917cc6c0ff6d3347d59e0ca1f7f45a6df1a428a0d6d8a78664d87444
+        runtime_sha256=48dbb5d7ff4bdfdbfbfaf675e6ab21fa6646df693915c066a7443576967045e1
         ;;
     *)
         echo "no AppImage runtime for $arch" >&2
         exit 1
         ;;
 esac
-runtime_cache="${XDG_CACHE_HOME:-$HOME/.cache}/decanter-appimage/runtime-$arch-$runtime_version"
+runtime_cache="${XDG_CACHE_HOME:-$HOME/.cache}/decanter-appimage/uruntime-$arch-$runtime_version"
 
 cd "$repo_root"
 # An explicit --target keeps shell.nix's host-loader RUSTFLAGS off build scripts and
@@ -147,7 +150,7 @@ if [[ ! -f "$runtime_cache" ]] || ! echo "$runtime_sha256  $runtime_cache" | sha
     mkdir -p "$(dirname "$runtime_cache")"
     # Host curl: nix-shell's LD_LIBRARY_PATH would hand it nix's libdl/libpthread against the host libc.
     env -u LD_LIBRARY_PATH curl --fail --location --silent --show-error --output "$runtime_cache" \
-        "https://github.com/AppImage/type2-runtime/releases/download/$runtime_version/runtime-$arch"
+        "https://github.com/VHSgunzo/uruntime/releases/download/$runtime_version/uruntime-appimage-squashfs-lite-$arch"
     echo "$runtime_sha256  $runtime_cache" | sha256sum --check --status \
         || { echo "AppImage runtime checksum mismatch" >&2; rm -f "$runtime_cache"; exit 1; }
 fi
