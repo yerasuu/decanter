@@ -154,6 +154,7 @@ settings.updates.install_errors.io: 'Couldn''t write %{path}: %{error}'
 settings.updates.install_errors.broken_key: 'This build''s signing key isn''t valid: %{error}'
 settings.updates.install_errors.bad_manifest: "The release's list of files isn't valid. Nothing was installed and your version is unchanged."
 settings.updates.install_errors.corrupt: "A downloaded file (%{path}) doesn't match the release's signed list. Nothing was installed and your version is unchanged."
+settings.updates.install_errors.rolled_back: "Version %{tag} didn't start on this computer, so Decanter went back to the previous one. It won't be installed again; wait for the next version."
 settings.general.debug.title: Debugging
 settings.general.debug.enabled: Debug mode
 settings.general.debug.hint: 'Decanter and psport keep their full logs in the folder below, inside a subfolder named after this computer, so you can sync it with your other computers. Each file shows up once it''s complete. Games don''t change: only where and how much gets logged.'

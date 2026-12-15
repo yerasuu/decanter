@@ -154,6 +154,7 @@ settings.updates.install_errors.io: "Impossibile scrivere %{path}: %{error}"
 settings.updates.install_errors.broken_key: "La chiave di firma di questa build non è valida: %{error}"
 settings.updates.install_errors.bad_manifest: "L'elenco dei file della versione non è valido. Non è stato installato nulla e la tua versione è invariata."
 settings.updates.install_errors.corrupt: "Un file scaricato (%{path}) non corrisponde all'elenco firmato della versione. Non è stato installato nulla e la tua versione è invariata."
+settings.updates.install_errors.rolled_back: "La versione %{tag} non si è avviata su questo computer, quindi Decanter è tornato alla precedente. Non verrà reinstallata; attendi la prossima versione."
 settings.general.debug.title: Debug
 settings.general.debug.enabled: Modalità debug
 settings.general.debug.hint: "Decanter e psport conservano i loro log completi nella cartella qui sotto, dentro una sottocartella con il nome di questo computer, così puoi sincronizzarla con i tuoi altri computer. Ogni file compare una volta completo. I giochi non cambiano: cambia solo dove e quanto viene registrato."

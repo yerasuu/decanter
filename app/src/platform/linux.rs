@@ -155,6 +155,16 @@ pub fn is_owner_only(path: &Path) -> bool {
     })
 }
 
+/// When process `pid` started, in clock ticks since boot, read from
+/// `/proc/<pid>/stat`: with the pid it names one process, since a pid is
+/// reused once its process is gone. `None` when no such process runs.
+pub fn process_start(pid: u32) -> Option<u64> {
+    let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+    // The command name, field 2, may hold spaces and parentheses itself.
+    let (_, fields) = stat.rsplit_once(')')?;
+    fields.split_ascii_whitespace().nth(19)?.parse().ok()
+}
+
 /// A console program opens no window of its own here.
 pub const fn without_console(_command: &mut tokio::process::Command) {}
 

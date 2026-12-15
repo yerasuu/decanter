@@ -13,10 +13,13 @@
 //! A release with a signed manifest for this architecture is installed file
 //! by file into that folder instead (`files`): the AppImage stays the
 //! launcher, and only what changed is downloaded. The whole AppImage is the
-//! fallback whenever that path can't finish.
+//! fallback whenever that path can't finish. Such a release is on trial
+//! until it opens its window (`trial`): one that never does is rolled back
+//! and not installed again.
 
 mod files;
 mod manifest;
+mod trial;
 
 use std::borrow::Cow;
 use std::io::Read as _;
@@ -189,6 +192,8 @@ pub enum InstallError {
     BadManifest(String),
     #[error("{path} doesn't match the signed manifest: {detail}")]
     Corrupt { path: String, detail: String },
+    #[error("release {0} failed to start here and was rolled back")]
+    RolledBack(String),
 }
 
 impl InstallError {
@@ -213,6 +218,7 @@ impl InstallError {
             Self::BrokenKey(detail) => t!("settings.updates.install_errors.broken_key", error = detail),
             Self::BadManifest(_) => t!("settings.updates.install_errors.bad_manifest"),
             Self::Corrupt { path, .. } => t!("settings.updates.install_errors.corrupt", path = path),
+            Self::RolledBack(tag) => t!("settings.updates.install_errors.rolled_back", tag = tag),
         }
     }
 }
@@ -334,12 +340,20 @@ async fn signature(client: &reqwest::Client, tag: &str, name: &str) -> Result<Si
 /// has a signed manifest for this architecture, else, or when that fails
 /// before the new release is switched to, its whole AppImage over
 /// `appimage`. Returns what to restart into. `progress` gets the bytes
-/// downloaded so far and the total, when known.
+/// downloaded so far and the total, when known. A release that was rolled
+/// back here is refused; a later one is installed as usual.
 pub async fn install(
     tag: &str,
     appimage: &Path,
     mut progress: impl FnMut(u64, Option<u64>),
 ) -> Result<PathBuf, InstallError> {
+    if managed_dir().is_some_and(|root| trial::is_bad(&root, tag)) {
+        tracing::warn!(
+            tag,
+            "release was rolled back after it failed to start, not installing it again"
+        );
+        return Err(InstallError::RolledBack(tag.to_owned()));
+    }
     let key = PublicKey::decode(RELEASE_KEY).map_err(|err| InstallError::BrokenKey(err.to_string()))?;
     let client = client()?;
     match install_files(&key, &client, tag, &mut progress).await {
@@ -632,6 +646,9 @@ fn managed_version(managed: &Path) -> Option<(u64, u64, u64)> {
 /// its own copy, while that is newer than itself, so the user's own menu
 /// entry and the game entries written from this AppImage start the update.
 /// Returns only when there's none, or it couldn't start.
+///
+/// A release installed file by file whose last start never opened its
+/// window is rolled back first, and its first start is put on trial.
 pub fn hand_over() {
     let (Some(appimage), Some(dir), Some(running)) = (
         running_appimage(),
@@ -640,16 +657,29 @@ pub fn hand_over() {
     ) else {
         return;
     };
+    // Held through the `exec`, so a second decanter starting meanwhile sees this one's trial.
+    let state = trial::State::lock(&dir);
+    if let Some(state) = &state {
+        state.recover();
+    }
     let copy = match managed_copy(&appimage, &dir.join(ASSET)) {
         ManagedCopy::Newer { copy, version } => Some((version, copy)),
         ManagedCopy::Absent | ManagedCopy::Running | ManagedCopy::Stale(_) => None,
     };
-    let installed =
-        files::newer(&dir, running).filter(|(version, _)| copy.as_ref().is_none_or(|(copy, _)| version >= copy));
-    if let Some((_, launcher)) = installed {
+    let installed = files::newer(&dir, running)
+        .filter(|installed| copy.as_ref().is_none_or(|(copy, _)| installed.version >= *copy))
+        .filter(|installed| state.as_ref().is_none_or(|state| state.allows(&installed.tag)));
+    if let Some(installed) = installed {
+        let launcher = installed.launcher;
         tracing::info!(from = %appimage.display(), to = %launcher.display(), "handing over to the release installed file by file");
+        if let Some(state) = &state {
+            state.begin(&installed.tag);
+        }
         // `APPIMAGE` is inherited, so this AppImage stays the one entries start.
         let original = std::env::var_os(ORIGINAL_ENV).map(PathBuf::from);
+        // When this fails the trial names this process, which goes on as the
+        // AppImage and never opens the release's window, so the next start
+        // rolls back a release that couldn't be started.
         let err = start(&launcher, original.as_deref());
         tracing::error!(launcher = %launcher.display(), %err, "cannot start the installed release, running this AppImage");
     } else if let Some((_, copy)) = copy {
@@ -738,7 +768,15 @@ pub fn restart_if_requested() {
     };
     tracing::info!(appimage = %appimage.display(), "restarting into the updated release");
     let original = running_appimage().filter(|running| appimage.canonicalize().ok().as_ref() != Some(running));
+    let root = managed_dir();
+    let state = root.as_deref().and_then(|root| {
+        let tag = files::launcher_tag(root, appimage)?;
+        let state = trial::State::lock(root)?;
+        state.begin(&tag);
+        Some(state)
+    });
     let err = start(appimage, original.as_deref());
+    drop(state);
     tracing::error!(appimage = %appimage.display(), %err, "cannot start the updated release");
 }
 
@@ -748,4 +786,31 @@ pub fn restart_if_requested() {
 pub async fn signed(tag: &str) -> Result<(), InstallError> {
     let client = client()?;
     signature(&client, tag, &format!("{ASSET}.minisig")).await.map(drop)
+}
+
+/// Once the main window is open: the release this process runs from works,
+/// so its trial is over and it is the one a later trial goes back to.
+pub fn confirm_start() {
+    if let Some((root, tag)) = running_release()
+        && let Some(state) = trial::State::lock(&root)
+    {
+        state.confirm(&tag);
+    }
+}
+
+/// Before a command-line run, which opens no window: its start says nothing
+/// about the release, so the trial waits for one that does.
+pub fn leave_trial() {
+    if let Some((root, tag)) = running_release()
+        && let Some(state) = trial::State::lock(&root)
+    {
+        state.withdraw(&tag);
+    }
+}
+
+/// decanter's own folder and the release installed there that this process runs.
+fn running_release() -> Option<(PathBuf, String)> {
+    let root = managed_dir()?;
+    let tag = files::running_version(&root).filter(|tag| files::is_tag(tag))?;
+    Some((root, tag))
 }

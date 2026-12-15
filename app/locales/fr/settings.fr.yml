@@ -154,6 +154,7 @@ settings.updates.install_errors.io: 'Impossible d’écrire %{path} : %{error}'
 settings.updates.install_errors.broken_key: 'La clé de signature de cette version n’est pas valide : %{error}'
 settings.updates.install_errors.bad_manifest: "La liste des fichiers de la version n’est pas valide. Rien n’a été installé et votre version n’a pas changé."
 settings.updates.install_errors.corrupt: "Un fichier téléchargé (%{path}) ne correspond pas à la liste signée de la version. Rien n’a été installé et votre version n’a pas changé."
+settings.updates.install_errors.rolled_back: "La version %{tag} n’a pas démarré sur cet ordinateur, Decanter est donc revenu à la précédente. Elle ne sera pas réinstallée ; attendez la version suivante."
 settings.general.debug.title: Débogage
 settings.general.debug.enabled: Mode débogage
 settings.general.debug.hint: 'Decanter et psport conservent leurs journaux complets dans le dossier ci-dessous, dans un sous-dossier portant le nom de cet ordinateur, afin que vous puissiez le synchroniser avec vos autres ordinateurs. Chaque fichier apparaît une fois terminé. Les jeux ne changent pas : seuls l’emplacement et la quantité de journalisation changent.'

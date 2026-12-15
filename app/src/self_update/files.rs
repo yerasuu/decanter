@@ -13,7 +13,7 @@ use sha2::{Digest as _, Sha256};
 use zstd::zstd_safe::{DCtx, DParameter, InBuffer, OutBuffer};
 
 use super::manifest::{File, LAUNCHER, MAX_FILE, Manifest, Patch, Sha256Digest};
-use super::{InstallError, write_error};
+use super::{InstallError, trial, write_error};
 use crate::platform;
 
 const VERSIONS: &str = "versions";
@@ -155,7 +155,8 @@ pub(super) async fn build(
             .await
             .map_err(|err| write_error(&version, &err))?;
         super::sync_dir(&versions).await;
-        switch(root, tag).await
+        let (root, tag) = (root.to_owned(), tag.to_owned());
+        blocking(move || switch(&root, &tag)).await
     }
     .await;
     if let Err(err) = built {
@@ -166,7 +167,15 @@ pub(super) async fn build(
     }
     tracing::info!(tag, previous = previous.as_deref(), "release installed file by file");
     let running = running_version(root);
-    let keep = [Some(tag), previous.as_deref(), running.as_deref()];
+    let [trusted, on_trial, before_trial] = trial::kept(root);
+    let keep = [
+        Some(tag),
+        previous.as_deref(),
+        running.as_deref(),
+        trusted.as_deref(),
+        on_trial.as_deref(),
+        before_trial.as_deref(),
+    ];
     prune(&versions, &keep).await;
     Ok(version.join(LAUNCHER))
 }
@@ -411,26 +420,50 @@ fn decode(packed: &[u8], prefix: Option<&[u8]>, size: u64, out: &Path) -> Result
 }
 
 /// `current` is created aside and renamed over the old link, so a start in
-/// between finds either release whole, never neither.
-async fn switch(root: &Path, tag: &str) -> Result<(), InstallError> {
+/// between finds either release whole, never neither, and two decanters
+/// switching to the same release at once both leave it there; blocking.
+pub(super) fn switch(root: &Path, tag: &str) -> Result<(), InstallError> {
     let aside = root.join(format!(".{CURRENT}.{}", std::process::id()));
     let current = root.join(CURRENT);
-    remove_entry(&aside).await.map_err(|err| write_error(&aside, &err))?;
+    remove_link(&aside).map_err(|err| write_error(&aside, &err))?;
     decanter_core::platform::symlink_dir(&Path::new(VERSIONS).join(tag), &aside)
         .map_err(|err| write_error(&aside, &err))?;
-    if let Err(err) = tokio::fs::rename(&aside, &current).await {
-        if let Err(remove) = tokio::fs::remove_file(&aside).await {
+    if let Err(err) = std::fs::rename(&aside, &current) {
+        if let Err(remove) = std::fs::remove_file(&aside) {
             tracing::warn!(link = %aside.display(), error = %remove, "cannot remove the new current link");
         }
         return Err(write_error(&current, &err));
     }
-    super::sync_dir(root).await;
+    flush_dir(root);
     Ok(())
 }
 
+/// Drops `current`, so the AppImage runs itself again; blocking.
+pub(super) fn unset(root: &Path) -> Result<(), InstallError> {
+    let current = root.join(CURRENT);
+    remove_link(&current).map_err(|err| write_error(&current, &err))?;
+    flush_dir(root);
+    Ok(())
+}
+
+fn remove_link(path: &Path) -> io::Result<()> {
+    match std::fs::remove_file(path) {
+        Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(()),
+        other => other,
+    }
+}
+
+/// [`super::sync_dir`] for the callers that run before the async runtime exists.
+pub(super) fn flush_dir(dir: &Path) {
+    if let Err(err) = std::fs::File::open(dir).and_then(|folder| folder.sync_all()) {
+        tracing::warn!(dir = %dir.display(), %err, "cannot sync the folder");
+    }
+}
+
 /// Keeps the versions named in `keep` (the new one, the one it replaced, the
-/// one this process runs from) and anything else goes, leftovers of an
-/// interrupted install among them.
+/// one this process runs from, the last one that started and those of an
+/// open trial, which it may roll back to) and anything else goes, leftovers
+/// of an interrupted install among them.
 async fn prune(versions: &Path, keep: &[Option<&str>]) {
     let mut entries = match tokio::fs::read_dir(versions).await {
         Ok(entries) => entries,
@@ -474,32 +507,57 @@ async fn remove_entry(path: &Path) -> io::Result<()> {
     }
 }
 
+pub(super) fn is_tag(tag: &str) -> bool {
+    tag.strip_prefix('v').and_then(crate::releases::version).is_some()
+}
+
+pub(super) fn version_dir(root: &Path, tag: &str) -> PathBuf {
+    root.join(VERSIONS).join(tag)
+}
+
 /// The tag `current` names, when it is the `versions/vX.Y.Z` link this
 /// module writes.
-fn current_tag(root: &Path) -> Option<String> {
+pub(super) fn current_tag(root: &Path) -> Option<String> {
     let target = std::fs::read_link(root.join(CURRENT)).ok()?;
     let mut components = target.components();
     let (Some(versions), Some(tag), None) = (components.next(), components.next(), components.next()) else {
         return None;
     };
     let tag = tag.as_os_str().to_str()?;
-    (versions.as_os_str() == VERSIONS && tag.strip_prefix('v').and_then(crate::releases::version).is_some())
-        .then(|| tag.to_owned())
+    (versions.as_os_str() == VERSIONS && is_tag(tag)).then(|| tag.to_owned())
 }
 
 /// The version folder this process runs from, when it was started from one.
-fn running_version(root: &Path) -> Option<String> {
+pub(super) fn running_version(root: &Path) -> Option<String> {
     let versions = root.join(VERSIONS).canonicalize().ok()?;
     let exe = std::env::current_exe().ok()?;
     let inside = exe.strip_prefix(&versions).ok()?;
     inside.components().next()?.as_os_str().to_str().map(str::to_owned)
 }
 
+/// The release whose launcher `launcher` is, as [`build`] returns it.
+pub(super) fn launcher_tag(root: &Path, launcher: &Path) -> Option<String> {
+    let inside = launcher.strip_prefix(root.join(VERSIONS)).ok()?;
+    let mut components = inside.components();
+    let (Some(tag), Some(file), None) = (components.next(), components.next(), components.next()) else {
+        return None;
+    };
+    let tag = tag.as_os_str().to_str()?;
+    (file.as_os_str() == LAUNCHER && is_tag(tag)).then(|| tag.to_owned())
+}
+
+/// A release installed file by file that is newer than the running decanter.
+pub(super) struct Installed {
+    pub(super) tag: String,
+    pub(super) version: (u64, u64, u64),
+    pub(super) launcher: PathBuf,
+}
+
 /// The launcher of the release `current` holds, when it is newer than
 /// `running` and everything on the way to it is this user's alone; never
 /// for a process already started from a version folder, so a release whose
 /// own version reads older than its tag can't hand over to itself forever.
-pub(super) fn newer(root: &Path, running: (u64, u64, u64)) -> Option<((u64, u64, u64), PathBuf)> {
+pub(super) fn newer(root: &Path, running: (u64, u64, u64)) -> Option<Installed> {
     if running_version(root).is_some() {
         return None;
     }
@@ -519,5 +577,9 @@ pub(super) fn newer(root: &Path, running: (u64, u64, u64)) -> Option<((u64, u64,
         tracing::warn!(version = %version.display(), "decanter's installed release isn't this user's alone, not using it");
         return None;
     }
-    Some((installed, launcher))
+    Some(Installed {
+        tag,
+        version: installed,
+        launcher,
+    })
 }

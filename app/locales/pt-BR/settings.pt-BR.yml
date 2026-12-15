@@ -154,6 +154,7 @@ settings.updates.install_errors.io: 'Não foi possível gravar %{path}: %{error}
 settings.updates.install_errors.broken_key: 'A chave de assinatura deste build não é válida: %{error}'
 settings.updates.install_errors.bad_manifest: "A lista de arquivos da versão não é válida. Nada foi instalado e sua versão não mudou."
 settings.updates.install_errors.corrupt: "Um arquivo baixado (%{path}) não corresponde à lista assinada da versão. Nada foi instalado e sua versão não mudou."
+settings.updates.install_errors.rolled_back: "A versão %{tag} não iniciou neste computador, então o Decanter voltou para a anterior. Ela não será instalada de novo; aguarde a próxima versão."
 settings.general.debug.title: Depuração
 settings.general.debug.enabled: Modo de depuração
 settings.general.debug.hint: 'O Decanter e o psport guardam seus registros completos na pasta abaixo, dentro de uma subpasta com o nome deste computador, para você poder sincronizá-la com seus outros computadores. Cada arquivo aparece quando está completo. Os jogos não mudam: só onde e quanto é registrado.'

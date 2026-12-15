@@ -55,6 +55,11 @@ pub const fn is_owner_only(_path: &Path) -> bool {
     false
 }
 
+/// No release is installed file by file here, so no start is ever on trial.
+pub const fn process_start(_pid: u32) -> Option<u64> {
+    None
+}
+
 /// `CREATE_NO_WINDOW`, so a console program decanter runs doesn't flash a
 /// console window over everything.
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;

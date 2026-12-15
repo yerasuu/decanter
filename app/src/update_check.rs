@@ -58,6 +58,7 @@ fn failure(err: &InstallError) -> Failure {
         | InstallError::Io { .. }
         | InstallError::BrokenKey(_)
         | InstallError::BadManifest(_)
+        | InstallError::RolledBack(_)
         | InstallError::Corrupt { .. } => Failure::Lasting,
     }
 }

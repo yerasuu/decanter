@@ -158,6 +158,7 @@ fn main() {
     // GUI setup below ever runs — see `cli`. No subcommand (the ordinary
     // double-click launch) falls through to the GUI unchanged.
     if let Some(cmd) = cli.cmd {
+        self_update::leave_trial();
         cli::run(cmd);
     }
 

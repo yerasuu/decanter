@@ -205,7 +205,11 @@ pub fn show_main_window(cx: &mut App) {
     let options = chrome::window_options("Decanter", 1280., 820., 900., 600., cx);
     let opening = cx.open_window(options, |window, cx| cx.new(|cx| Root::new(window, cx)));
     cx.spawn(async move |cx| match opening.await {
-        Ok(handle) => cx.update(|cx| cx.global_mut::<Lifecycle>().main = Some(handle)),
+        Ok(handle) => {
+            cx.update(|cx| cx.global_mut::<Lifecycle>().main = Some(handle));
+            cx.background_spawn(async { crate::self_update::confirm_start() })
+                .detach();
+        }
         Err(err) => {
             tracing::error!(%err, "cannot open the main window");
             cx.update(|cx| cx.quit());
