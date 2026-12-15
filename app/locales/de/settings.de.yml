@@ -147,6 +147,8 @@ settings.updates.install_errors.no_permission: Keine Berechtigung zum Schreiben 
 settings.updates.install_errors.disk_full: Kein Speicherplatz mehr in %{dir}. Gib etwas Platz frei und versuche es erneut; deine Version bleibt unverändert.
 settings.updates.install_errors.io: '%{path} konnte nicht geschrieben werden: %{error}'
 settings.updates.install_errors.broken_key: 'Der Signaturschlüssel dieses Builds ist ungültig: %{error}'
+settings.updates.install_errors.bad_manifest: "Die Dateiliste der Version ist ungültig. Es wurde nichts installiert und deine Version bleibt unverändert."
+settings.updates.install_errors.corrupt: "Eine heruntergeladene Datei (%{path}) passt nicht zur signierten Liste der Version. Es wurde nichts installiert und deine Version bleibt unverändert."
 settings.general.debug.title: Fehlersuche
 settings.general.debug.enabled: Debug-Modus
 settings.general.debug.hint: 'Decanter und psport legen ihre vollständigen Protokolle im Ordner unten ab, in einem nach diesem Computer benannten Unterordner, damit du ihn mit deinen anderen Computern abgleichen kannst. Jede Datei erscheint erst, wenn sie vollständig ist. Spiele ändern sich nicht: nur wo und wie viel protokolliert wird.'

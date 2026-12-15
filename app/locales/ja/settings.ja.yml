@@ -147,6 +147,8 @@ settings.updates.install_errors.no_permission: "%{dir} への書き込み権限�
 settings.updates.install_errors.disk_full: "%{dir} に空き容量がありません。空き容量を確保してからもう一度お試しください。現在のバージョンは変わりません。"
 settings.updates.install_errors.io: "%{path} に書き込めませんでした: %{error}"
 settings.updates.install_errors.broken_key: "このビルドの署名鍵が無効です: %{error}"
+settings.updates.install_errors.bad_manifest: "このバージョンのファイル一覧が無効です。何もインストールされておらず、現在のバージョンは変わりません。"
+settings.updates.install_errors.corrupt: "ダウンロードしたファイル（%{path}）がバージョンの署名済み一覧と一致しません。何もインストールされておらず、現在のバージョンは変わりません。"
 settings.general.debug.title: "デバッグ"
 settings.general.debug.enabled: "デバッグモード"
 settings.general.debug.hint: "Decanter と psport は、完全なログを下記のフォルダー内の、このコンピューター名のサブフォルダーに保存します。他のコンピューターと同期することもできます。各ファイルは完成した時点で表示されます。ゲームの動作は変わらず、ログの保存先と量だけが変わります。"

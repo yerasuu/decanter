@@ -187,6 +187,20 @@ pub const fn executable_permissions() -> Option<Permissions> {
     None
 }
 
+/// None: decanter's releases aren't installed file by file here.
+#[must_use]
+#[inline]
+pub const fn file_mode(_metadata: &fs::Metadata) -> Option<u32> {
+    None
+}
+
+/// None: Windows files have no mode.
+#[must_use]
+#[inline]
+pub const fn mode_permissions(_mode: u32) -> Option<Permissions> {
+    None
+}
+
 /// Games run natively, so Proton and everything around it isn't here; the
 /// Linux desktop's pieces aren't ported yet.
 ///

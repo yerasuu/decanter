@@ -147,6 +147,8 @@ settings.updates.install_errors.no_permission: "没有写入 %{dir} 的权限；
 settings.updates.install_errors.disk_full: "%{dir} 空间不足。请释放一些空间后重试；您的版本保持不变。"
 settings.updates.install_errors.io: "无法写入 %{path}：%{error}"
 settings.updates.install_errors.broken_key: "此构建的签名密钥无效：%{error}"
+settings.updates.install_errors.bad_manifest: "该版本的文件列表无效。未安装任何内容，您的版本保持不变。"
+settings.updates.install_errors.corrupt: "下载的文件（%{path}）与该版本的签名列表不匹配。未安装任何内容，您的版本保持不变。"
 settings.general.debug.title: "调试"
 settings.general.debug.enabled: "调试模式"
 settings.general.debug.hint: "Decanter 和 psport 会把完整日志保存在下方文件夹中以本机命名的子文件夹里，方便您与其他电脑同步。每个文件在完成后才会出现。游戏本身不受影响，变化的只是日志的位置和详细程度。"

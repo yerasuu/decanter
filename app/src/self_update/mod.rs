@@ -9,6 +9,14 @@
 //! An AppImage in a folder decanter can't write to gets its releases in a
 //! copy of decanter's own instead (decision #1102: the user never moves or
 //! re-permissions decanter's files), which it then runs.
+//!
+//! A release with a signed manifest for this architecture is installed file
+//! by file into that folder instead (`files`): the AppImage stays the
+//! launcher, and only what changed is downloaded. The whole AppImage is the
+//! fallback whenever that path can't finish.
+
+mod files;
+mod manifest;
 
 use std::borrow::Cow;
 use std::io::Read as _;
@@ -104,13 +112,18 @@ fn running_appimage() -> Option<PathBuf> {
     }
 }
 
-/// decanter's own copy of itself. Outside the library on purpose
-/// (docs/data-in-library.md): it has to start before any library is known.
-fn managed_path() -> Option<PathBuf> {
+/// decanter's own folder, for its copy of itself and the releases installed
+/// file by file. Outside the library on purpose (docs/data-in-library.md):
+/// it has to start before any library is known.
+fn managed_dir() -> Option<PathBuf> {
     if !decanter_core::platform::support(Feature::SelfUpdate).is_offered() {
         return None;
     }
-    dirs::data_dir().map(|dir| dir.join(MANAGED_DIR).join(ASSET))
+    dirs::data_dir().map(|dir| dir.join(MANAGED_DIR))
+}
+
+fn managed_path() -> Option<PathBuf> {
+    managed_dir().map(|dir| dir.join(ASSET))
 }
 
 fn decide() -> Availability {
@@ -172,6 +185,10 @@ pub enum InstallError {
     Io { path: String, error: String },
     #[error("the release key built in doesn't parse: {0}")]
     BrokenKey(String),
+    #[error("the release's file manifest is invalid: {0}")]
+    BadManifest(String),
+    #[error("{path} doesn't match the signed manifest: {detail}")]
+    Corrupt { path: String, detail: String },
 }
 
 impl InstallError {
@@ -194,6 +211,8 @@ impl InstallError {
             Self::DiskFull(dir) => t!("settings.updates.install_errors.disk_full", dir = dir),
             Self::Io { path, error } => t!("settings.updates.install_errors.io", path = path, error = error),
             Self::BrokenKey(detail) => t!("settings.updates.install_errors.broken_key", error = detail),
+            Self::BadManifest(_) => t!("settings.updates.install_errors.bad_manifest"),
+            Self::Corrupt { path, .. } => t!("settings.updates.install_errors.corrupt", path = path),
         }
     }
 }
@@ -271,8 +290,31 @@ async fn asset(client: &reqwest::Client, tag: &str, name: &str) -> Result<Option
     Ok(Some(response))
 }
 
-async fn signature(client: &reqwest::Client, tag: &str) -> Result<Signature, InstallError> {
-    let Some(mut response) = asset(client, tag, &format!("{ASSET}.minisig")).await? else {
+/// Up to `limit` bytes of `response`, telling `on_chunk` each chunk's size.
+async fn body(
+    mut response: reqwest::Response,
+    limit: u64,
+    mut on_chunk: impl FnMut(u64),
+) -> Result<Vec<u8>, InstallError> {
+    if response.content_length().is_some_and(|len| len > limit) {
+        return Err(InstallError::TooLarge { limit });
+    }
+    let expected = response.content_length().unwrap_or(0).min(limit);
+    let mut body = Vec::with_capacity(usize::try_from(expected).unwrap_or(0));
+    while let Some(chunk) = response.chunk().await.map_err(|err| network_error(&err))? {
+        let len = u64::try_from(chunk.len()).unwrap_or(u64::MAX);
+        if u64::try_from(body.len()).unwrap_or(u64::MAX).saturating_add(len) > limit {
+            return Err(InstallError::TooLarge { limit });
+        }
+        body.extend_from_slice(&chunk);
+        on_chunk(len);
+    }
+    Ok(body)
+}
+
+/// The minisign signature published as asset `name`.
+async fn signature(client: &reqwest::Client, tag: &str, name: &str) -> Result<Signature, InstallError> {
+    let Some(mut response) = asset(client, tag, name).await? else {
         return Err(InstallError::Unsigned(tag.to_owned()));
     };
     let mut text = Vec::with_capacity(1024);
@@ -288,6 +330,77 @@ async fn signature(client: &reqwest::Client, tag: &str) -> Result<Signature, Ins
     Signature::decode(&text).map_err(|err| signature_error(&err))
 }
 
+/// Installs release `tag` file by file into decanter's own folder when it
+/// has a signed manifest for this architecture, else, or when that fails
+/// before the new release is switched to, its whole AppImage over
+/// `appimage`. Returns what to restart into. `progress` gets the bytes
+/// downloaded so far and the total, when known.
+pub async fn install(
+    tag: &str,
+    appimage: &Path,
+    mut progress: impl FnMut(u64, Option<u64>),
+) -> Result<PathBuf, InstallError> {
+    let key = PublicKey::decode(RELEASE_KEY).map_err(|err| InstallError::BrokenKey(err.to_string()))?;
+    let client = client()?;
+    match install_files(&key, &client, tag, &mut progress).await {
+        Ok(Some(launcher)) => return Ok(launcher),
+        Ok(None) => tracing::info!(tag, "release has no file manifest for this architecture"),
+        Err(err) => tracing::warn!(tag, error = %err, "file-level update failed, installing the whole AppImage"),
+    }
+    install_appimage(&key, &client, tag, appimage, progress).await?;
+    Ok(appimage.to_owned())
+}
+
+/// `None` when the release has no manifest for this architecture, or this
+/// decanter has no folder of its own to install into.
+async fn install_files(
+    key: &PublicKey,
+    client: &reqwest::Client,
+    tag: &str,
+    progress: &mut impl FnMut(u64, Option<u64>),
+) -> Result<Option<PathBuf>, InstallError> {
+    let Some(root) = managed_dir() else {
+        return Ok(None);
+    };
+    let Some(manifest) = manifest::fetch(client, key, tag).await? else {
+        return Ok(None);
+    };
+    crate::platform::create_private_dir(&root)
+        .await
+        .map_err(|err| write_error(&root, &err))?;
+    let base = files::base(&root);
+    tracing::info!(tag, root = %root.display(), base = ?base, "installing decanter release file by file");
+    let plan = tokio::task::spawn_blocking(move || files::plan(manifest, base.as_deref()))
+        .await
+        .map_err(|err| InstallError::Io {
+            path: root.display().to_string(),
+            error: err.to_string(),
+        })?;
+    let mut total = plan.download();
+    let (mut done, mut reported) = (0u64, 0u64);
+    progress(0, Some(total));
+    let fetch = async |wanted: files::Asset<'_>| {
+        let Some(response) = asset(client, tag, wanted.name).await? else {
+            return Err(InstallError::Download(format!("the release has no {}", wanted.name)));
+        };
+        let len = response.content_length().unwrap_or(wanted.limit).min(wanted.limit);
+        // Objects were counted at their limit until GitHub says their size.
+        let counted = if wanted.is_planned { wanted.limit } else { 0 };
+        total = total.saturating_sub(counted).saturating_add(len);
+        body(response, wanted.limit, |len| {
+            done = done.saturating_add(len);
+            if done.saturating_sub(reported) >= PROGRESS_STEP {
+                reported = done;
+                progress(done, Some(total));
+            }
+        })
+        .await
+    };
+    let launcher = files::build(plan, &root, fetch).await?;
+    progress(done, Some(done));
+    Ok(Some(launcher))
+}
+
 /// Downloads release `tag`'s AppImage next to `appimage`, verifies it and
 /// renames it over `appimage`. On any failure `appimage` is left as it was
 /// and the partial download removed. `progress` gets the bytes written so
@@ -296,17 +409,17 @@ async fn signature(client: &reqwest::Client, tag: &str) -> Result<Signature, Ins
 /// Into decanter's own copy, its folder is made private first, and the
 /// `version` file goes before the rename and comes back after it, so a copy
 /// whose install stopped halfway is never handed over to.
-pub async fn install(
+async fn install_appimage(
+    key: &PublicKey,
+    client: &reqwest::Client,
     tag: &str,
     appimage: &Path,
     mut progress: impl FnMut(u64, Option<u64>),
 ) -> Result<(), InstallError> {
-    let key = PublicKey::decode(RELEASE_KEY).map_err(|err| InstallError::BrokenKey(err.to_string()))?;
-    let client = client()?;
     tracing::info!(tag, appimage = %appimage.display(), "installing decanter release");
-    let signature = signature(&client, tag).await?;
+    let signature = signature(client, tag, &format!("{ASSET}.minisig")).await?;
     let mut verifier = key.verify_stream(&signature).map_err(|err| signature_error(&err))?;
-    let Some(mut response) = asset(&client, tag, ASSET).await? else {
+    let Some(mut response) = asset(client, tag, ASSET).await? else {
         return Err(InstallError::MissingAppImage(tag.to_owned()));
     };
     let total = response.content_length();
@@ -394,16 +507,20 @@ pub async fn install(
         tracing::warn!(tag, error = %err, "release installed in decanter's own copy, but its version isn't recorded");
         return Err(err);
     }
-    // The rename only survives a crash once the folder's own entry is on disk.
+    sync_dir(dir).await;
+    written
+}
+
+/// A rename only survives a crash once the folder's own entry is on disk.
+async fn sync_dir(dir: &Path) {
     match tokio::fs::File::open(dir).await {
         Ok(folder) => {
             if let Err(err) = folder.sync_all().await {
-                tracing::warn!(dir = %dir.display(), %err, "cannot sync the AppImage's folder");
+                tracing::warn!(dir = %dir.display(), %err, "cannot sync the folder");
             }
         }
-        Err(err) => tracing::warn!(dir = %dir.display(), %err, "cannot open the AppImage's folder to sync it"),
+        Err(err) => tracing::warn!(dir = %dir.display(), %err, "cannot open the folder to sync it"),
     }
-    written
 }
 
 async fn forget_version(dir: &Path) -> Result<(), InstallError> {
@@ -443,7 +560,10 @@ enum ManagedCopy {
     Absent,
     /// This process runs from it.
     Running,
-    Newer(PathBuf),
+    Newer {
+        copy: PathBuf,
+        version: (u64, u64, u64),
+    },
     /// Holds a release no newer than this process.
     Stale(PathBuf),
 }
@@ -467,7 +587,10 @@ fn managed_copy(appimage: &Path, managed: &Path) -> ManagedCopy {
         return ManagedCopy::Absent;
     };
     match managed_version(managed) {
-        Some(installed) if installed > running => ManagedCopy::Newer(copy),
+        Some(installed) if installed > running => ManagedCopy::Newer {
+            copy,
+            version: installed,
+        },
         Some(_) => ManagedCopy::Stale(copy),
         None => ManagedCopy::Absent,
     }
@@ -504,20 +627,36 @@ fn managed_version(managed: &Path) -> Option<(u64, u64, u64)> {
 }
 
 /// The first thing `main` does, before the arguments are parsed (a newer
-/// release may take ones this one doesn't): an AppImage that isn't decanter's
-/// own copy runs that copy instead while it holds a newer release, so the
-/// user's own menu entry and the game entries written from this AppImage
-/// start the update. Returns only when there's none, or it couldn't start.
+/// release may take ones this one doesn't): an AppImage runs the newest
+/// release decanter installed in its own folder instead, file by file or as
+/// its own copy, while that is newer than itself, so the user's own menu
+/// entry and the game entries written from this AppImage start the update.
+/// Returns only when there's none, or it couldn't start.
 pub fn hand_over() {
-    let (Some(appimage), Some(managed)) = (running_appimage(), managed_path()) else {
+    let (Some(appimage), Some(dir), Some(running)) = (
+        running_appimage(),
+        managed_dir(),
+        crate::releases::version(env!("CARGO_PKG_VERSION")),
+    ) else {
         return;
     };
-    let ManagedCopy::Newer(copy) = managed_copy(&appimage, &managed) else {
-        return;
+    let copy = match managed_copy(&appimage, &dir.join(ASSET)) {
+        ManagedCopy::Newer { copy, version } => Some((version, copy)),
+        ManagedCopy::Absent | ManagedCopy::Running | ManagedCopy::Stale(_) => None,
     };
-    tracing::info!(from = %appimage.display(), to = %copy.display(), "handing over to decanter's own newer copy");
-    let err = start(&copy, Some(&appimage));
-    tracing::error!(appimage = %copy.display(), %err, "cannot start decanter's own copy, running this AppImage");
+    let installed =
+        files::newer(&dir, running).filter(|(version, _)| copy.as_ref().is_none_or(|(copy, _)| version >= copy));
+    if let Some((_, launcher)) = installed {
+        tracing::info!(from = %appimage.display(), to = %launcher.display(), "handing over to the release installed file by file");
+        // `APPIMAGE` is inherited, so this AppImage stays the one entries start.
+        let original = std::env::var_os(ORIGINAL_ENV).map(PathBuf::from);
+        let err = start(&launcher, original.as_deref());
+        tracing::error!(launcher = %launcher.display(), %err, "cannot start the installed release, running this AppImage");
+    } else if let Some((_, copy)) = copy {
+        tracing::info!(from = %appimage.display(), to = %copy.display(), "handing over to decanter's own newer copy");
+        let err = start(&copy, Some(&appimage));
+        tracing::error!(appimage = %copy.display(), %err, "cannot start decanter's own copy, running this AppImage");
+    }
 }
 
 /// Replaces this process with `appimage`, with the same arguments, telling
@@ -565,7 +704,7 @@ pub async fn settle() {
                 remove_managed(&managed).await;
             }
         }
-        ManagedCopy::Absent | ManagedCopy::Newer(_) => {}
+        ManagedCopy::Absent | ManagedCopy::Newer { .. } => {}
     }
 }
 
@@ -581,8 +720,9 @@ async fn remove_managed(managed: &Path) {
     tracing::info!(managed = %managed.display(), "removed decanter's own copy, older than this AppImage");
 }
 
-/// Starts `appimage` in place of this process once decanter has gone
-/// through its normal shutdown; see [`restart_if_requested`].
+/// Starts `appimage`, or the launcher of a release installed file by file,
+/// in place of this process once decanter has gone through its normal
+/// shutdown; see [`restart_if_requested`].
 pub fn restart_after_quit(appimage: PathBuf) {
     if RESTART.set(appimage).is_err() {
         tracing::debug!("restart already requested");
@@ -596,8 +736,8 @@ pub fn restart_if_requested() {
     let Some(appimage) = RESTART.get() else {
         return;
     };
-    tracing::info!(appimage = %appimage.display(), "restarting into the updated AppImage");
+    tracing::info!(appimage = %appimage.display(), "restarting into the updated release");
     let original = running_appimage().filter(|running| appimage.canonicalize().ok().as_ref() != Some(running));
     let err = start(appimage, original.as_deref());
-    tracing::error!(appimage = %appimage.display(), %err, "cannot start the updated AppImage");
+    tracing::error!(appimage = %appimage.display(), %err, "cannot start the updated release");
 }

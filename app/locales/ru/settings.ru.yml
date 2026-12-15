@@ -147,6 +147,8 @@ settings.updates.install_errors.no_permission: 'Нет прав на запис�
 settings.updates.install_errors.disk_full: 'В %{dir} не осталось места. Освободите место и повторите попытку; ваша версия не изменилась.'
 settings.updates.install_errors.io: 'Не удалось записать %{path}: %{error}'
 settings.updates.install_errors.broken_key: 'Ключ подписи этой сборки недействителен: %{error}'
+settings.updates.install_errors.bad_manifest: "Список файлов версии недействителен. Ничего не установлено, ваша версия не изменилась."
+settings.updates.install_errors.corrupt: "Загруженный файл (%{path}) не соответствует подписанному списку версии. Ничего не установлено, ваша версия не изменилась."
 settings.general.debug.title: 'Отладка'
 settings.general.debug.enabled: 'Режим отладки'
 settings.general.debug.hint: 'Decanter и psport хранят свои полные журналы в папке ниже, в подпапке с именем этого компьютера, чтобы их можно было синхронизировать с другими вашими компьютерами. Каждый файл появляется, когда он готов целиком. Игры не меняются: меняется только то, куда и сколько записывается в журнал.'

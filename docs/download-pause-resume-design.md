@@ -365,7 +365,7 @@ though staging already separates them by account.
 | GE-Proton (FSR recording) | `crates/runtime/src/os/linux/ge_proton/mod.rs:140-213` | ~0.5 GB (cap 1 GiB, `:42`) | `Leftovers` drop guard removes the archive and staging even when the future is dropped (`:263-287`) | `.{tag}.{pid}.*`, swept under the lock by `sweep_stale` (`:232-260`) |
 | umu-run | `crates/runtime/src/os/linux/umu.rs:180-219` | small (cap 64 MiB) | Temp dir removed on error | `$TMPDIR/decanter-umu-run-<pid>`, **outside the library** |
 | Raven | `crates/runtime/src/os/linux/raven/build.rs:78-87` (`git fetch --depth`), toolchain via nix | source + nix | git and nix own it; the checkout is swept by `sweep_stale` (`raven/mod.rs:436-490`) | as left by git/nix |
-| decanter self-update | `app/src/self_update.rs:300-395` | ≤512 MiB (`:30`) | `.{ASSET}.{pid}.part` removed on error (`:385-391`) | the pid `.part` stays until… nothing |
+| decanter self-update | `app/src/self_update/mod.rs` (`install_appimage`) | ≤512 MiB (`MAX_APPIMAGE`) | `.{ASSET}.{pid}.part` removed on error | the pid `.part` stays until… nothing |
 | GOG cloud saves | `crates/gog/src/cloud_saves.rs:573-630` | KB–MB | Not a pausable download | **Writes the save in place with `tokio::fs::write` (`:618`)**: a crash mid-write truncates the player's save. A separate fix (write `.part`, `sync_data`, rename) worth its own task |
 
 All the single-file downloads go through `decanter_runtime::download::fetch`, or code shaped like
@@ -751,7 +751,7 @@ to today's behaviour. GOG's CDN needs no check, since chunks are the unit.
 | 3 | UI: Pausar/Reanudar/Pausar todo, `Paused{reason}`, startup scan, clean-quit pause, auto-resume setting, cancel confirmation, Storage line, en/es strings | `app/src/state/background.rs`, `app/src/views/{downloads.rs,storage.rs,mod.rs}`, `app/src/views/settings/…`, `crates/core/src/db/settings.rs`, `app/locales/*` | 500–700 lines |
 | 4 | Build drift at resume, free-space check, `ENOSPC` and unplugged root → pause, single-active-download queue | `crates/gog/src/install/{mod.rs,plan.rs,journal.rs}`, `app/src/views/library/install.rs` | 250–400 lines |
 | 5 | Bandwidth limit (token bucket plus setting) | `crates/gog/src/install/download.rs`, `crates/runtime/src/download.rs`, settings view and db | 150–250 lines |
-| 6 | Resumable single-file `fetch` (stable `.part`, sidecar, `Range`/`If-Range`, lock, sweep), adopted by psport package and bundle, then GE-Proton, nix-portable, umu-run (moved into the library) and the self-update | `crates/runtime/src/download.rs`, `crates/ps/src/{download.rs,os/linux/bundle.rs,os/windows/package.rs}`, `crates/runtime/src/os/linux/{ge_proton,umu}.rs`, `crates/nix/src/portable.rs`, `app/src/self_update.rs`, `app/src/state/ps/package.rs` (pause and cancel in the PS section) | 400–600 lines |
+| 6 | Resumable single-file `fetch` (stable `.part`, sidecar, `Range`/`If-Range`, lock, sweep), adopted by psport package and bundle, then GE-Proton, nix-portable, umu-run (moved into the library) and the self-update | `crates/runtime/src/download.rs`, `crates/ps/src/{download.rs,os/linux/bundle.rs,os/windows/package.rs}`, `crates/runtime/src/os/linux/{ge_proton,umu}.rs`, `crates/nix/src/portable.rs`, `app/src/self_update/mod.rs`, `app/src/state/ps/package.rs` (pause and cancel in the PS section) | 400–600 lines |
 
 Phase 0 and phase 1 are worth shipping even if the rest waits: today an update, a DLC toggle or a
 repair cannot be seen or stopped, and the download trusts bytes it never checked.

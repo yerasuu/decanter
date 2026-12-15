@@ -38,7 +38,7 @@ Every credential-like item decanter keeps, sends or hands to another process.
 No GOG token, Galaxy session or account secret is written into a Wine prefix or
 handed to a game: the Galaxy hook only records unlocks (`crates/hook/README.md`).
 No signing key exists on the client: self-update verifies with a minisign public
-key (`app/src/self_update.rs`).
+key (`app/src/self_update/mod.rs`).
 
 ### 1.1 The keyring backend as built
 

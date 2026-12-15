@@ -45,6 +45,8 @@ reqwest.workspace = true
 image.workspace = true
 rust-i18n.workspace = true
 thiserror.workspace = true
+sha2.workspace = true
+zstd.workspace = true
 
 [build-dependencies]
 # Not gated by `cfg(windows)`: a build dependency's cfg is matched against the host, so the

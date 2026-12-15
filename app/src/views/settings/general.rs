@@ -2,8 +2,9 @@
 //! game, closing a game from the controller or keyboard, the Steam
 //! compatibility switches and their pending-restart callout, whether
 //! downloads carry on by themselves at the next start, whether GitHub has a newer
-//! decanter, which an AppImage can install over itself or into decanter's
-//! own copy, the user's Nexus Mods key, and debug mode.
+//! decanter, which an AppImage can install file by file into decanter's own
+//! folder, or whole over itself or into decanter's own copy, the user's
+//! Nexus Mods key, and debug mode.
 
 use std::path::{Path, PathBuf};
 
@@ -60,8 +61,15 @@ pub struct GeneralTab {
 }
 
 enum Install {
-    Downloading { done: u64, total: Option<u64> },
-    Installed { tag: String, appimage: PathBuf },
+    Downloading {
+        done: u64,
+        total: Option<u64>,
+    },
+    /// `restart` is what to start in its place: the AppImage, or the launcher of a release installed file by file.
+    Installed {
+        tag: String,
+        restart: PathBuf,
+    },
     Failed(InstallError),
 }
 
@@ -424,7 +432,7 @@ impl GeneralTab {
             .await;
             let _ = this.update(cx, |this, cx| {
                 this.install = Some(match outcome {
-                    Ok(()) => Install::Installed { tag, appimage },
+                    Ok(restart) => Install::Installed { tag, restart },
                     Err(err) => Install::Failed(err),
                 });
                 cx.notify();
@@ -451,8 +459,8 @@ impl GeneralTab {
             }
             Availability::Elsewhere => return column(),
         };
-        if let Some(Install::Installed { tag, appimage }) = &self.install {
-            let appimage = appimage.clone();
+        if let Some(Install::Installed { tag, restart }) = &self.install {
+            let restart = restart.clone();
             let installed = if original.is_some() {
                 t!("settings.general.updates.installed_managed", tag = tag)
             } else {
@@ -466,7 +474,7 @@ impl GeneralTab {
                     false,
                 )
                 .on_click(move |_, _, cx| {
-                    self_update::restart_after_quit(appimage.clone());
+                    self_update::restart_after_quit(restart.clone());
                     crate::views::library::unfinished::quit(cx);
                 }),
             ));

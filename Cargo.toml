@@ -113,6 +113,11 @@ thiserror = "2.0.21"
 tracing = "0.1.44"
 tracing-subscriber = "0.3.23"
 
+# decanter's file-level updates (app/src/self_update/files.rs): the release patches are `zstd --patch-from`
+# with a 2 GiB window, which only libzstd itself decodes (decision #1807); ruzstd looped on real patches.
+# Its C library is compiled from the source zstd-sys vendors.
+zstd = { version = "0.14.5", default-features = false }
+
 # --- Hashes, secrets and signatures ---
 # decanter_core::secrets' passphrase file when there is no OS keyring (decision #1307).
 argon2 = { version = "0.6.0", default-features = false }
@@ -129,7 +134,7 @@ sha2 = "0.11.3"
 # through uuid, where the sha2 family has no SHA-1.
 sha1_smol = "1.0.1"
 md5 = "0.8.1"
-# Verifies decanter's own AppImage updates (app/src/self_update.rs); pinned
+# Verifies decanter's own updates, AppImage and file manifests (app/src/self_update/); pinned
 # exactly so a new release of what decides which binary runs gets read first.
 minisign-verify = "=0.3.0"
 # Verifies the signature of an Amazon Games manifest (crates/amazon/src/manifest), pinned exactly as

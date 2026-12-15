@@ -147,6 +147,8 @@ settings.updates.install_errors.no_permission: Pas d’autorisation d’écrire 
 settings.updates.install_errors.disk_full: Plus d’espace disponible dans %{dir}. Libérez de l’espace et réessayez ; votre version n’a pas changé.
 settings.updates.install_errors.io: 'Impossible d’écrire %{path} : %{error}'
 settings.updates.install_errors.broken_key: 'La clé de signature de cette version n’est pas valide : %{error}'
+settings.updates.install_errors.bad_manifest: "La liste des fichiers de la version n’est pas valide. Rien n’a été installé et votre version n’a pas changé."
+settings.updates.install_errors.corrupt: "Un fichier téléchargé (%{path}) ne correspond pas à la liste signée de la version. Rien n’a été installé et votre version n’a pas changé."
 settings.general.debug.title: Débogage
 settings.general.debug.enabled: Mode débogage
 settings.general.debug.hint: 'Decanter et psport conservent leurs journaux complets dans le dossier ci-dessous, dans un sous-dossier portant le nom de cet ordinateur, afin que vous puissiez le synchroniser avec vos autres ordinateurs. Chaque fichier apparaît une fois terminé. Les jeux ne changent pas : seuls l’emplacement et la quantité de journalisation changent.'

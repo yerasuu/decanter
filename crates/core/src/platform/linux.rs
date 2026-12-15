@@ -174,6 +174,20 @@ pub fn executable_permissions() -> Option<Permissions> {
     Some(Permissions::from_mode(0o755))
 }
 
+/// The `rwx` bits of a file, as decanter's release manifests list them.
+#[must_use]
+#[inline]
+pub fn file_mode(metadata: &fs::Metadata) -> Option<u32> {
+    Some(metadata.permissions().mode() & 0o777)
+}
+
+/// The permissions for a manifest's `rwx` bits, where files have modes.
+#[must_use]
+#[inline]
+pub fn mode_permissions(mode: u32) -> Option<Permissions> {
+    Some(Permissions::from_mode(mode))
+}
+
 /// The reference system: everything is built for it first. What a given
 /// machine lacks is taken away later, in [`crate::capabilities`]. Raven is
 /// always being tested: it is an early-stage runtime that runs few programs yet.
