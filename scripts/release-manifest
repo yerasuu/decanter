@@ -71,6 +71,7 @@ def describe(root: Path, out_dir: Path) -> tuple[list[dict[str, object]], list[d
                 "size": path.stat().st_size,
                 "sha256": digest,
                 "object": obj.name,
+                "object_size": obj.stat().st_size,
             }
         )
     return files, links

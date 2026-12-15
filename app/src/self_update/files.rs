@@ -26,8 +26,7 @@ const WINDOW_LOG_MAX: u32 = 31;
 /// counted it at `limit` bytes; a fallback after a failed patch wasn't.
 pub(super) struct Asset<'name> {
     pub(super) name: &'name str,
-    /// More than this is never read: the manifest's size for a patch, the
-    /// worst zstd expansion of the file for an object.
+    /// More than this is never read: the manifest's size of the patch or of the object.
     pub(super) limit: u64,
     pub(super) is_planned: bool,
 }
@@ -44,8 +43,7 @@ pub(super) struct Plan {
 }
 
 impl Plan {
-    /// What the build downloads at most: patches by their exact size,
-    /// objects by their limit, since the manifest lists no compressed sizes.
+    /// What the build downloads: the exact size of every patch and object it fetches.
     pub(super) fn download(&self) -> u64 {
         self.manifest
             .files
@@ -54,14 +52,15 @@ impl Plan {
             .map(|(file, source)| match source {
                 Source::Reuse(_) => 0,
                 Source::Patch { patch, .. } => file.patches.get(*patch).map_or(0, |patch| patch.size),
-                Source::Object => object_limit(file.size),
+                Source::Object => file.object_size,
             })
             .fold(0, u64::saturating_add)
     }
 }
 
-/// zstd's worst case for incompressible input, with room for the frame header.
-const fn object_limit(size: u64) -> u64 {
+/// zstd's worst case for incompressible input, with room for the frame header: what an
+/// `object_size` of a manifest may claim at most.
+pub(super) const fn object_limit(size: u64) -> u64 {
     size.saturating_add(size >> 8).saturating_add(128 * 1024)
 }
 
@@ -304,7 +303,7 @@ async fn download(
     let name = file.object();
     let packed = fetch(Asset {
         name: &name,
-        limit: object_limit(file.size),
+        limit: file.object_size,
         is_planned,
     })
     .await?;

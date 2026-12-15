@@ -40,6 +40,7 @@ struct RawFile {
     size: u64,
     sha256: String,
     object: String,
+    object_size: u64,
 }
 
 #[derive(Deserialize)]
@@ -134,6 +135,8 @@ pub(super) struct File {
     pub(super) mode: u32,
     pub(super) size: u64,
     pub(super) sha256: Sha256Digest,
+    /// Bytes of the compressed `obj-<sha256>.zst`, which is all the download of it ever reads.
+    pub(super) object_size: u64,
     pub(super) patches: Vec<Patch>,
 }
 
@@ -211,8 +214,15 @@ fn validate(raw: Raw, tag: &str) -> Result<Manifest, String> {
             mode,
             size: file.size,
             sha256,
+            object_size: file.object_size,
             patches: Vec::new(),
         };
+        if file.object_size == 0 || file.object_size > super::files::object_limit(file.size) {
+            return Err(format!(
+                "{}: an object of {} bytes for a file of {}",
+                parsed.path, file.object_size, file.size
+            ));
+        }
         if file.object != parsed.object() {
             return Err(format!(
                 "{}: object {:?} isn't named by its hash",
