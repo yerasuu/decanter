@@ -1,13 +1,15 @@
 //! The UI language, the display windows open on, window behaviour that isn't tied to any profile or
 //! game, closing a game from the controller or keyboard, the Steam
 //! compatibility switches and their pending-restart callout, whether
-//! downloads carry on by themselves at the next start, whether GitHub has a newer
+//! downloads carry on by themselves at the next start, whether decanter looks
+//! for its own releases in the background, whether GitHub has a newer
 //! decanter, which an AppImage can install file by file into decanter's own
 //! folder, or whole over itself or into decanter's own copy, the user's
 //! Nexus Mods key, and debug mode.
 
 use std::path::{Path, PathBuf};
 
+use decanter_core::UpdateMode;
 use decanter_core::capabilities::Feature;
 use gpui::{AnyElement, App, Context, Entity, IntoElement, SharedString, Window, div, prelude::*, px};
 use rust_i18n::t;
@@ -23,9 +25,9 @@ use crate::i18n::{self, Language, Text};
 use crate::platform;
 use crate::releases::{self, Release, ReleaseError, Standing};
 use crate::self_update::{self, Availability, InstallError};
-use crate::state::AppState;
+use crate::state::{AppState, UpdateReady};
 use crate::theme;
-use crate::widgets::{ButtonKind, SettingRow, button, language_note, language_select, tooltip};
+use crate::widgets::{ButtonKind, Select, SettingRow, button, language_note, language_select, tooltip};
 
 /// Hidden until uploading Galaxy achievements exists; the setting and its code stay.
 const GALAXY_UPLOAD_AVAILABLE: bool = false;
@@ -48,8 +50,9 @@ pub struct GeneralTab {
     restarting_steam: bool,
     steam_needs_close_confirmation: bool,
     restart_error: Option<Text>,
+    update_mode: UpdateMode,
     checking_release: bool,
-    /// `None` until the user checks; never checked on its own.
+    /// `None` until the user checks or the background check finds a newer release.
     release: Option<Result<Standing, ReleaseError>>,
     availability: Availability,
     install: Option<Install>,
@@ -93,6 +96,7 @@ impl GeneralTab {
             restarting_steam: false,
             steam_needs_close_confirmation: false,
             restart_error: None,
+            update_mode: UpdateMode::default(),
             checking_release: false,
             release: None,
             availability: self_update::availability(),
@@ -104,7 +108,23 @@ impl GeneralTab {
             window_display: cx.new(WindowDisplaySection::new),
         };
         this.reload();
+        this.take_found(cx);
+        let updates = AppState::get(cx).updates.clone();
+        cx.observe(&updates, |this, _, cx| {
+            this.take_found(cx);
+            cx.notify();
+        })
+        .detach();
         this
+    }
+
+    /// What the background check found stands in for a check the user hasn't made.
+    fn take_found(&mut self, cx: &Context<Self>) {
+        if self.release.is_none()
+            && let Some(release) = &AppState::get(cx).updates.read(cx).available
+        {
+            self.release = Some(Ok(Standing::Newer(release.clone())));
+        }
     }
 
     fn reload(&mut self) {
@@ -115,6 +135,12 @@ impl GeneralTab {
                 |err| tracing::warn!(error = %err, "failed to read close_to_tray setting, defaulting to false"),
             )
             .unwrap_or(false);
+        self.update_mode = crate::core::db()
+            .and_then(|db| db.update_mode().map_err(crate::core::StoreError::Query))
+            .inspect_err(
+                |err| tracing::warn!(error = %err, "failed to read updates_mode setting, defaulting to notify"),
+            )
+            .unwrap_or_default();
         self.close_game_shortcut = crate::closing::enabled();
         self.steam_compat = crate::core::db()
             .and_then(|db| db.steam_compat_enabled().map_err(crate::core::StoreError::Query))
@@ -401,6 +427,17 @@ impl GeneralTab {
         .detach();
     }
 
+    fn set_update_mode(&mut self, mode: UpdateMode, cx: &mut Context<Self>) {
+        let saved = crate::core::db().and_then(|db| db.set_update_mode(mode).map_err(crate::core::StoreError::Query));
+        if let Err(err) = saved {
+            tracing::warn!(mode = mode.name(), error = %err, "failed to save updates_mode setting");
+            return;
+        }
+        tracing::info!(mode = mode.name(), "updates mode changed");
+        self.reload();
+        cx.notify();
+    }
+
     fn check_release(&mut self, cx: &mut Context<Self>) {
         self.checking_release = true;
         cx.notify();
@@ -419,6 +456,17 @@ impl GeneralTab {
     }
 
     fn install_release(&mut self, release: &Release, appimage: PathBuf, cx: &mut Context<Self>) {
+        let updates = AppState::get(cx).updates.clone();
+        let is_free = updates.update(cx, |updates, cx| {
+            let is_free = !updates.is_installing;
+            updates.is_installing = true;
+            cx.notify();
+            is_free
+        });
+        if !is_free {
+            tracing::info!(tag = release.tag, "an update is already installing in the background");
+            return;
+        }
         self.install = Some(Install::Downloading { done: 0, total: None });
         cx.notify();
         let tag = release.tag.clone();
@@ -430,6 +478,16 @@ impl GeneralTab {
                 });
             })
             .await;
+            updates.update(cx, |updates, cx| {
+                updates.is_installing = false;
+                if let Ok(restart) = &outcome {
+                    updates.ready = Some(UpdateReady {
+                        tag: tag.clone(),
+                        restart: restart.clone(),
+                    });
+                }
+                cx.notify();
+            });
             let _ = this.update(cx, |this, cx| {
                 this.install = Some(match outcome {
                     Ok(restart) => Install::Installed { tag, restart },
@@ -459,7 +517,14 @@ impl GeneralTab {
             }
             Availability::Elsewhere => return column(),
         };
-        if let Some(Install::Installed { tag, restart }) = &self.install {
+        let updates = AppState::get(cx).updates.read(cx);
+        let installed = match &self.install {
+            Some(Install::Installed { tag, restart }) => Some((tag, restart)),
+            None | Some(Install::Downloading { .. } | Install::Failed(_)) => {
+                updates.ready.as_ref().map(|ready| (&ready.tag, &ready.restart))
+            }
+        };
+        if let Some((tag, restart)) = installed {
             let restart = restart.clone();
             let installed = if original.is_some() {
                 t!("settings.general.updates.installed_managed", tag = tag)
@@ -497,7 +562,8 @@ impl GeneralTab {
             Some(Install::Failed(err)) => Some(err.localized()),
             None | Some(Install::Downloading { .. } | Install::Installed { .. }) => None,
         };
-        let busy = downloading.is_some();
+        let is_background = downloading.is_none() && updates.is_installing;
+        let busy = downloading.is_some() || is_background;
         let release = release.clone();
         let appimage = appimage.clone();
         let managed = original
@@ -519,7 +585,33 @@ impl GeneralTab {
                 }),
             ))
             .children(downloading.map(theme::muted))
+            .when(is_background, |c| {
+                c.child(theme::muted(t!("settings.general.updates.installing_background")))
+            })
             .children(error.map(theme::error))
+    }
+
+    fn mode_select(&self, cx: &Context<Self>) -> impl IntoElement {
+        let options = UpdateMode::ALL.map(|mode| {
+            let label = match mode {
+                UpdateMode::Off => t!("settings.general.updates.mode.off"),
+                UpdateMode::Notify => t!("settings.general.updates.mode.notify"),
+                UpdateMode::Auto => t!("settings.general.updates.mode.auto"),
+            };
+            (SharedString::from(mode.name()), SharedString::from(label))
+        });
+        let entity = cx.entity();
+        column()
+            .child(
+                field_row().child(Select::new("updates-mode", options, self.update_mode.name()).on_change(
+                    move |value, _, cx| {
+                        if let Some(mode) = UpdateMode::from_name(value) {
+                            entity.update(cx, |this, cx| this.set_update_mode(mode, cx));
+                        }
+                    },
+                )),
+            )
+            .child(theme::muted(t!("settings.general.updates.mode_hint")))
     }
 
     fn release_section(&self, cx: &Context<Self>) -> impl IntoElement {
@@ -554,6 +646,7 @@ impl GeneralTab {
             None | Some(Ok(_)) => None,
         };
         column()
+            .child(self.mode_select(cx))
             .child(
                 theme::muted(t!(
                     "settings.general.updates.installed",

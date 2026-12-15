@@ -108,6 +108,11 @@ settings.general.updates.restart_now: Riavvia ora
 settings.general.updates.none: Su GitHub non è ancora stata pubblicata nessuna versione.
 settings.general.updates.notes: Note di rilascio
 settings.general.updates.download_page: Apri la pagina di download
+settings.general.updates.mode.off: "Non cercare automaticamente"
+settings.general.updates.mode.notify: "Cerca e avvisami"
+settings.general.updates.mode.auto: "Cerca e installa gli aggiornamenti da solo"
+settings.general.updates.mode_hint: "Decanter controlla GitHub 30 secondi dopo l’avvio e poi ogni 6 ore. Una versione viene installata solo dopo averne verificato la firma, e Decanter non si riavvia mai da solo."
+settings.general.updates.installing_background: "È in corso l’installazione di un aggiornamento in background."
 settings.updates.errors.offline: Nessuna connessione a GitHub.
 settings.updates.errors.rate_limited: "GitHub sta limitando le richieste da questa rete; riprova tra un po'."
 settings.updates.errors.invalid: "GitHub ha risposto con qualcosa che non è un rilascio valido: %{error}"

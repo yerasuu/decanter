@@ -8,6 +8,7 @@ pub mod gog_library;
 mod moves;
 mod ps;
 mod raven;
+mod updates;
 
 use gpui::{App, AppContext as _, Entity, Global};
 
@@ -27,6 +28,7 @@ pub use ps::{
 };
 pub(crate) use ps::{PortHost, move_checkout as move_port_checkout, update_and_prepare as update_and_prepare_port};
 pub use raven::{Built as RavenBuilt, Raven, Target as RavenTarget};
+pub use updates::{Ready as UpdateReady, Updates};
 
 /// Whether storage came up, and which profile is active.
 pub struct Session {
@@ -114,6 +116,7 @@ pub struct AppState {
     pub background: Entity<Background>,
     pub library: Entity<GogLibrary>,
     pub moves: Entity<MoveQueue>,
+    pub updates: Entity<Updates>,
 }
 
 impl Global for AppState {}
@@ -124,17 +127,22 @@ impl AppState {
         let background = cx.new(|_| Background::default());
         let library = cx.new(|cx| GogLibrary::new(&session, cx));
         let moves = cx.new(|_| MoveQueue::new(library.clone()));
+        let updates = cx.new(|_| Updates::default());
         let state = Self {
             session,
             background,
             library,
             moves,
+            updates,
         };
         let watched = state.clone();
         cx.spawn(async move |cx| crate::views::library::unfinished::watch(watched, cx).await)
             .detach();
         let running = state.background.downgrade();
         cx.spawn(async move |cx| crate::running::watch(running, cx).await)
+            .detach();
+        let updates = state.updates.downgrade();
+        cx.spawn(async move |cx| crate::update_check::watch(updates, cx).await)
             .detach();
         // The queue changes without a row changing (a download joins it, takes the turn or is
         // moved), and every page showing a place in it reads it when the rows re-render.

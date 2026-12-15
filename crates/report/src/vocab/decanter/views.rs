@@ -145,6 +145,8 @@ pub const TEMPLATES: &[Template] = &[
     t("decanter.views.general.failed_to_restart_steam", "failed to restart steam"),
     t("decanter.views.general.could_not_check_decanter_s", "could not check decanter's latest release"),
     t("decanter.views.general.could_not_open_the_release", "could not open the release page"),
+    t("decanter.views.general.failed_to_read_updates_mode", "failed to read updates_mode setting, defaulting to notify"),
+    t("decanter.views.general.failed_to_save_updates_mode", "failed to save updates_mode setting"),
     t("decanter.views.shell.failed_to_switch_active_profile", "failed to switch active profile"),
     t("decanter.views.shell.failed_to_switch_library", "failed to switch library"),
     t("decanter.views.storage.could_not_measure_the_cache", "could not measure the cache"),

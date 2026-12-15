@@ -26,6 +26,7 @@ use super::ps::PsView;
 use super::raven::RavenView;
 use super::settings::SettingsView;
 use super::storage::StorageView;
+use super::update_notice;
 use crate::capabilities::Caps;
 use crate::i18n::Text;
 use crate::state::{AppState, GogLibrary, InstallStatus, Ps, Raven};
@@ -138,6 +139,7 @@ impl Shell {
         })
         .detach();
         cx.observe(&state.background, |_, _, cx| cx.notify()).detach();
+        cx.observe(&state.updates, |_, _, cx| cx.notify()).detach();
         cx.observe(&state.library, |_, _, cx| cx.notify()).detach();
         let mut this = Self {
             page: Page::Library,
@@ -748,6 +750,8 @@ impl Render for Shell {
             .child(div().flex_1().min_h_0().overflow_hidden().child(body))
             .children(Self::download_bar(cx))
             .children(notice)
+            // Hidden while a drop's notice is up, since that one answers what the user just did.
+            .children(self.drop_notice.is_none().then(|| update_notice::render(cx)).flatten())
             // Not dismissed by a click beside it, so a stray tap does not lose what was typed.
             .children(
                 self.passphrase

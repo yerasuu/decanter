@@ -108,6 +108,11 @@ settings.general.updates.restart_now: 'Перезапустить сейчас'
 settings.general.updates.none: 'На GitHub ещё не опубликовано ни одной версии.'
 settings.general.updates.notes: 'Примечания к выпуску'
 settings.general.updates.download_page: 'Открыть страницу загрузки'
+settings.general.updates.mode.off: "Не проверять автоматически"
+settings.general.updates.mode.notify: "Проверять и сообщать мне"
+settings.general.updates.mode.auto: "Проверять и устанавливать обновления самостоятельно"
+settings.general.updates.mode_hint: "Decanter проверяет GitHub через 30 секунд после запуска и затем каждые 6 часов. Версия устанавливается только после проверки подписи, и Decanter никогда не перезапускается сам."
+settings.general.updates.installing_background: "В фоне устанавливается обновление."
 settings.updates.errors.offline: 'Нет подключения к GitHub.'
 settings.updates.errors.rate_limited: 'GitHub ограничивает число запросов из этой сети; повторите попытку чуть позже.'
 settings.updates.errors.invalid: 'GitHub ответил чем-то, что не является корректным выпуском: %{error}'

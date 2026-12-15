@@ -39,3 +39,8 @@ chrome.passphrase.later: 'Не сейчас'
 chrome.passphrase.mismatch: 'Парольные фразы не совпадают.'
 chrome.passphrase.wrong: 'Неверная парольная фраза.'
 chrome.passphrase.failed: 'Не удалось открыть файл с учётными данными: %{error}'
+chrome.update_notice.available: "Вышел Decanter %{tag}."
+chrome.update_notice.ready: "Decanter %{tag} установлен. Перезапустите, чтобы завершить обновление."
+chrome.update_notice.open_settings: "Открыть настройки"
+chrome.update_notice.game_running: "Сначала закройте игры: перезапуск остановит их."
+chrome.update_notice.close: "Закрыть"

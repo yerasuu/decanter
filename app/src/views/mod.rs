@@ -21,6 +21,7 @@ pub mod settings;
 mod shell;
 pub(crate) mod storage;
 mod unavailable;
+mod update_notice;
 
 use std::cell::Cell;
 use std::rc::Rc;

@@ -108,6 +108,11 @@ settings.general.updates.restart_now: Jetzt neu starten
 settings.general.updates.none: Auf GitHub wurde noch keine Version veröffentlicht.
 settings.general.updates.notes: Versionshinweise
 settings.general.updates.download_page: Download-Seite öffnen
+settings.general.updates.mode.off: "Nicht automatisch suchen"
+settings.general.updates.mode.notify: "Suchen und mich benachrichtigen"
+settings.general.updates.mode.auto: "Suchen und Updates selbst installieren"
+settings.general.updates.mode_hint: "Decanter sieht 30 Sekunden nach dem Start und danach alle 6 Stunden auf GitHub nach. Eine Version wird erst installiert, wenn ihre Signatur stimmt, und Decanter startet nie von selbst neu."
+settings.general.updates.installing_background: "Im Hintergrund wird ein Update installiert."
 settings.updates.errors.offline: Keine Verbindung zu GitHub.
 settings.updates.errors.rate_limited: GitHub begrenzt die Anfragen aus diesem Netzwerk; versuche es in Kürze erneut.
 settings.updates.errors.invalid: 'GitHub hat etwas geantwortet, das kein gültiger Release ist: %{error}'

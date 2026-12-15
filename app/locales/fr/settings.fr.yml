@@ -108,6 +108,11 @@ settings.general.updates.restart_now: Redémarrer maintenant
 settings.general.updates.none: Aucune version n’a encore été publiée sur GitHub.
 settings.general.updates.notes: Notes de version
 settings.general.updates.download_page: Ouvrir la page de téléchargement
+settings.general.updates.mode.off: "Ne pas rechercher automatiquement"
+settings.general.updates.mode.notify: "Rechercher et me prévenir"
+settings.general.updates.mode.auto: "Rechercher et installer les mises à jour automatiquement"
+settings.general.updates.mode_hint: "Decanter consulte GitHub 30 secondes après son ouverture, puis toutes les 6 heures. Une version n’est installée qu’une fois sa signature vérifiée, et Decanter ne redémarre jamais de lui-même."
+settings.general.updates.installing_background: "Une mise à jour s’installe en arrière-plan."
 settings.updates.errors.offline: Pas de connexion à GitHub.
 settings.updates.errors.rate_limited: GitHub limite le débit des requêtes depuis ce réseau ; réessayez dans un moment.
 settings.updates.errors.invalid: 'GitHub a répondu quelque chose qui n’est pas une version valide : %{error}'

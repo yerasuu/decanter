@@ -39,3 +39,8 @@ chrome.passphrase.later: Agora não
 chrome.passphrase.mismatch: As duas frases secretas não coincidem.
 chrome.passphrase.wrong: Frase secreta incorreta.
 chrome.passphrase.failed: 'Não foi possível abrir o arquivo de credenciais: %{error}'
+chrome.update_notice.available: "O Decanter %{tag} foi lançado."
+chrome.update_notice.ready: "O Decanter %{tag} está instalado. Reinicie para concluir a atualização."
+chrome.update_notice.open_settings: "Abrir Configurações"
+chrome.update_notice.game_running: "Feche seus jogos primeiro: reiniciar os interromperia."
+chrome.update_notice.close: "Fechar"

@@ -741,3 +741,11 @@ pub fn restart_if_requested() {
     let err = start(appimage, original.as_deref());
     tracing::error!(appimage = %appimage.display(), %err, "cannot start the updated release");
 }
+
+/// Whether release `tag`'s AppImage signature is published, which the owner does by hand some
+/// time after the CI made the release (decision #400): `Err(Unsigned)` until then. Only decoded:
+/// [`install`] verifies it against what it downloads.
+pub async fn signed(tag: &str) -> Result<(), InstallError> {
+    let client = client()?;
+    signature(&client, tag, &format!("{ASSET}.minisig")).await.map(drop)
+}

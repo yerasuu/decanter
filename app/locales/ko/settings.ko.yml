@@ -108,6 +108,11 @@ settings.general.updates.restart_now: 지금 다시 시작
 settings.general.updates.none: 아직 GitHub에 게시된 버전이 없습니다.
 settings.general.updates.notes: 릴리스 노트
 settings.general.updates.download_page: 다운로드 페이지 열기
+settings.general.updates.mode.off: "자동으로 확인하지 않음"
+settings.general.updates.mode.notify: "확인하고 알려 주기"
+settings.general.updates.mode.auto: "확인하고 자동으로 설치"
+settings.general.updates.mode_hint: "Decanter는 실행 30초 후와 그 뒤 6시간마다 GitHub를 확인합니다. 서명이 확인된 버전만 설치하며, 스스로 다시 시작하지 않습니다."
+settings.general.updates.installing_background: "백그라운드에서 업데이트를 설치하는 중입니다."
 settings.updates.errors.offline: GitHub에 연결되지 않았습니다.
 settings.updates.errors.rate_limited: 이 네트워크에서 GitHub 요청이 제한되고 있습니다. 잠시 후 다시 시도하세요.
 settings.updates.errors.invalid: 'GitHub가 올바른 릴리스가 아닌 응답을 보냈습니다: %{error}'

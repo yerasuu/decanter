@@ -10,6 +10,7 @@ pub const TEMPLATES: &[Template] = &[
     t("decanter.core.bootstrap.cannot_read_libraries_toml", "cannot read libraries.toml"),
     t("decanter.core.bootstrap.cannot_create_the_library_s", "cannot create the library's data folder"),
     t("decanter.core.bootstrap.cannot_record_the_active_profile", "cannot record the active profile in libraries.toml"),
+    t("decanter.core.settings.unknown_updates_mode_setting_using", "unknown updates_mode setting, using the default"),
     t("decanter.core.bootstrap.cannot_open_the_runtime_lock", "cannot open the runtime lock"),
     t("decanter.core.bootstrap.cannot_take_the_shared_runtime", "cannot take the shared runtime lock"),
     t("decanter.core.bootstrap.cannot_take_the_shared_runtime_2", "cannot take the shared runtime lock back"),

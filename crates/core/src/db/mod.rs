@@ -31,6 +31,7 @@ pub use self::{
     games::CachedGame,
     launch_options::StoredLaunchOptions,
     playtime::Playtime,
+    settings::UpdateMode,
     steam_compat::{SteamAutomatic, SteamMark},
     user_stats::{StatDefinition, StatKind, StatValue, UserStat},
 };

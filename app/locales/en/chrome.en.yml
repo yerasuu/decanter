@@ -39,3 +39,8 @@ chrome.passphrase.later: Not now
 chrome.passphrase.mismatch: The two passphrases don't match.
 chrome.passphrase.wrong: Wrong passphrase.
 chrome.passphrase.failed: 'Could not open the credentials file: %{error}'
+chrome.update_notice.available: "Decanter %{tag} is out."
+chrome.update_notice.ready: "Decanter %{tag} is installed. Restart to finish updating."
+chrome.update_notice.open_settings: "Open Settings"
+chrome.update_notice.game_running: "Close your games first: restarting would stop them."
+chrome.update_notice.close: "Close"

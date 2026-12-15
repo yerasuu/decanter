@@ -140,6 +140,7 @@ mod steam_shortcuts;
 mod taskbar;
 mod theme;
 mod tray;
+mod update_check;
 mod views;
 mod widgets;
 

@@ -4,6 +4,45 @@ use rusqlite::{OptionalExtension as _, params};
 
 use super::{Db, Error, Result};
 
+/// What decanter does about its own new releases while it runs; the check button in Ajustes works
+/// in every mode.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum UpdateMode {
+    /// No request to GitHub unless the user asks.
+    Off,
+    /// Looks in the background and says when a signed release is out.
+    #[default]
+    Notify,
+    /// Also installs it, where this build can install releases at all; the restart stays the user's.
+    Auto,
+}
+
+impl UpdateMode {
+    pub const ALL: [Self; 3] = [Self::Off, Self::Notify, Self::Auto];
+
+    /// What the settings table stores.
+    #[must_use]
+    #[inline]
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Off => "off",
+            Self::Notify => "notify",
+            Self::Auto => "auto",
+        }
+    }
+
+    #[must_use]
+    #[inline]
+    pub fn from_name(name: &str) -> Option<Self> {
+        match name {
+            "off" => Some(Self::Off),
+            "notify" => Some(Self::Notify),
+            "auto" => Some(Self::Auto),
+            _ => None,
+        }
+    }
+}
+
 impl Db {
     /// Whether closing the main window should hide it behind a tray icon
     /// instead of quitting — read once at launch (see `ui`'s `main.rs`),
@@ -31,6 +70,24 @@ impl Db {
 
     pub fn set_steam_export_enabled(&self, enabled: bool) -> Result<()> {
         self.set_setting("steam_export_enabled", if enabled { "1" } else { "0" })
+    }
+
+    /// A value this build doesn't know (written by a newer decanter) reads as the default, so the
+    /// library still opens and checks as it would without the setting.
+    pub fn update_mode(&self) -> Result<UpdateMode> {
+        let stored = self.setting("updates_mode")?;
+        let mode = stored.as_deref().map_or(UpdateMode::default(), |name| {
+            UpdateMode::from_name(name).unwrap_or_else(|| {
+                tracing::warn!(stored = name, "unknown updates_mode setting, using the default");
+                UpdateMode::default()
+            })
+        });
+        tracing::debug!(mode = mode.name(), "read updates_mode setting");
+        Ok(mode)
+    }
+
+    pub fn set_update_mode(&self, mode: UpdateMode) -> Result<()> {
+        self.set_setting("updates_mode", mode.name())
     }
 
     /// Whether a held controller chord or the global shortcut closes the

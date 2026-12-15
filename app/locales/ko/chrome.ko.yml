@@ -39,3 +39,8 @@ chrome.passphrase.later: 나중에
 chrome.passphrase.mismatch: 두 암호 문구가 일치하지 않습니다.
 chrome.passphrase.wrong: 암호 문구가 올바르지 않습니다.
 chrome.passphrase.failed: '자격 증명 파일을 열 수 없습니다: %{error}'
+chrome.update_notice.available: "Decanter %{tag}이(가) 나왔습니다."
+chrome.update_notice.ready: "Decanter %{tag}이(가) 설치되었습니다. 다시 시작하면 업데이트가 끝납니다."
+chrome.update_notice.open_settings: "설정 열기"
+chrome.update_notice.game_running: "먼저 게임을 종료하세요. 다시 시작하면 게임이 중지됩니다."
+chrome.update_notice.close: "닫기"
