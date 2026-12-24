@@ -85,7 +85,7 @@ impl SaveVerdict {
 pub struct Snapshot {
     /// The manifest's file name, which an [`Approval::Confirmed`] names back.
     pub name: String,
-    /// Unix seconds, from the name (spec, 9).
+    /// Unix seconds of the upload by Epic's clock, or the time in the name when it gives none.
     pub time: i64,
 }
 
@@ -291,7 +291,7 @@ pub async fn upload_saves(
         .await
         .map_err(|_| SaveError::Local("the save packing task panicked".to_owned()))??;
     let started = Timestamp::now();
-    let named = snapshot_time(started, listing.newest().map(|newest| newest.time));
+    let named = snapshot_time(started, listing.last_named());
     let name = format!("{}.manifest", named.strftime("%Y.%m.%d-%H.%M.%S"));
     if listing.has_snapshot(&name) {
         return Err(SaveError::Changed);
@@ -377,7 +377,7 @@ struct Found {
 async fn look(target: SaveTarget<'_>, last_sync: Option<i64>) -> Result<Found, SaveError> {
     let (listing, session) = remote::list(target.account_id, target.app_name).await?;
     let scan = scan(target.folder).await?;
-    let mut verdict = Base::load(target, last_sync).verdict(listing.newest(), &scan);
+    let mut verdict = verdict(&Base::load(target, last_sync), &listing, &scan);
     if verdict == SaveVerdict::Conflict
         && let Some(newest) = listing.newest()
     {
@@ -393,7 +393,7 @@ async fn look(target: SaveTarget<'_>, last_sync: Option<i64>) -> Result<Found, S
         verdict,
         snapshot: listing.newest().map(|newest| Snapshot {
             name: newest.name.clone(),
-            time: newest.time,
+            time: newest.uploaded.map_or(newest.time, Timestamp::as_second),
         }),
         snapshots: listing.snapshots.len(),
         local_files: scan.included,
@@ -406,6 +406,16 @@ async fn look(target: SaveTarget<'_>, last_sync: Option<i64>) -> Result<Found, S
         scan,
         check,
     })
+}
+
+/// A cloud whose newest upload is not the one named last is never taken over the folder unasked, since one
+/// of the two clocks is wrong.
+fn verdict(base: &Base, listing: &Listing, scan: &Scan) -> SaveVerdict {
+    let newest = listing.newest();
+    match base.verdict(newest, scan) {
+        SaveVerdict::RemoteNewer if newest.map(|newest| newest.time) != listing.last_named() => SaveVerdict::Conflict,
+        verdict => verdict,
+    }
 }
 
 /// Whether the folder holds the files of `newest` and no other save, by their contents.
@@ -428,10 +438,10 @@ async fn snapshot_manifest(client: &reqwest::Client, newest: &SnapshotEntry) -> 
     parse_manifest(&raw).map_err(|err| SaveError::Corrupt(err.to_string()))
 }
 
-/// The time an upload is named by: `now`, but after the newest snapshot's, since one named before it by
-/// a clock that is behind would not be the newest, and the older save would come back over the folder.
-fn snapshot_time(now: Timestamp, newest: Option<i64>) -> Timestamp {
-    newest
+/// The time an upload is named by: `now`, but after every other snapshot's, since other launchers take
+/// the last name for the newest, and an older save would come back over the folder.
+fn snapshot_time(now: Timestamp, last_named: Option<i64>) -> Timestamp {
+    last_named
         .and_then(|time| Timestamp::from_second(time.saturating_add(1)).ok())
         .map_or(now, |after| after.max(now))
 }
@@ -743,11 +753,30 @@ impl fmt::Display for Shown<'_> {
 
 #[cfg(test)]
 mod tests {
-    use super::folder::tests::folder;
+    use super::folder::tests::{folder, scan_of};
+    use super::remote::tests::listing;
     use super::*;
 
     #[test]
-    fn an_upload_is_named_after_the_newest_snapshot() {
+    fn a_save_uploaded_by_a_clock_that_is_behind_is_asked_about() -> Result<(), SaveError> {
+        let before = scan_of(&[("slot.sav", 10)]);
+        let base = Base::Synced {
+            snapshot: "2026.07.20-10.00.00.manifest".to_owned(),
+            local: before.state(),
+        };
+        let own = (20, Some("2026-07-20T10:00:01Z"));
+        let behind = listing(&[own, (3, Some("2026-07-21T10:00:00Z"))])?;
+        let ahead = listing(&[own, (22, Some("2026-07-21T10:00:00Z"))])?;
+        assert_eq!(verdict(&base, &listing(&[own])?, &before), SaveVerdict::SameAge);
+        assert_eq!(verdict(&base, &ahead, &before), SaveVerdict::RemoteNewer);
+        assert_eq!(verdict(&base, &behind, &before), SaveVerdict::Conflict);
+        let played = scan_of(&[("slot.sav", 20)]);
+        assert_eq!(verdict(&base, &behind, &played), SaveVerdict::Conflict);
+        Ok(())
+    }
+
+    #[test]
+    fn an_upload_is_named_after_every_other_snapshot() {
         let now = Timestamp::from_second(1000).unwrap_or_default();
         let named = |newest| snapshot_time(now, newest).as_second();
         assert_eq!(named(None), 1000);

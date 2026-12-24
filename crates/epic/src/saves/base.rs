@@ -124,6 +124,7 @@ mod tests {
             name: format!("{time}.manifest"),
             prefix: "a/b/App".to_owned(),
             time,
+            uploaded: None,
             link: None,
         }
     }

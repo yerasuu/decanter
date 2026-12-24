@@ -10,6 +10,7 @@
 use core::time::Duration;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
+use jiff::Timestamp;
 use jiff::civil::DateTime;
 use jiff::tz::TimeZone;
 use reqwest::header::CONTENT_TYPE;
@@ -61,6 +62,8 @@ pub(super) struct SnapshotEntry {
     pub(super) prefix: String,
     /// Unix seconds, from the name in UTC.
     pub(super) time: i64,
+    /// When Epic received it, by Epic's own clock.
+    pub(super) uploaded: Option<Timestamp>,
     pub(super) link: Option<Url>,
 }
 
@@ -75,6 +78,12 @@ pub(super) struct Listing {
 impl Listing {
     pub(super) fn newest(&self) -> Option<&SnapshotEntry> {
         self.snapshots.last()
+    }
+
+    /// The latest time a snapshot is named by, which is not the newest one's when the device that
+    /// uploaded that one has a clock that is behind.
+    pub(super) fn last_named(&self) -> Option<i64> {
+        self.snapshots.iter().map(|snapshot| snapshot.time).max()
     }
 
     pub(super) fn has_snapshot(&self, name: &str) -> bool {
@@ -107,6 +116,7 @@ struct Misfits {
     other_app: usize,
     unknown_kind: usize,
     bad_time: usize,
+    no_upload_time: usize,
     no_link: usize,
     bad_link: usize,
     hosts: BTreeSet<String>,
@@ -174,10 +184,18 @@ fn read_listing(app_name: &str, answer: Answer) -> Result<Listing, SaveError> {
                 misfits.bad_time = misfits.bad_time.saturating_add(1);
                 continue;
             };
+            let uploaded = entry
+                .get("lastModified")
+                .and_then(Value::as_str)
+                .and_then(|text| text.parse().ok());
+            if uploaded.is_none() {
+                misfits.no_upload_time = misfits.no_upload_time.saturating_add(1);
+            }
             snapshots.push(SnapshotEntry {
                 name: name.to_owned(),
                 prefix: segments.get(..KIND_SEGMENT).unwrap_or_default().join("/"),
                 time,
+                uploaded,
                 link,
             });
         } else if kind.starts_with("Chunks") && key.ends_with(".chunk") {
@@ -186,7 +204,17 @@ fn read_listing(app_name: &str, answer: Answer) -> Result<Listing, SaveError> {
             misfits.unknown_kind = misfits.unknown_kind.saturating_add(1);
         }
     }
-    snapshots.sort_by(|left, right| left.time.cmp(&right.time).then_with(|| left.name.cmp(&right.name)));
+    // A name is the clock of the device that uploaded, and two devices' need not agree. Epic's own times
+    // only order the snapshots when every one has it, since the two clocks can't be mixed.
+    let is_dated = misfits.no_upload_time == 0;
+    snapshots.sort_by(|left, right| {
+        let by_name = || left.time.cmp(&right.time).then_with(|| left.name.cmp(&right.name));
+        if is_dated {
+            left.uploaded.cmp(&right.uploaded).then_with(by_name)
+        } else {
+            by_name()
+        }
+    });
     // Entries under another folder of the title are only counted; a key that does not split as
     // spec 9 says, names another title or a manifest decanter cannot date, or a link it will not
     // fetch, means the listing is not read as Epic meant it.
@@ -206,6 +234,7 @@ fn read_listing(app_name: &str, answer: Answer) -> Result<Listing, SaveError> {
         other_app = misfits.other_app,
         unknown_kind = misfits.unknown_kind,
         bad_time = misfits.bad_time,
+        no_upload_time = misfits.no_upload_time,
         no_link = misfits.no_link,
         bad_link = misfits.bad_link,
         link_hosts = ?misfits.hosts,
@@ -450,5 +479,52 @@ pub(super) async fn put(client: &reqwest::Client, link: &Url, body: Vec<u8>) -> 
             "a write link answered HTTP {}",
             status.as_u16()
         )))
+    }
+}
+
+#[cfg(test)]
+pub(super) mod tests {
+    use super::*;
+
+    /// Snapshots by the day of July 2026 they are named by and the `lastModified` Epic gives them.
+    pub(in crate::saves) fn listing(snapshots: &[(u8, Option<&str>)]) -> Result<Listing, SaveError> {
+        let files = snapshots
+            .iter()
+            .map(|&(day, uploaded)| {
+                let mut entry = serde_json::json!({ "readLink": "https://saves.example/x" });
+                if let (Some(uploaded), Some(entry)) = (uploaded, entry.as_object_mut()) {
+                    entry.insert("lastModified".to_owned(), uploaded.into());
+                }
+                (named(day), entry)
+            })
+            .collect();
+        read_listing("App", Answer { files: Some(files) })
+    }
+
+    fn named(day: u8) -> String {
+        format!("a/b/App/manifests/2026.07.{day:02}-10.00.00.manifest")
+    }
+
+    #[test]
+    fn a_snapshot_of_a_device_whose_clock_is_behind_is_the_newest() -> Result<(), SaveError> {
+        let newest = |snapshots: &[(u8, Option<&str>)]| {
+            listing(snapshots).map(|listing| listing.newest().map(|newest| named_day(&newest.name)))
+        };
+        let (first, second) = (Some("2026-07-20T10:00:01.500Z"), Some("2026-07-21T10:00:00Z"));
+        assert_eq!(newest(&[(20, first), (3, second)])?, Some(3));
+        assert_eq!(newest(&[(20, second), (3, second)])?, Some(20));
+        // One time missing or unreadable leaves only the names to go by.
+        for unknown in [None, Some("yesterday")] {
+            assert_eq!(newest(&[(20, first), (3, second), (10, unknown)])?, Some(20));
+        }
+        assert_eq!(
+            listing(&[(20, first), (3, second)])?.last_named(),
+            snapshot_time("2026.07.20-10.00.00.manifest")
+        );
+        Ok(())
+    }
+
+    fn named_day(name: &str) -> u8 {
+        name.get(8..10).and_then(|day| day.parse().ok()).unwrap_or_default()
     }
 }
