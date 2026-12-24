@@ -24,7 +24,7 @@ mod user_stats;
 
 use std::path::{Path, PathBuf};
 
-use rusqlite::{Connection, OpenFlags};
+use rusqlite::{Connection, OpenFlags, Transaction, TransactionBehavior};
 
 pub use self::{
     achievements::{CachedAchievement, HookDiagnostic},
@@ -311,6 +311,15 @@ impl Db {
         if version == SCHEMA_VERSION {
             return Ok(Self { conn });
         }
+        let db = Self { conn };
+        // Its rollback on drop also keeps a failed migration from leaving half of itself behind.
+        let migration = Transaction::new_unchecked(&db.conn, TransactionBehavior::Immediate)?;
+        // Another process may have migrated the file while this one waited for the write lock.
+        let version: i64 = migration.query_row("PRAGMA user_version", [], |row| row.get(0))?;
+        if version == SCHEMA_VERSION {
+            drop(migration);
+            return Ok(db);
+        }
         // `achievement_cache` used to be keyed by program_id, and
         // `games_cache` had no catalog metadata columns; `CREATE TABLE IF
         // NOT EXISTS` leaves an old-shaped table alone, so a real
@@ -321,70 +330,71 @@ impl Db {
         // as one that's missing the column — without the gate, a brand
         // new db logged (and "rebuilt") tables that were never there to
         // begin with.
-        if table_exists(&conn, "achievement_cache")? && !has_column(&conn, "achievement_cache", "account_id")? {
+        if table_exists(&migration, "achievement_cache")? && !has_column(&migration, "achievement_cache", "account_id")?
+        {
             tracing::info!(
                 table = "achievement_cache",
                 "old-shaped table found, dropping and rebuilding"
             );
-            conn.execute_batch("DROP TABLE IF EXISTS achievement_cache;")?;
+            migration.execute_batch("DROP TABLE IF EXISTS achievement_cache;")?;
         }
-        if table_exists(&conn, "games_cache")? && !has_column(&conn, "games_cache", "kind")? {
+        if table_exists(&migration, "games_cache")? && !has_column(&migration, "games_cache", "kind")? {
             tracing::info!(table = "games_cache", "old-shaped table found, dropping and rebuilding");
-            conn.execute_batch("DROP TABLE IF EXISTS games_cache;")?;
+            migration.execute_batch("DROP TABLE IF EXISTS games_cache;")?;
         }
         // `background_url` was added after `games_cache` shipped — a table
         // this misses it on was created before, and never got the hero art
         // column at all, so the detail pane fell back to `cover_url` (or
         // nothing) for every cached row until the next live fetch overwrote
         // it. Same drop-and-rebuild as above, not a row migration.
-        if table_exists(&conn, "games_cache")? && !has_column(&conn, "games_cache", "background_url")? {
+        if table_exists(&migration, "games_cache")? && !has_column(&migration, "games_cache", "background_url")? {
             tracing::info!(
                 table = "games_cache",
                 "table missing background_url column, dropping and rebuilding"
             );
-            conn.execute_batch("DROP TABLE IF EXISTS games_cache;")?;
+            migration.execute_batch("DROP TABLE IF EXISTS games_cache;")?;
         }
         // These four used to be keyed by `profile_id`, back when a profile
         // and a storefront account were the same thing — now a profile can
         // group several accounts, so the cache has to key by account
         // instead. Same drop-and-rebuild as above, not a row migration.
         for table in ["games_cache", "favorites", "playtime", "hidden"] {
-            if table_exists(&conn, table)? && !has_column(&conn, table, "account_id")? {
+            if table_exists(&migration, table)? && !has_column(&migration, table, "account_id")? {
                 tracing::info!(table, "table missing account_id column, dropping and rebuilding");
-                conn.execute_batch(&format!("DROP TABLE IF EXISTS {table};"))?;
+                migration.execute_batch(&format!("DROP TABLE IF EXISTS {table};"))?;
             }
         }
 
-        conn.execute_batch(SCHEMA)?;
-        conn.execute_batch(user_stats::SCHEMA)?;
+        migration.execute_batch(SCHEMA)?;
+        migration.execute_batch(user_stats::SCHEMA)?;
         tracing::debug!("applied schema");
 
         // Additive, unlike the drop-and-rebuild migrations above: `profiles`
         // holds real user data (which accounts are grouped where), not a
         // cache, so a missing column gets a column, never a dropped table.
-        let profiles_has_library_path: i64 = conn.query_row(
+        let profiles_has_library_path: i64 = migration.query_row(
             "SELECT COUNT(*) FROM pragma_table_info('profiles') WHERE name = 'library_path'",
             [],
             |row| row.get(0),
         )?;
         if profiles_has_library_path == 0 {
             tracing::info!(table = "profiles", "adding library_path column");
-            conn.execute_batch("ALTER TABLE profiles ADD COLUMN library_path TEXT;")?;
+            migration.execute_batch("ALTER TABLE profiles ADD COLUMN library_path TEXT;")?;
         }
 
         // Additive, so a database an older decanter still opens keeps its
         // cached library: that one names its columns and never reads this.
-        if !has_column(&conn, "games_cache", "has_macos_build")? {
+        if !has_column(&migration, "games_cache", "has_macos_build")? {
             tracing::info!(table = "games_cache", "adding has_macos_build column");
-            conn.execute_batch("ALTER TABLE games_cache ADD COLUMN has_macos_build INTEGER;")?;
+            migration.execute_batch("ALTER TABLE games_cache ADD COLUMN has_macos_build INTEGER;")?;
         }
-        if !has_column(&conn, "games_cache", "entitlement_id")? {
+        if !has_column(&migration, "games_cache", "entitlement_id")? {
             tracing::info!(table = "games_cache", "adding entitlement_id column");
-            conn.execute_batch("ALTER TABLE games_cache ADD COLUMN entitlement_id TEXT;")?;
+            migration.execute_batch("ALTER TABLE games_cache ADD COLUMN entitlement_id TEXT;")?;
         }
-        if !has_column(&conn, "games_cache", "product_sku")? {
+        if !has_column(&migration, "games_cache", "product_sku")? {
             tracing::info!(table = "games_cache", "adding product_sku column");
-            conn.execute_batch("ALTER TABLE games_cache ADD COLUMN product_sku TEXT;")?;
+            migration.execute_batch("ALTER TABLE games_cache ADD COLUMN product_sku TEXT;")?;
         }
         for (column, ty) in [
             ("namespace", "TEXT"),
@@ -397,9 +407,9 @@ impl Db {
             ("cloud_exclude_list", "TEXT"),
             ("store_slug", "TEXT"),
         ] {
-            if !has_column(&conn, "games_cache", column)? {
+            if !has_column(&migration, "games_cache", column)? {
                 tracing::info!(table = "games_cache", column, "adding column");
-                conn.execute_batch(&format!("ALTER TABLE games_cache ADD COLUMN {column} {ty};"))?;
+                migration.execute_batch(&format!("ALTER TABLE games_cache ADD COLUMN {column} {ty};"))?;
             }
         }
 
@@ -415,21 +425,21 @@ impl Db {
             ("changed", "INTEGER NOT NULL DEFAULT 0"),
             ("changed_at", "INTEGER"),
         ] {
-            if !has_column(&conn, "achievement_cache", column)? {
+            if !has_column(&migration, "achievement_cache", column)? {
                 tracing::info!(table = "achievement_cache", column, "adding column");
-                conn.execute_batch(&format!("ALTER TABLE achievement_cache ADD COLUMN {column} {ty};"))?;
+                migration.execute_batch(&format!("ALTER TABLE achievement_cache ADD COLUMN {column} {ty};"))?;
             }
         }
 
         // Additive: a NULL origin is the user's own mark, which every row from before folder marks is.
-        if !has_column(&conn, "hidden", "origin")? {
+        if !has_column(&migration, "hidden", "origin")? {
             tracing::info!(table = "hidden", column = "origin", "adding column");
-            conn.execute_batch("ALTER TABLE hidden ADD COLUMN origin TEXT;")?;
+            migration.execute_batch("ALTER TABLE hidden ADD COLUMN origin TEXT;")?;
         }
 
-        let db = Self { conn };
         db.reset_unbacked_first_seen()?;
-        db.conn.pragma_update(None, "user_version", SCHEMA_VERSION)?;
+        migration.pragma_update(None, "user_version", SCHEMA_VERSION)?;
+        migration.commit()?;
         tracing::debug!(path = %path.display(), "db opened");
         Ok(db)
     }
@@ -458,5 +468,51 @@ impl Db {
         )?;
         tracing::info!(rows_reset, "reset unbacked first_seen stamps (one-time migration)");
         self.set_setting(FIRST_SEEN_MIGRATION_SETTING, "1")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Barrier;
+
+    use super::*;
+
+    const OPENERS: usize = 8;
+
+    /// Each connection takes SQLite's locks as another process's would.
+    #[test]
+    fn an_old_database_migrates_under_simultaneous_opens() -> std::result::Result<(), Box<dyn std::error::Error>> {
+        let base = std::env::temp_dir().join(format!("decanter-migrate-{}", std::process::id()));
+        std::fs::create_dir_all(&base)?;
+        let mut failures = Vec::new();
+        for round in 0..10 {
+            let path = base.join(format!("{round}.db"));
+            Db::open(&path)?.conn.execute_batch(
+                "ALTER TABLE games_cache DROP COLUMN has_macos_build;
+                 ALTER TABLE games_cache DROP COLUMN store_slug;
+                 ALTER TABLE hidden DROP COLUMN origin;
+                 PRAGMA user_version = 1;",
+            )?;
+            let start = Barrier::new(OPENERS);
+            std::thread::scope(|scope| {
+                let openers: Vec<_> = (0..OPENERS)
+                    .map(|_| {
+                        scope.spawn(|| {
+                            start.wait();
+                            Db::open(&path).err().map(|err| err.to_string())
+                        })
+                    })
+                    .collect();
+                for opener in openers {
+                    failures.extend(opener.join().unwrap_or_else(|_| Some("opener panicked".to_owned())));
+                }
+            });
+            let migrated = Db::open(&path)?;
+            assert!(has_column(&migrated.conn, "games_cache", "store_slug")?);
+            assert!(has_column(&migrated.conn, "hidden", "origin")?);
+        }
+        std::fs::remove_dir_all(&base)?;
+        assert_eq!(failures, Vec::<String>::new());
+        Ok(())
     }
 }
