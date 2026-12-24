@@ -64,9 +64,11 @@ pub struct Movable {
 }
 
 impl Movable {
-    /// `None` for a game a launcher installed, which moves with its launcher.
+    /// `None` for a game a launcher installed, which moves with its launcher, and for one whose
+    /// files are not decanter's to move, as a Steam entry's.
     pub fn game(game: &InstalledGame, from: &Path) -> Option<Self> {
-        game.prefix_of.is_none().then(|| Self {
+        let is_movable = game.prefix_of.is_none() && crate::relocate::MOVABLE.contains(&game.storefront);
+        is_movable.then(|| Self {
             key: MoveKey::of(game),
             title: game.name.clone(),
             from: from.to_owned(),
@@ -513,4 +515,46 @@ pub fn moving_text(progress: &Progress) -> String {
             },
         )
         .into_owned()
+}
+
+#[cfg(test)]
+mod tests {
+    use decanter_core::Storefront;
+
+    use super::*;
+
+    #[test]
+    fn only_a_game_that_can_be_moved_is_offered() {
+        let offered = |storefront, prefix_of: Option<&str>| {
+            let game = InstalledGame {
+                storefront,
+                prefix_of: prefix_of.map(str::to_owned),
+                account_id: "1".to_owned(),
+                game_id: "2".to_owned(),
+                name: "Game".to_owned(),
+                install_dir: "Game".to_owned(),
+                build_id: String::new(),
+                size_on_disk: None,
+                size_fingerprint: None,
+                launch_executable: None,
+                last_played: None,
+                proton: None,
+                branch: None,
+                language: None,
+                dlcs: Default::default(),
+                folder_grant: None,
+                cloud_save_path: None,
+                cloud_save_last_sync: None,
+                umu_id: None,
+                umu_store: None,
+                art: Default::default(),
+            };
+            Movable::game(&game, Path::new("/library")).is_some()
+        };
+        assert!(!offered(Storefront::Steam, None));
+        assert!(!offered(Storefront::Unspecified, Some("launcher")));
+        for storefront in crate::relocate::MOVABLE {
+            assert!(offered(storefront, None), "{storefront:?}");
+        }
+    }
 }

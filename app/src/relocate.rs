@@ -48,16 +48,18 @@ pub fn move_game(account_id: &str, game_id: &str, to: &Path, progress: &Progress
     move_between(&library, game, &from, to, progress)
 }
 
-/// A game decanter installed or added itself; a Steam entry's files are Steam's to move.
+/// Whose games decanter installed or added itself; a Steam entry's files are Steam's to move.
+pub const MOVABLE: [Storefront; 4] = [
+    Storefront::Gog,
+    Storefront::AmazonGames,
+    Storefront::EpicGames,
+    Storefront::Unspecified,
+];
+
 fn movable(library: &Library, account_id: &str, game_id: &str) -> Option<InstalledGame> {
-    [
-        Storefront::Gog,
-        Storefront::AmazonGames,
-        Storefront::EpicGames,
-        Storefront::Unspecified,
-    ]
-    .into_iter()
-    .find_map(|storefront| library.read_manifest(account_id, storefront, game_id))
+    MOVABLE
+        .into_iter()
+        .find_map(|storefront| library.read_manifest(account_id, storefront, game_id))
 }
 
 /// A folder of the game and where it goes.
