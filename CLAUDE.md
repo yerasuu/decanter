@@ -12,7 +12,8 @@ that an AI wrote it.
 ## Code rules
 
 - Do not include any game-specific or shader-specific hacks in the core. Fixes must address the underlying emulation behavior, not special-case individual titles or individual shaders. The one exception is psport's temporary per-title fixes (see the psport section).
-- Do not include tests. If emulation behaviour is changed, write and share hardware tests in the form of OpenOrbis homebrew.
+- decanter's Rust crates take tests: a fix comes with a test that fails before it, and sensitive areas (GOG auth, storage, installs, hostile input) are tested function by function.
+- psport takes no tests. If emulation behaviour is changed, write and share hardware tests in the form of OpenOrbis homebrew.
 - Do not comment code unless absolutely necessary, and never comment code that is already self-explanatory. Express intent through clear naming and structure instead.
 - Maintain code conventions existing elsewhere in the project. Match the surrounding code's naming, formatting, file layout, error handling, and use of existing helpers and utilities. Follow the repository's `.clang-format` configuration.
 
@@ -140,9 +141,8 @@ decanter builds and runs psport (`crates/ps`); work on psport's C and C++ follow
   comments, locale strings); split only when each part stands on its own (e.g. a large mechanical
   move apart from the behaviour change). Branch checkpoints are squashed at integration.
 - Always Conventional Commits: `type(area): subject`, imperative English, ~50 characters and 72 at
-  most; type and area from the board tags. Optional body of one to four lines, after a blank line,
-  with the why when it is not obvious (cause, evidence, measured effect); `BREAKING CHANGE:`
-  footer when it breaks. Signed.
+  most; type and area from the board tags. One line, no body; a breaking change takes `!`
+  (`feat(app)!:`). Signed.
 - Never `Co-Authored-By: Claude` or any AI mention.
   Caught by the `.githooks/commit-msg` hook (`git config core.hooksPath .githooks`).
 

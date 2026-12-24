@@ -23,17 +23,11 @@ scope list and what counts as breaking).
 
       type(scope): subject
 
-      Optional body of one to four lines with the why when it is not obvious:
-      the cause, the evidence, the measured effect.
-
-      BREAKING CHANGE: what users or launchers must change (only when it breaks).
-
   - `type`: `feat`, `fix`, `perf`, `refactor`, `style`, `docs`, `test`, `build`, `ci`, `chore`;
     `!` after the scope (`feat(app)!:`) when it breaks.
   - `scope`: the area touched. <ADAPT: list this project's areas, e.g. app, cli, core, docs.>
   - Subject: imperative English, ~50 characters, 72 at most, no trailing period.
-  - Body: after a blank line, lines of 72 characters (100 at most). Don't repeat what the issue,
-    the board or the docs already say.
+  - One line, no body: the why goes to the issue, the board or the docs.
 - Commits and tags are signed.
 - Never a `Co-Authored-By` trailer or any AI-attribution line, in commits or PR descriptions.
   Caught by `.githooks/commit-msg` (`git config core.hooksPath .githooks`).

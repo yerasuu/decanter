@@ -418,8 +418,9 @@ Without Nix, the same `cargo` commands need:
   `restriction` and `nursery` at warn and a deny list in the workspace
   `Cargo.toml` (no `unwrap`, `expect`, `panic!`). Format with `cargo fmt`
   (`max_width = 120`).
-- No tests in the repository. A change to PS emulation behaviour comes with
-  a hardware test written as OpenOrbis homebrew.
+- A fix in decanter's Rust crates comes with a test that fails before it.
+  psport takes no tests: a change to PS emulation behaviour comes with a
+  hardware test written as OpenOrbis homebrew.
 - Branches: `main` (releases, one tag per version), `develop` (integration)
   and `<type>/<id>-<topic>` per task, integrated by rebase and fast-forward.
   Commits follow Conventional Commits (`type(area): subject`) and are

@@ -95,11 +95,9 @@ Otras veces una reorganización deja un commit aparte solo para corregir rutas e
   - imperativo y en inglés;
   - con `tipo(área):` delante;
   - dice qué cambia para quien lo usa o lo mantiene, no cada detalle.
-- **Cuerpo opcional, de una a cuatro líneas,** solo cuando el porqué no es evidente: la causa, la
-  evidencia o el efecto medido. Es la parte que más ayuda dentro de un año. Lo que ya está en el
-  tablero, `FORK.md` o la documentación no se repite.
-- **El pie `BREAKING CHANGE:`** cuando rompe algo de cara a decanter, a los usuarios o a la
-  configuración.
+- **Una sola línea, sin cuerpo.** El porqué va en el tablero o en la documentación.
+- **Un `!` tras el área** (`feat(app)!:`) cuando rompe algo de cara a decanter, a los usuarios o a
+  la configuración.
 - **Sin atribución de IA, firmado,** y con la comprobación del hook `commit-msg`: formato, tipo,
   largo del asunto y que no haya atribución.
 
@@ -113,14 +111,11 @@ Propuesto:
 
 ```
 fix(kernel): count process time in TSC ticks, as the console does
-
-Black Ops converts it with sceKernelGetTscFrequency; counting nanoseconds made
-its clock run 5x slow (13 FPS). Now 60 FPS.
 ```
 
 ### Cómo habría quedado el día 15 en psport
 
-Los 117 commits caben en unos 12, cada uno con su porqué:
+Los 117 commits caben en unos 12:
 
 | Propuesto | Sustituye a |
 |---|---|
@@ -203,7 +198,7 @@ Los 117 commits caben en unos 12, cada uno con su porqué:
 | D1 | La rama principal de psport pasa de `master` a `main`, igual que en decanter. |
 | D2 | `main` avanza por avance rápido local desde `develop`, y el push lo haces tú. |
 | D3 | Las ramas de trabajo no se publican, salvo que duren más de un día o necesiten CI. |
-| D4 | Asunto corto y cuerpo opcional de una a cuatro líneas con el porqué. Las reglas de CLAUDE.md de decanter, de psport y la global ya lo recogen. |
+| D4 | Asunto corto y commit de una sola línea, sin cuerpo (cambiado el 2026-12-24; antes admitía de una a cuatro líneas). |
 | D5 | psport empieza su numeración en `v0.1.0`. |
 | D6 | El canal Testing de decanter sigue `develop`. `main` solo recibe lo validado de noche, y Release, los tags. |
 | D7 | Se borran las ramas ya fusionadas de psport. |
