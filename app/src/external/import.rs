@@ -91,11 +91,6 @@ pub fn import(
             .record(done))
         .inspect_err(|err| tracing::error!(from = %root.display(), %err, "could not import prefix"))
     );
-    let steam_layout = root != picked && root.parent() == Some(picked);
-    if steam_layout {
-        adopt_proton_files(picked, &destination, mode);
-    }
-
     let executable = match draft.executable.strip_prefix(&root) {
         Ok(relative) => destination.join(relative),
         // Outside the prefix: it stays where it is.
@@ -117,6 +112,11 @@ pub fn import(
         }
         return Err(err);
     }
+    // After the save, so that undoing a failed one finds the old folder whole to go back into.
+    let is_steam_layout = root != picked && root.parent() == Some(picked);
+    if is_steam_layout {
+        adopt_proton_files(picked, &destination, mode);
+    }
     tracing::info!(profile_id, id, "prefix imported");
     Ok(())
 }
@@ -124,11 +124,16 @@ pub fn import(
 /// A Steam-style prefix keeps Proton's bookkeeping (`version`,
 /// `tracked_files`, `config_info`) beside `pfx`, where Proton reads it to
 /// tell an existing prefix from a new one. umu's layout keeps it beside
-/// `drive_c`, so it comes in alongside; after a move, what's left (a lock
-/// file) goes.
+/// `drive_c`, so it comes in alongside. After a move the old folder goes
+/// only once empty: what could not be carried, or is no file of Proton's
+/// (a folder, a link), stays in it.
 fn adopt_proton_files(old_root: &Path, destination: &Path, mode: Mode) {
-    let Ok(entries) = std::fs::read_dir(old_root) else {
-        return;
+    let entries = match std::fs::read_dir(old_root) {
+        Ok(entries) => entries,
+        Err(err) => {
+            tracing::warn!(dir = %old_root.display(), %err, "could not read the old prefix's folder, proton's files stay in it");
+            return;
+        }
     };
     for entry in entries.flatten() {
         let target = destination.join(entry.file_name());
@@ -137,8 +142,11 @@ fn adopt_proton_files(old_root: &Path, destination: &Path, mode: Mode) {
             continue;
         }
         let carried = match mode {
-            Mode::Move => std::fs::rename(entry.path(), &target),
-            Mode::Copy => std::fs::copy(entry.path(), &target).map(|_| ()),
+            Mode::Move => std::fs::rename(entry.path(), &target).or_else(|err| {
+                tracing::debug!(file = %entry.path().display(), %err, "could not rename a proton file, copying it");
+                copy_whole(&entry.path(), &target).and_then(|()| std::fs::remove_file(entry.path()))
+            }),
+            Mode::Copy => copy_whole(&entry.path(), &target),
         };
         if let Err(err) = carried {
             tracing::warn!(file = %entry.path().display(), %err, "could not carry a proton file over");
@@ -147,7 +155,64 @@ fn adopt_proton_files(old_root: &Path, destination: &Path, mode: Mode) {
     if mode == Mode::Copy {
         return;
     }
-    if let Err(err) = std::fs::remove_dir_all(old_root) {
-        tracing::warn!(dir = %old_root.display(), %err, "could not remove what was left of the old prefix");
+    if let Err(err) = std::fs::remove_dir(old_root) {
+        tracing::warn!(dir = %old_root.display(), %err, "the old prefix's folder is kept with what was not carried over");
+    }
+}
+
+/// A copy that fails leaves nothing at `target`, since Proton would read half a file as its own.
+fn copy_whole(source: &Path, target: &Path) -> std::io::Result<()> {
+    let copied = std::fs::copy(source, target).map(drop);
+    if copied.is_err()
+        && let Err(err) = std::fs::remove_file(target)
+        && err.kind() != std::io::ErrorKind::NotFound
+    {
+        tracing::warn!(file = %target.display(), %err, "could not remove a half-copied proton file");
+    }
+    copied
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A Steam-style folder whose `pfx` has already gone, and where it went.
+    fn moved_prefix(name: &str) -> std::io::Result<(PathBuf, PathBuf, PathBuf)> {
+        let base = std::env::temp_dir().join(format!("decanter-import-{name}-{}", std::process::id()));
+        let (old_root, destination) = (base.join("old"), base.join("new"));
+        std::fs::create_dir_all(&old_root)?;
+        std::fs::create_dir_all(&destination)?;
+        std::fs::write(old_root.join("version"), "proton-10")?;
+        std::fs::write(old_root.join("config_info"), "config")?;
+        Ok((base, old_root, destination))
+    }
+
+    #[test]
+    fn a_moved_prefix_takes_protons_files_and_leaves_no_empty_folder() -> std::io::Result<()> {
+        let (base, old_root, destination) = moved_prefix("files")?;
+        adopt_proton_files(&old_root, &destination, Mode::Move);
+        let version = std::fs::read_to_string(destination.join("version"))?;
+        let is_old_gone = !old_root.exists();
+        std::fs::remove_dir_all(&base)?;
+        assert_eq!(version, "proton-10");
+        assert!(is_old_gone);
+        Ok(())
+    }
+
+    #[test]
+    fn what_is_not_carried_is_not_deleted() -> std::io::Result<()> {
+        let (base, old_root, destination) = moved_prefix("kept")?;
+        std::fs::create_dir_all(old_root.join("backup"))?;
+        std::fs::write(old_root.join("backup").join("save"), "save")?;
+        std::fs::write(destination.join("config_info"), "already there")?;
+        adopt_proton_files(&old_root, &destination, Mode::Move);
+        let save = std::fs::read_to_string(old_root.join("backup").join("save"));
+        let old_config = std::fs::read_to_string(old_root.join("config_info"));
+        let new_config = std::fs::read_to_string(destination.join("config_info"))?;
+        std::fs::remove_dir_all(&base)?;
+        assert_eq!(save?, "save");
+        assert_eq!(old_config?, "config");
+        assert_eq!(new_config, "already there");
+        Ok(())
     }
 }
