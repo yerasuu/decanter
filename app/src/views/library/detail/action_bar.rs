@@ -149,6 +149,7 @@ impl DetailView {
             button("uninstall-cancel", ButtonKind::Icon, t!("common.cancel"), false)
                 .on_click(cx.listener(|this, _, _, cx| {
                     this.local.uninstall.confirming = false;
+                    this.local.uninstall.error = None;
                     this.local.uninstall.mods = None;
                     this.local.uninstall.remove_mods = false;
                     cx.notify();
@@ -397,7 +398,8 @@ impl DetailView {
             let uninstall = &mut self.local.uninstall;
             uninstall.error = result.err();
             uninstall.busy = false;
-            uninstall.confirming = false;
+            // The question stays on a failure, since the reason is shown with it.
+            uninstall.confirming = uninstall.error.is_some();
             return;
         }
         if storefront == Some(Storefront::Unspecified) {
@@ -409,7 +411,8 @@ impl DetailView {
             let uninstall = &mut self.local.uninstall;
             uninstall.error = result.err().as_ref().map(crate::external::RemoveError::localized);
             uninstall.busy = false;
-            uninstall.confirming = false;
+            // The question stays on a failure, since the reason is shown with it.
+            uninstall.confirming = uninstall.error.is_some();
             return;
         }
         let state = AppState::get(cx).clone();
@@ -435,11 +438,9 @@ impl DetailView {
                     return;
                 }
                 let uninstall = &mut this.local.uninstall;
-                if let Err(err) = result {
-                    uninstall.error = Some(err);
-                }
+                uninstall.error = result.err();
                 uninstall.busy = false;
-                uninstall.confirming = false;
+                uninstall.confirming = uninstall.error.is_some();
                 cx.notify();
             });
         })
