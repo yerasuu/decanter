@@ -176,7 +176,8 @@ def check_manifest(problems):
 def check_crates(manifest, problems):
     workspace_license = tomllib.loads((ROOT / "Cargo.toml").read_text())["workspace"]["package"]["license"]
     by_path = {path: component["license"] for component in manifest["components"] for path in component["paths"]}
-    members = ["app", *(f"crates/{name}" for name in ("amazon", "core", "epic", "galaxy", "galaxy-service", "gog", "nix", "ps", "runtime", "report", "thunderstore", "nexus", "modio", "modpack", "hook", "reports-server"))]
+    workspace = tomllib.loads((ROOT / "Cargo.toml").read_text())["workspace"]
+    members = [*workspace["members"], *workspace["exclude"]]
     for member in members:
         data = tomllib.loads((ROOT / member / "Cargo.toml").read_text())["package"]
         license_value = data.get("license")

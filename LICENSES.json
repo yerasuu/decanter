@@ -31,6 +31,7 @@
         "scripts",
         "tools",
         "shell.nix",
+        "rust-toolchain.toml",
         "index.html",
         ".github"
       ],
