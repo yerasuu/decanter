@@ -222,14 +222,7 @@ fn game_menu(
             .cloned(),
         _ => None,
     };
-    load_menu_data(
-        &target.product_ids,
-        profile_id,
-        single_entry.as_ref(),
-        &account_for,
-        state,
-        cx,
-    );
+    load_menu_data(&target.product_ids, profile_id, single_entry.as_ref(), state, cx);
     let Some(MenuData {
         is_fav,
         is_hidden,
@@ -279,6 +272,7 @@ fn game_menu(
 
     panel = panel
         .child(favorite_item(
+            profile_id.to_owned(),
             target.product_ids.clone(),
             account_for.clone(),
             is_fav,
@@ -312,7 +306,6 @@ fn load_menu_data(
     product_ids: &[String],
     profile_id: &str,
     single_entry: Option<&LibraryEntry>,
-    account_for: &impl Fn(&str) -> Option<(String, Storefront)>,
     state: &Entity<PopupState>,
     cx: &mut Context<LibraryView>,
 ) {
@@ -330,14 +323,11 @@ fn load_menu_data(
         // "Every one of them already is" decides which way a toggle goes,
         // so a mixed selection moves to the same state rather than
         // inverting each game independently.
+        let favorites = data::favorite_ids_in_profile(profile_id);
+        let hidden = data::hidden_ids_in_profile(profile_id);
         let data = MenuData {
-            is_fav: product_ids.iter().all(|id| {
-                account_for(id).is_some_and(|(account_id, storefront)| data::is_favorite(&account_id, storefront, id))
-            }),
-            is_hidden: product_ids.iter().all(|id| {
-                account_for(id)
-                    .is_some_and(|(account_id, storefront)| data::hidden_ids(&account_id, storefront).contains(id))
-            }),
+            is_fav: product_ids.iter().all(|id| favorites.contains(id)),
+            is_hidden: product_ids.iter().all(|id| hidden.contains(id)),
             collections: data::load_collections(profile_id),
             launch_target: single_entry
                 .filter(|entry| entry.kind == GameKind::Game)
@@ -375,6 +365,7 @@ fn load_menu_data(
 }
 
 fn favorite_item(
+    profile_id: String,
     ids: Vec<String>,
     accounts: impl Fn(&str) -> Option<(String, Storefront)> + 'static,
     is_fav: bool,
@@ -390,7 +381,7 @@ fn favorite_item(
             );
             for product_id in &ids {
                 if let Some((account_id, storefront)) = accounts(product_id) {
-                    data::set_favorite(&account_id, storefront, product_id, !is_fav);
+                    data::set_favorite(&profile_id, &account_id, storefront, product_id, !is_fav);
                 }
             }
             bump_organisation(cx);

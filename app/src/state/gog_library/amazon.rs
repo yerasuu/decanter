@@ -4,14 +4,12 @@
 //! Each game shows whether it is installed from its install record, and the entitlement id its
 //! download needs is kept in the cache beside it.
 
-use std::collections::HashSet;
-
 use decanter_amazon::{AmazonGame, Library, Listing};
 use decanter_core::{CachedGame, Db, Game, Storefront};
 use decanter_gog::{GameKind, LibraryEntry};
 use gpui::{AsyncApp, Context, WeakEntity};
 
-use super::{GogLibrary, REFRESH_INTERVAL, merge};
+use super::{GogLibrary, REFRESH_INTERVAL, merge, one_copy_each};
 use crate::state::cache::load_cached_games;
 
 /// What one listing cycle ends in, reported from the tokio worker to the UI thread.
@@ -62,7 +60,7 @@ impl GogLibrary {
             self.amazon_tasks.insert(account_id.clone(), task);
         }
         self.amazon_wanted = wanted;
-        self.amazon = flatten(&self.amazon_wanted, &self.amazon_by_account);
+        self.amazon = one_copy_each(&self.amazon_wanted, &self.amazon_by_account);
     }
 
     /// A new login for an account whose loop may be idling out its interval after a closed
@@ -77,7 +75,7 @@ impl GogLibrary {
         self.amazon_tasks.remove(account_id);
         self.amazon_by_account.remove(account_id);
         self.amazon_wanted.retain(|wanted| wanted != account_id);
-        self.amazon = flatten(&self.amazon_wanted, &self.amazon_by_account);
+        self.amazon = one_copy_each(&self.amazon_wanted, &self.amazon_by_account);
         self.games = merge(
             &self.by_account,
             &self.wanted,
@@ -99,7 +97,7 @@ impl GogLibrary {
         if let Some(entry) = account_games.iter_mut().find(|entry| entry.game.id == product_id) {
             entry.game.install_state = super::local_install_state(account_id, product_id);
         }
-        self.amazon = flatten(&self.amazon_wanted, &self.amazon_by_account);
+        self.amazon = one_copy_each(&self.amazon_wanted, &self.amazon_by_account);
         true
     }
 
@@ -111,7 +109,7 @@ impl GogLibrary {
                 entry.game.install_state = super::local_install_state_in(library.as_ref(), account_id, &entry.game.id);
             }
         }
-        self.amazon = flatten(&self.amazon_wanted, &self.amazon_by_account);
+        self.amazon = one_copy_each(&self.amazon_wanted, &self.amazon_by_account);
     }
 
     fn amazon_listed(&mut self, account_id: &str, cycle: Cycle, cx: &mut Context<Self>) -> bool {
@@ -122,7 +120,7 @@ impl GogLibrary {
             Cycle::Listed(listed) => *account_games = listed,
             Cycle::SessionClosed | Cycle::Failed => return true,
         }
-        self.amazon = flatten(&self.amazon_wanted, &self.amazon_by_account);
+        self.amazon = one_copy_each(&self.amazon_wanted, &self.amazon_by_account);
         self.games = merge(
             &self.by_account,
             &self.wanted,
@@ -135,18 +133,6 @@ impl GogLibrary {
         cx.notify();
         true
     }
-}
-
-/// Every account's games in account order, keeping the first copy of a product two accounts own.
-fn flatten(order: &[String], by_account: &std::collections::HashMap<String, Vec<LibraryEntry>>) -> Vec<LibraryEntry> {
-    let mut seen = HashSet::new();
-    order
-        .iter()
-        .filter_map(|account_id| by_account.get(account_id))
-        .flatten()
-        .filter(|entry| seen.insert(entry.game.id.clone()))
-        .cloned()
-        .collect()
 }
 
 async fn watch_amazon(account_id: String, this: WeakEntity<GogLibrary>, cx: &mut AsyncApp) {

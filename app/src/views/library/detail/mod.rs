@@ -75,7 +75,7 @@ impl Loaded {
             organisation: background.organisation,
             playtime_generation: background.playtime_generation,
             install_state: game.install_state.clone(),
-            is_favorite: data::is_favorite(&game.account_id, game.storefront, &game.id),
+            is_favorite: is_favorite(profile_id, &game.id),
             playtime: data::load_playtime(&game.account_id, game.storefront, &game.id),
             collections: member_of(profile_id, &game.id),
             mods_off: mods_switched_off(game, launch.as_ref()),
@@ -94,7 +94,7 @@ impl Loaded {
         if self.organisation != background.organisation || self.profile_id.as_deref() != profile_id {
             self.organisation = background.organisation;
             self.profile_id = profile_id.map(str::to_owned);
-            self.is_favorite = data::is_favorite(&game.account_id, game.storefront, &game.id);
+            self.is_favorite = is_favorite(profile_id, &game.id);
             self.collections = member_of(profile_id, &game.id);
         }
         if self.playtime_generation != background.playtime_generation {
@@ -111,6 +111,10 @@ impl Loaded {
         self.mods_off = mods_switched_off(game, self.launch.as_ref());
         true
     }
+}
+
+fn is_favorite(profile_id: Option<&str>, product_id: &str) -> bool {
+    profile_id.is_some_and(|profile_id| data::favorite_ids_in_profile(profile_id).contains(product_id))
 }
 
 fn needs_epic_online(game: &Game) -> bool {
@@ -300,11 +304,11 @@ impl Render for DetailView {
         let installable = entry.installable;
         let is_mod = entry.is_mod;
         let achievement_source = data::achievement_source(entry);
-        let dlcs: Vec<(String, String)> = dlcs_of(games, &game.id).collect();
+        let dlcs: Vec<(String, String)> = dlcs_of(games, &game.account_id, &game.id).collect();
         let epic_dlcs: Vec<epic_dlc::Dlc> = if game.storefront == Storefront::EpicGames {
             games
                 .iter()
-                .filter(|entry| entry.parent_id.as_deref() == Some(game.id.as_str()))
+                .filter(|entry| is_dlc_of(entry, &game.account_id, &game.id))
                 .map(|entry| epic_dlc::Dlc {
                     id: entry.game.id.clone(),
                     title: entry.game.title.clone(),
@@ -355,7 +359,15 @@ impl Render for DetailView {
         let launch = loaded.launch.clone();
         let needs_epic_online = loaded.needs_epic_online;
 
-        let hero = hero(&game, (unlocked, total), playtime, is_fav, is_mod, cx);
+        let hero = hero(
+            &game,
+            loaded.profile_id.clone(),
+            (unlocked, total),
+            playtime,
+            is_fav,
+            is_mod,
+            cx,
+        );
         let bar = BarState {
             launch,
             running,
@@ -464,15 +476,21 @@ impl Render for DetailView {
     }
 }
 
-/// Every DLC of `product_id`, as `(product id, title)`. All of them ride
+/// Another account's DLC is left out, since `account_id` can't download what it doesn't own.
+fn is_dlc_of(entry: &LibraryEntry, account_id: &str, product_id: &str) -> bool {
+    entry.parent_id.as_deref() == Some(product_id) && entry.game.account_id == account_id
+}
+
+/// Every DLC of `product_id` that `account_id` owns, as `(product id, title)`. All of them ride
 /// along with the game, the way Steam installs them.
 pub(super) fn dlcs_of<'games>(
     games: &'games [LibraryEntry],
+    account_id: &'games str,
     product_id: &'games str,
 ) -> impl Iterator<Item = (String, String)> + 'games {
     games
         .iter()
-        .filter(move |entry| entry.parent_id.as_deref() == Some(product_id))
+        .filter(move |entry| is_dlc_of(entry, account_id, product_id))
         .map(|entry| (entry.game.id.clone(), entry.game.title.clone()))
 }
 

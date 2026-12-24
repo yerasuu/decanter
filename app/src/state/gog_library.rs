@@ -573,13 +573,45 @@ async fn watch_mods(this: WeakEntity<GogLibrary>, cx: &mut AsyncApp) {
     }
 }
 
-/// Concatenates every account's games into one list, keeping the first
-/// copy of a product a given account owns — two accounts with the same
-/// game would otherwise show it twice. `order` decides which account's
-/// copy wins a duplicate (oldest account first, the order
-/// `decanter_core::Db::accounts_in_profile` returns). Amazon games follow
-/// the GOG ones, then Epic's, each already deduped, and external games go
-/// last; they never duplicate anything, and are never GOG mods.
+/// One store's accounts' games in one list, each product once, where its first copy stands. `order`
+/// is oldest account first, as `decanter_core::Db::accounts_in_profile` returns it.
+///
+/// The copy kept is the first installed one, else the first: the rest of the app acts on the
+/// account of the entry it finds by product id, so an installed game has to be there under the
+/// account that has it. A DLC follows its game's account when that account owns it, because it
+/// installs into that account's copy.
+fn one_copy_each(order: &[String], by_account: &HashMap<String, Vec<LibraryEntry>>) -> Vec<LibraryEntry> {
+    let entries = || {
+        order
+            .iter()
+            .filter_map(|account_id| by_account.get(account_id))
+            .flatten()
+    };
+    let is_installed = |entry: &LibraryEntry| entry.game.install_state.as_ref().is_some_and(|state| state.installed);
+    let mut kept: HashMap<&str, &LibraryEntry> = HashMap::new();
+    for entry in entries() {
+        kept.entry(&entry.game.id)
+            .and_modify(|copy| {
+                if is_installed(entry) && !is_installed(copy) {
+                    *copy = entry;
+                }
+            })
+            .or_insert(entry);
+    }
+    for dlc in entries() {
+        let game = dlc.parent_id.as_deref().and_then(|parent_id| kept.get(parent_id));
+        if game.is_some_and(|game| game.game.account_id == dlc.game.account_id) {
+            kept.insert(&dlc.game.id, dlc);
+        }
+    }
+    entries()
+        .filter_map(|entry| kept.remove(entry.game.id.as_str()))
+        .cloned()
+        .collect()
+}
+
+/// The GOG accounts' games ([`one_copy_each`]), then the Amazon ones, then Epic's, each already
+/// deduped, and external games last; they never duplicate anything, and are never GOG mods.
 fn merge(
     by_account: &HashMap<String, Vec<LibraryEntry>>,
     order: &[String],
@@ -588,20 +620,9 @@ fn merge(
     external: &[LibraryEntry],
     mod_ids: &HashSet<String>,
 ) -> Vec<LibraryEntry> {
-    let mut seen = std::collections::HashSet::new();
-    let mut merged = Vec::new();
-    for account_id in order {
-        let Some(account_games) = by_account.get(account_id) else {
-            continue;
-        };
-        for entry in account_games {
-            if seen.insert((entry.game.storefront, entry.game.id.clone())) {
-                merged.push(LibraryEntry {
-                    is_mod: mod_ids.contains(&entry.game.id),
-                    ..entry.clone()
-                });
-            }
-        }
+    let mut merged = one_copy_each(order, by_account);
+    for entry in &mut merged {
+        entry.is_mod = mod_ids.contains(&entry.game.id);
     }
     merged.extend_from_slice(amazon);
     merged.extend_from_slice(epic);
@@ -985,4 +1006,83 @@ fn changed_since(before: &[LibraryEntry], after: &[LibraryEntry]) -> Vec<Library
         .filter(|entry| before.get(entry.game.id.as_str()) != Some(entry))
         .cloned()
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn entry(account_id: &str, id: &str, parent_id: Option<&str>, installed: bool) -> LibraryEntry {
+        LibraryEntry {
+            game: Game {
+                id: id.to_owned(),
+                account_id: account_id.to_owned(),
+                install_state: installed.then(|| InstallState {
+                    installed: true,
+                    ..Default::default()
+                }),
+                ..Default::default()
+            },
+            kind: decanter_gog::GameKind::Game,
+            purchased_at: None,
+            library_rank: None,
+            installable: true,
+            parent_id: parent_id.map(str::to_owned),
+            is_mod: false,
+        }
+    }
+
+    fn shown(accounts: [Vec<LibraryEntry>; 2]) -> Vec<(String, String)> {
+        let order = ["first".to_owned(), "second".to_owned()];
+        let by_account = order.iter().cloned().zip(accounts).collect();
+        merge(&by_account, &order, &[], &[], &[], &HashSet::new())
+            .into_iter()
+            .map(|entry| (entry.game.id, entry.game.account_id))
+            .collect()
+    }
+
+    fn pairs(expected: &[(&str, &str)]) -> Vec<(String, String)> {
+        expected
+            .iter()
+            .map(|(id, account_id)| ((*id).to_owned(), (*account_id).to_owned()))
+            .collect()
+    }
+
+    #[test]
+    fn the_installed_copy_of_a_game_is_the_one_shown() {
+        let both = |first, second| {
+            shown([
+                vec![
+                    entry("first", "game", None, first),
+                    entry("first", "other", None, false),
+                ],
+                vec![entry("second", "game", None, second)],
+            ])
+        };
+        let first = pairs(&[("game", "first"), ("other", "first")]);
+        assert_eq!(both(false, true), pairs(&[("game", "second"), ("other", "first")]));
+        assert_eq!(both(true, true), first);
+        assert_eq!(both(true, false), first);
+        assert_eq!(both(false, false), first);
+    }
+
+    #[test]
+    fn a_dlc_is_shown_from_the_account_of_its_game() {
+        let copies = |account_id: &str, installed, own_dlc: &str| {
+            vec![
+                entry(account_id, "dlc", Some("game"), false),
+                entry(account_id, own_dlc, Some("game"), false),
+                entry(account_id, "game", None, installed),
+            ]
+        };
+        assert_eq!(
+            shown([copies("first", false, "one"), copies("second", true, "two")]),
+            pairs(&[
+                ("dlc", "second"),
+                ("one", "first"),
+                ("game", "second"),
+                ("two", "second")
+            ])
+        );
+    }
 }

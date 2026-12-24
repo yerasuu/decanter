@@ -13,7 +13,7 @@ use decanter_epic::{AssetList, CatalogRegion, EpicGame, Library, Listing};
 use decanter_gog::{GameKind, LibraryEntry};
 use gpui::{AsyncApp, Context, WeakEntity};
 
-use super::{GogLibrary, REFRESH_INTERVAL, merge};
+use super::{GogLibrary, REFRESH_INTERVAL, merge, one_copy_each};
 use crate::state::cache::load_cached_games;
 
 /// Where an Epic account's listing stands.
@@ -102,7 +102,7 @@ impl GogLibrary {
             self.epic_tasks.insert(account_id.clone(), task);
         }
         self.epic_wanted = wanted;
-        self.epic = flatten(&self.epic_wanted, &self.epic_by_account);
+        self.epic = one_copy_each(&self.epic_wanted, &self.epic_by_account);
     }
 
     /// Lists the account again now: after a new login, or when the user asks from Settings.
@@ -117,7 +117,7 @@ impl GogLibrary {
         self.epic_by_account.remove(account_id);
         self.epic_status.remove(account_id);
         self.epic_wanted.retain(|wanted| wanted != account_id);
-        self.epic = flatten(&self.epic_wanted, &self.epic_by_account);
+        self.epic = one_copy_each(&self.epic_wanted, &self.epic_by_account);
         self.remerge(cx);
     }
 
@@ -130,7 +130,7 @@ impl GogLibrary {
         if let Some(entry) = account_games.iter_mut().find(|entry| entry.game.id == product_id) {
             entry.game.install_state = super::local_install_state(account_id, product_id);
         }
-        self.epic = flatten(&self.epic_wanted, &self.epic_by_account);
+        self.epic = one_copy_each(&self.epic_wanted, &self.epic_by_account);
         true
     }
 
@@ -142,7 +142,7 @@ impl GogLibrary {
                 entry.game.install_state = super::local_install_state_in(library.as_ref(), account_id, &entry.game.id);
             }
         }
-        self.epic = flatten(&self.epic_wanted, &self.epic_by_account);
+        self.epic = one_copy_each(&self.epic_wanted, &self.epic_by_account);
     }
 
     pub fn epic_status(&self, account_id: &str) -> Option<EpicStatus> {
@@ -187,7 +187,7 @@ impl GogLibrary {
             Update::SessionClosed => status.phase = EpicPhase::SessionClosed,
             Update::Failed => status.phase = EpicPhase::Failed,
         }
-        self.epic = flatten(&self.epic_wanted, &self.epic_by_account);
+        self.epic = one_copy_each(&self.epic_wanted, &self.epic_by_account);
         self.remerge(cx);
         true
     }
@@ -216,18 +216,6 @@ fn last_sync(account_id: &str) -> Option<i64> {
         .inspect_err(|err| tracing::warn!(account_id, %err, "could not read the last epic listing time"))
         .ok()
         .flatten()
-}
-
-/// Every account's games in account order, keeping the first copy of a title two accounts own.
-fn flatten(order: &[String], by_account: &HashMap<String, Vec<LibraryEntry>>) -> Vec<LibraryEntry> {
-    let mut seen = HashSet::new();
-    order
-        .iter()
-        .filter_map(|account_id| by_account.get(account_id))
-        .flatten()
-        .filter(|entry| seen.insert(entry.game.id.clone()))
-        .cloned()
-        .collect()
 }
 
 async fn watch_epic(account_id: String, this: WeakEntity<GogLibrary>, cx: &mut AsyncApp) {

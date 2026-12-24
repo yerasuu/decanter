@@ -257,16 +257,12 @@ pub(super) fn move_collection(profile_id: &str, collection_id: &str, delta: i64)
     }
 }
 
-pub(super) fn hidden_ids(account_id: &str, storefront: Storefront) -> std::collections::HashSet<String> {
-    Db::open_active()
-        .and_then(|db| db.hidden_ids(account_id, storefront))
-        .inspect_err(|err| tracing::warn!(account_id, error = %err, "failed to read hidden ids"))
-        .unwrap_or_default()
-}
-
 pub(super) fn set_hidden(profile_id: &str, account_id: &str, storefront: Storefront, product_id: &str, hidden: bool) {
     if let Ok(db) = Db::open_active() {
-        match store_hidden(&db, profile_id, account_id, storefront, product_id, hidden) {
+        let stored = marked_accounts(&owners(profile_id), account_id, storefront, hidden)
+            .into_iter()
+            .try_for_each(|account_id| store_hidden(&db, profile_id, account_id, storefront, product_id, hidden));
+        match stored {
             Ok(()) => tracing::info!(account_id, product_id, hidden, "game hidden state changed"),
             Err(err) => tracing::warn!(account_id, product_id, hidden, error = %err, "failed to set hidden state"),
         }
@@ -374,18 +370,33 @@ pub(super) fn set_collection_member(collection_id: &str, storefront: Storefront,
     }
 }
 
-pub(super) fn is_favorite(account_id: &str, storefront: Storefront, product_id: &str) -> bool {
-    Db::open_active()
-        .and_then(|db| db.is_favorite(account_id, storefront, product_id))
-        .inspect_err(
-            |err| tracing::warn!(account_id, product_id, error = %err, "failed to read favorite state, defaulting to not favorited"),
-        )
-        .unwrap_or(false)
+/// The accounts a mark on `account_id`'s copy is written to. The profile shows a mark any of them
+/// has, and which copy it shows changes with what is installed, so taking one off takes it off all.
+fn marked_accounts<'ids>(
+    owners: &'ids [(String, Storefront)],
+    account_id: &'ids str,
+    storefront: Storefront,
+    is_marked: bool,
+) -> Vec<&'ids str> {
+    let others = owners
+        .iter()
+        .filter(|(id, store)| !is_marked && *store == storefront && id != account_id)
+        .map(|(id, _)| id.as_str());
+    std::iter::once(account_id).chain(others).collect()
 }
 
-pub(super) fn set_favorite(account_id: &str, storefront: Storefront, product_id: &str, favorite: bool) {
+pub(super) fn set_favorite(
+    profile_id: &str,
+    account_id: &str,
+    storefront: Storefront,
+    product_id: &str,
+    favorite: bool,
+) {
     if let Ok(db) = Db::open_active() {
-        match db.set_favorite(account_id, storefront, product_id, favorite) {
+        let stored = marked_accounts(&owners(profile_id), account_id, storefront, favorite)
+            .into_iter()
+            .try_for_each(|account_id| db.set_favorite(account_id, storefront, product_id, favorite));
+        match stored {
             Ok(()) => tracing::info!(account_id, product_id, favorite, "favorite toggled"),
             Err(err) => tracing::warn!(account_id, product_id, favorite, error = %err, "failed to toggle favorite"),
         }
@@ -568,8 +579,8 @@ fn hidden_folder_of(
 /// account, for sorting and filtering the sidebar — the per-game reads
 /// below would mean hundreds of round trips on every keystroke.
 ///
-/// When two accounts own the same product, whichever is first in
-/// `owners`'s order wins that product's stats — the same account
+/// When two accounts own the same product, the first in `owners`'s order that has it installed
+/// wins that product's stats, else the first — the same account
 /// `gog_library`'s merge already picked to represent it on screen, so the
 /// numbers shown next to a game always describe the copy actually
 /// displayed rather than a blend of two.
@@ -580,38 +591,51 @@ pub(super) fn library_stats(profile_id: &str) -> LibraryStats {
         return LibraryStats::default();
     };
     let mut stats = LibraryStats::default();
+    let mut installed_later = std::collections::HashSet::new();
     for (account_id, storefront) in owners(profile_id).iter().rev() {
         let storefront = *storefront;
         // Reversed: later inserts overwrite earlier ones in a HashMap, so
         // running oldest-account-last makes the *first* account's entry
-        // the one left standing for a product both have.
+        // the one left standing for a product both have, unless only a
+        // later one has it installed.
+        let installed = crate::core::installed(account_id);
+        let is_shown = |id: &str| installed.contains_key(id) || !installed_later.contains(id);
         stats.playtime.extend(
             db.all_playtime(account_id, storefront)
                 .inspect_err(|err| tracing::warn!(account_id, error = %err, "failed to read playtime stats"))
-                .unwrap_or_default(),
+                .unwrap_or_default()
+                .into_iter()
+                .filter(|(id, _)| is_shown(id)),
         );
         stats.achievements.extend(
             db.all_achievement_counts(account_id, storefront)
                 .inspect_err(|err| tracing::warn!(account_id, error = %err, "failed to read achievement count stats"))
-                .unwrap_or_default(),
+                .unwrap_or_default()
+                .into_iter()
+                .filter(|(id, _)| is_shown(id)),
         );
         stats.added.extend(
             db.all_first_seen(account_id, storefront)
                 .inspect_err(|err| tracing::warn!(account_id, error = %err, "failed to read first-seen stats"))
-                .unwrap_or_default(),
+                .unwrap_or_default()
+                .into_iter()
+                .filter(|(id, _)| is_shown(id)),
         );
         stats.added_rank.extend(
             db.all_library_ranks(account_id, storefront)
                 .inspect_err(|err| tracing::warn!(account_id, error = %err, "failed to read library rank stats"))
-                .unwrap_or_default(),
+                .unwrap_or_default()
+                .into_iter()
+                .filter(|(id, _)| is_shown(id)),
         );
         // From the appmanifests, not the database: what's installed lives
         // on disk now.
         stats.sizes.extend(
-            crate::core::installed(account_id)
-                .into_iter()
-                .filter_map(|(game_id, installed)| Some((game_id, installed.size_on_disk?))),
+            installed
+                .iter()
+                .filter_map(|(game_id, installed)| Some((game_id.clone(), installed.size_on_disk?))),
         );
+        installed_later.extend(installed.into_keys());
     }
     stats
 }
@@ -692,5 +716,22 @@ pub(super) fn add_playtime(account_id: &str, storefront: Storefront, product_id:
             seconds,
             "failed to open db, playtime not recorded"
         );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn taking_a_mark_off_reaches_every_account_of_the_store() {
+        let owners = [
+            ("a", Storefront::Gog),
+            ("b", Storefront::Gog),
+            ("c", Storefront::EpicGames),
+        ]
+        .map(|(id, storefront)| (id.to_owned(), storefront));
+        assert_eq!(marked_accounts(&owners, "b", Storefront::Gog, true), ["b"]);
+        assert_eq!(marked_accounts(&owners, "b", Storefront::Gog, false), ["b", "a"]);
     }
 }

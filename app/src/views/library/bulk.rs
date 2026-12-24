@@ -159,7 +159,7 @@ fn targets(product_ids: &[String], cx: &App) -> Vec<Target> {
             account_id: entry.game.account_id.clone(),
             product_id: entry.game.id.clone(),
             title: entry.game.title.clone(),
-            dlcs: dlcs_of(games, &entry.game.id).collect(),
+            dlcs: dlcs_of(games, &entry.game.account_id, &entry.game.id).collect(),
             has_epic_dlc: entry.game.storefront == Storefront::EpicGames
                 && crate::core::installed_game(&entry.game.account_id, &entry.game.id)
                     .is_some_and(|installed| !installed.dlcs.is_empty()),

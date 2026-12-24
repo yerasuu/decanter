@@ -9,6 +9,7 @@ use crate::widgets::{ButtonKind, button, hero_stat, tooltip};
 
 pub(super) fn hero(
     game: &Game,
+    profile_id: Option<String>,
     (unlocked, total): (usize, usize),
     playtime: Playtime,
     is_fav: bool,
@@ -77,7 +78,7 @@ pub(super) fn hero(
                                 .text_color(rgb(theme::TEXT_BRIGHT))
                                 .child(game.title.to_uppercase()),
                         )
-                        .child(favorite_button(game, is_fav, cx)),
+                        .child(favorite_button(game, profile_id, is_fav, cx)),
                 ),
         )
 }
@@ -125,7 +126,7 @@ fn hero_backdrop(game: &Game) -> Div {
     }
 }
 
-fn favorite_button(game: &Game, is_fav: bool, cx: &Context<DetailView>) -> Stateful<Div> {
+fn favorite_button(game: &Game, profile_id: Option<String>, is_fav: bool, cx: &Context<DetailView>) -> Stateful<Div> {
     let account_id = game.account_id.clone();
     let storefront = game.storefront;
     let product_id = game.id.clone();
@@ -141,7 +142,10 @@ fn favorite_button(game: &Game, is_fav: bool, cx: &Context<DetailView>) -> State
             t!("library.detail.favorite.add")
         }))
         .on_click(cx.listener(move |_, _, _, cx| {
-            data::set_favorite(&account_id, storefront, &product_id, !is_fav);
+            let Some(profile_id) = profile_id.as_deref() else {
+                return;
+            };
+            data::set_favorite(profile_id, &account_id, storefront, &product_id, !is_fav);
             // The sidebar and cover browser both have a FAVORITOS shelf;
             // without this they'd keep showing the pre-toggle grouping. It
             // also re-reads the star here, since this pane caches it.
