@@ -898,14 +898,11 @@ pub async fn uninstall(library: &Library, account_id: &str, product_id: &str) ->
     // this is about to delete, leaving an untracked half-install behind.
     cancel(account_id, product_id).await;
 
-    let Some(game) = crate::achv_try!(
-        library
-            .remove_manifest(account_id, Storefront::Gog, product_id)
-            .context("removing the appmanifest")
-    ) else {
+    let Some(game) = library.read_manifest(account_id, Storefront::Gog, product_id) else {
         return Ok(());
     };
 
+    // The prefix goes first: should it fail, the manifest stays and the game can be removed again.
     if let Some(compatdata) = library.compatdata(account_id, product_id) {
         crate::achv_try!(
             remove_dir(&compatdata)
@@ -913,6 +910,11 @@ pub async fn uninstall(library: &Library, account_id: &str, product_id: &str) ->
                 .inspect_err(|err| tracing::error!(product_id, error = %err, "removing the compatdata prefix failed"))
         );
     }
+    crate::achv_try!(
+        library
+            .remove_manifest(account_id, Storefront::Gog, product_id)
+            .context("removing the appmanifest")
+    );
 
     // Checked after the manifest is gone, so this profile's own record
     // doesn't count as another owner.
@@ -1026,4 +1028,32 @@ async fn remove_dir(path: &std::path::Path) -> anyhow::Result<()> {
             _ => Err(err),
         })
         .with_context(|| format!("removing {}", path.display()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn a_prefix_that_cannot_be_removed_keeps_the_manifest() -> anyhow::Result<()> {
+        let root = std::env::temp_dir().join(format!("decanter-uninstall-{}", std::process::id()));
+        let library = Library::new(&root);
+        let manifest = library.manifest_path("1", Storefront::Gog, "2").context("ids")?;
+        let prefix = library.compatdata("1", "2").context("ids")?;
+        std::fs::create_dir_all(prefix.parent().context("parent")?)?;
+        // A file where the folder should be: removing it as a folder fails.
+        std::fs::write(&prefix, b"")?;
+        std::fs::create_dir_all(manifest.parent().context("parent")?)?;
+        std::fs::write(
+            &manifest,
+            r#""AppState" { "storefront" "STOREFRONT_GOG" "accountid" "1" "gameid" "2" "installdir" "Game" }"#,
+        )?;
+
+        let failed = uninstall(&library, "1", "2").await.is_err();
+        let kept = library.read_manifest("1", Storefront::Gog, "2").is_some();
+        std::fs::remove_dir_all(&root)?;
+
+        assert!(failed && kept);
+        Ok(())
+    }
 }
