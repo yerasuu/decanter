@@ -373,13 +373,25 @@ Under the library root that holds the install (`<root>/common/<InstallDir>`):
   its next change; a decanter older than that refuses a schema 2 file. `active = false` (the *Mods activos* switch
   off) and `enable_on_install = false` (*Activar al instalar* unticked) are written only when off, so a file without
   them reads as on and the schema stays 2.
-- The play tree is real folders and one relative symbolic link per file, to the install's file or the winning
+- The play tree is real folders (but for the save folder, below) and one relative symbolic link per file, to the install's file or the winning
   mod's (`../../…/common/<InstallDir>/…`, `../../<mod uuid>/files/…`), so moving the library keeps it valid. On a
   Windows host the links are hard links, since a symbolic link needs a privilege there.
 - Anything the game writes in its folder (configs, saves next to the executable) lands in the play tree as a real
-  file and is never replaced. A cloud save folder inside the install is read from the play tree instead, at a
-  launch and by *Sincronizar ahora* in Propiedades alike. Saves synced there are never taken as deleted when the folder
-  of the install is synced later (`Base::read` in `crates/gog/src/cloud_saves.rs`).
+  file and is never replaced.
+- The save folder is the exception (`crates/mods/src/saves/`): when it is known (the folder of *Guardado en la nube*
+  for GOG, the catalog's for Epic) and inside the install, the play tree links the whole folder to the install's, so
+  saves created, replaced or deleted with mods on are the same without them, and accounts that share an install share
+  them as they do without mods. `play/<account>.toml` records it as `saves`. The link is a relative symbolic one, on
+  Windows a junction, which needs no privilege.
+  - Saves an older play tree holds move into the install the first time; one that differs from the install's leaves
+    both folders as they are, and the game on the play tree's, until the Mods tab is told which to keep. The others go
+    to `<root>/decanter/kept-saves/<store>/<game id>/<account>-<unix time>/`, which nothing deletes.
+  - Files of mods that go in the save folder are left out, and the Mods tab lists them.
+  - Not linked: the install itself or the folder of the game's program (saves loose beside it), a folder the install
+    has twice differing only in case, and one no link can be made for. Those saves stay in the play tree, where the cloud
+    saves sync reads them, at a launch and by *Sincronizar ahora* alike; the run's log says why (`saves`). Saves synced
+    there are never taken as deleted when the install's folder is synced later (`Base::read` in
+    `crates/gog/src/cloud_saves.rs`).
 - The game starts from the play tree once an account has turned a mod on, and keeps starting from it with every mod
   off, since it may hold the game's files. With no mod ever on there is no play tree and nothing changes.
 - Verify, repair and update read and write only `common/<InstallDir>`: a mod never writes into the install. This holds

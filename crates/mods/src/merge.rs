@@ -61,11 +61,7 @@ pub(crate) fn merge_over(
     let install = walk_install(&game.install)?;
     for path in install.into_iter().filter(|path| !added.contains(&path.folded())) {
         record_dirs(&path, &mut dirs);
-        let target = relative_target(
-            &path,
-            UP_TO_GAME_DIR + UP_TO_ROOT,
-            &format!("common/{}/{path}", game.install_name),
-        );
+        let target = install_target(game, &path);
         let source = path.under(&game.install);
         match files.entry(path.folded()) {
             // Wine opens one of two names differing only in case, whichever it finds first; the play
@@ -164,6 +160,15 @@ fn push_component(path: &mut String, name: &str) {
         path.push('/');
     }
     path.push_str(name);
+}
+
+/// The install's `path` as a link at the same place of the play tree holds it.
+pub(crate) fn install_target(game: &GameMods, path: &ModPath) -> String {
+    relative_target(
+        path,
+        UP_TO_GAME_DIR + UP_TO_ROOT,
+        &format!("common/{}/{path}", game.install_name),
+    )
 }
 
 /// `rest` as seen from the folder of the link at `path` in the play tree, climbing `up` folders

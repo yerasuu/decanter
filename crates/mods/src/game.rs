@@ -14,6 +14,7 @@ use crate::merge::{Owner, merge};
 use crate::order::{self, OrderChange, Slot};
 use crate::path::{ModId, ModPath, id_component};
 use crate::progress::Progress;
+use crate::saves::Installed;
 use crate::set::ModSet;
 use crate::tree::{self, Prepared};
 use crate::{Error, Result, import};
@@ -648,7 +649,7 @@ impl GameMods {
     }
 
     /// The enabled mods of `account`, in load order; a removed one is skipped, a broken one fails.
-    fn enabled_manifests(&self, account: &str) -> Result<Vec<ModManifest>> {
+    pub(crate) fn enabled_manifests(&self, account: &str) -> Result<Vec<ModManifest>> {
         self.manifests(ModSet::read(&self.set_path(account)?)?.enabled())
     }
 
@@ -722,11 +723,13 @@ impl GameMods {
     /// from; `None` while the account has never enabled a mod, so the game starts from its install
     /// as it always did. With the account's mods switched off ([`Self::set_active`]) the tree is
     /// reconciled to the install alone rather than left, so that what the game wrote there stays
-    /// where it reads it. Must not run while the game runs: links it replaces may be open.
+    /// where it reads it. The save folder `installed` names is linked to the install's, which first
+    /// takes in what only the play tree has ([`Prepared::saves`]). Must not run while the game runs:
+    /// links it replaces may be open.
     ///
     /// The game's files the enabled mods touch are first compared with what they were when the
-    /// mods were applied, once per `build_id` (the installed build); a mod an update changed a file
-    /// under is left out until [`Self::keep`] or it is disabled.
+    /// mods were applied, once per installed build; a mod an update changed a file under
+    /// is left out until [`Self::keep`] or it is disabled.
     ///
     /// # Errors
     ///
@@ -734,7 +737,7 @@ impl GameMods {
     /// outside it), or a link can't be placed; the launch then fails rather than starting the
     /// game without its mods.
     #[inline]
-    pub fn prepare(&self, account: &str, build_id: &str) -> Result<Option<Prepared>> {
+    pub fn prepare(&self, account: &str, installed: Installed<'_>) -> Result<Option<Prepared>> {
         if self.copies_into_install() {
             return Ok(None);
         }
@@ -749,7 +752,7 @@ impl GameMods {
         if mods.is_empty() && !play.exists() {
             return Ok(None);
         }
-        let set = self.checked_set(account, build_id, &mods)?;
+        let set = self.checked_set(account, installed.build_id, &mods)?;
         let left_out: Vec<(ModId, String)> = mods
             .iter()
             .filter(|manifest| set.attention.contains_key(&manifest.id))
@@ -765,7 +768,7 @@ impl GameMods {
                 "mods of the game switched off, the play tree holds the install alone"
             );
         }
-        let mut prepared = tree::reconcile(self, account, &mods)?;
+        let mut prepared = tree::reconcile(self, account, &mods, installed)?;
         prepared.left_out = left_out;
         prepared.is_active = is_active;
         Ok(Some(prepared))

@@ -182,6 +182,9 @@ pub struct Background {
     /// Installed Epic DLC whose last update check found a newer build, until it is installed again
     /// or uninstalled. Kept in memory: the check is a network call the detail pane must not make.
     pub outdated_epic_dlcs: HashSet<DownloadKey>,
+    /// Games whose saves exist in two versions, with and without mods, until the player chooses one in
+    /// the Mods tab; found by a launch or by that tab, since comparing them reads the disk.
+    pub differing_saves: HashSet<DownloadKey>,
     /// The download whose Cancelar was pressed and now waits for the user
     /// to confirm deleting what it downloaded (#1133). One at a time, and
     /// shared, so Descargas and the game's own page ask the same question.
@@ -207,6 +210,18 @@ impl Background {
             .iter()
             .find(|(key, _)| key.is(account_id, product_id))
             .map(|(_, download)| &download.status)
+    }
+
+    pub fn set_differing_saves(&mut self, account_id: &str, game_id: &str, differ: bool, cx: &mut Context<Self>) {
+        let key = DownloadKey::new(account_id, game_id);
+        let has_changed = if differ {
+            self.differing_saves.insert(key)
+        } else {
+            self.differing_saves.remove(&key)
+        };
+        if has_changed {
+            cx.notify();
+        }
     }
 
     /// The games other decanter processes play now. One that ended there wrote its playtime, so the

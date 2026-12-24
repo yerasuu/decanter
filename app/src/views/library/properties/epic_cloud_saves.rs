@@ -106,7 +106,9 @@ impl EpicCloudSavesTab {
             .and_then(|installed| installed.cloud_save_last_sync);
         let target = Rc::clone(&self.target);
         self.start(Busy::Checking, cx);
+        let installed = self.installed.clone();
         cx.spawn(async move |this, cx| {
+            bring_saves_in(&target.account_id, installed.as_ref()).await;
             let checked = match SaveTarget::new(&target.account_id, &target.product_id, &folder) {
                 Ok(save_target) => decanter_epic::check_saves(save_target, last_sync).await,
                 Err(err) => Err(err),
@@ -140,7 +142,9 @@ impl EpicCloudSavesTab {
             ?approval,
             "epic cloud saves transfer asked from the properties"
         );
+        let installed = self.installed.clone();
         cx.spawn(async move |this, cx| {
+            bring_saves_in(&target.account_id, installed.as_ref()).await;
             let moved = match SaveTarget::new(&target.account_id, &target.product_id, &folder) {
                 Ok(save_target) => match direction {
                     Direction::Download => decanter_epic::download_saves(save_target, last_sync, approval).await,
@@ -368,4 +372,14 @@ fn check_lines(check: &SaveCheck) -> impl IntoElement {
         .child(theme::muted(verdict))
         .child(theme::muted(remote))
         .child(theme::muted(local))
+}
+
+/// Epic's sync reads the install's save folder, so saves only the play tree of a modded game has go
+/// there first.
+async fn bring_saves_in(account_id: &str, installed: Option<&InstalledGame>) {
+    if let Some(game) = installed
+        && let Err(err) = crate::mods::saves_view(account_id, game).await
+    {
+        tracing::warn!(account_id, app_name = %game.game_id, %err, "the play tree's saves were not looked at before the epic cloud saves");
+    }
 }

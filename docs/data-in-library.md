@@ -29,6 +29,8 @@ implemented.
 - Third-party mods ([mods.md](mods.md)): `<root>/decanter/mods/<store>/<game>/`
   (`<store>` is `gog`, `amazon` or `epic`) under the root holding the
   install, with each mod's files, each account's set and its play tree;
+  saves set aside when the player chose between two versions are in
+  `<root>/decanter/kept-saves/<store>/<game>/`, which removing the mods leaves;
   a game's Thunderstore community is its `thunderstore.toml`, and the
   community list and listings are cached in `<root>/decanter/thunderstore/`;
   a game's mod.io game is its `modio.toml`, and the user's agreement to

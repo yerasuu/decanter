@@ -27,6 +27,7 @@ use crate::theme;
 use crate::views::ps::log::LogView;
 use crate::widgets::reveal::reveal;
 use crate::widgets::tabs;
+use crate::widgets::{ButtonKind, button};
 use hero::hero;
 use mods::ModsTab;
 use summary::summary_tab;
@@ -327,6 +328,10 @@ impl Render for DetailView {
         let confirming_cancel = download
             .as_ref()
             .is_some_and(|(key, _)| background.cancel_confirm.as_ref() == Some(key));
+        let has_differing_saves = background
+            .differing_saves
+            .iter()
+            .any(|key| key.is(&game.account_id, &game.id));
         let is_installed = game.install_state.as_ref().is_some_and(|install| install.installed);
         let mods_shown = is_installed && has_mods(&game);
         self.sync_log(&game, cx);
@@ -395,6 +400,24 @@ impl Render for DetailView {
         if is_installed {
             detail_tabs.push((DetailTab::Log, t!("library.detail.tabs.log")));
         }
+        let saves_line = (has_differing_saves && mods_shown && active != DetailTab::Mods).then(|| {
+            div()
+                .flex()
+                .flex_wrap()
+                .items_center()
+                .gap_3()
+                .mx(px(32.))
+                .mt(px(16.))
+                .child(theme::error(t!("mods.saves.attention")).flex_1().min_w_0())
+                .child(
+                    button("saves-choose", ButtonKind::Secondary, t!("mods.saves.open"), false).on_click(cx.listener(
+                        |this, _, _, cx| {
+                            this.local.tab = DetailTab::Mods;
+                            cx.notify();
+                        },
+                    )),
+                )
+        });
         let tab_row = tabs("detail-tabs", &detail_tabs, active, {
             let this = cx.entity().downgrade();
             move |tab, _, cx| {
@@ -432,6 +455,7 @@ impl Render for DetailView {
             .child(reveal(action_bar.id("detail-actions")))
             .children(epic_dlc_list)
             .children(collection_chips(collections))
+            .children(saves_line)
             .child(reveal(
                 div().id("detail-tabs-row").mx(px(32.)).mt(px(24.)).child(tab_row),
             ))

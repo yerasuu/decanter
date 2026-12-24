@@ -332,6 +332,10 @@ pub async fn start(
         }
         Err(Unready::Logged(_)) => return None,
     };
+    let differ = play.as_ref().is_some_and(crate::mods::Play::has_differing_saves);
+    background.update(cx, |background, cx| {
+        background.set_differing_saves(&account_id, &game.game_id, differ, cx);
+    });
     let saves_view = play.as_ref().and_then(|play| play.saves_view(&game));
     let saves_game = saves_view.as_ref().unwrap_or(&game);
     let linked_saves = saves_view

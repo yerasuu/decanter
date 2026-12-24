@@ -4,8 +4,9 @@
 //! A game's mods live beside its install, in `<root>/decanter/mods/<store>/<game id>/`: one folder
 //! per mod with its `mod.toml`, shared by every account that has the game, and per account the set
 //! it plays with (`profiles/<account>.toml`) and its play tree (`play/<account>/`), a mirror of the
-//! install made of real directories and one link per file. The game starts from the play tree, so
-//! verify, repair and update keep reading and writing only `common/<InstallDir>`.
+//! install made of real directories and one link per file, but for the game's save folder, a link to
+//! the install's (see the `saves` module). The game starts from the play tree, so verify, repair and
+//! update keep reading and writing only `common/<InstallDir>`.
 //!
 //! A Steam game is the exception (decision #1725): Steam starts it, so no play tree can stand in for
 //! its install. Its mods live in the decanter library that files its entry, in
@@ -80,6 +81,7 @@ mod merge;
 mod order;
 mod path;
 mod progress;
+mod saves;
 mod set;
 mod tree;
 
@@ -94,6 +96,7 @@ pub use manifest::{ModFile, ModManifest, ModOrigin};
 pub use order::{Constraint, DllChange, OrderChange, Slot, WinnerChange, constraints};
 pub use path::{ModId, ModPath};
 pub use progress::Progress;
+pub use saves::{Installed, KeepSaves, SaveFolder, SaveState, Unlinked};
 pub use tree::Prepared;
 
 /// The owner's cap (design, open question 8), since a texture pack can be larger than 20 gigabytes.

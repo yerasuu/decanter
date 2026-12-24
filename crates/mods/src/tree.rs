@@ -1,6 +1,7 @@
 //! The play tree: real folders mirroring the install, one link per file to the install's file or
 //! the winning mod's. `play/<account>.toml` records every link decanter placed, so reconciling
-//! replaces only those and never a file the game wrote (design, section 2).
+//! replaces only those and never a file the game wrote (design, section 2). The save folder is the
+//! one folder that is a link itself, to the install's ([`crate::saves`]).
 //!
 //! Links are relative symbolic links; on a Windows host, where a symbolic link needs a privilege,
 //! hard links on the same volume instead, told apart from the game's files by the size and time
@@ -18,6 +19,7 @@ use crate::game::GameMods;
 use crate::manifest::{FILES, ModManifest};
 use crate::merge::{Owner, Wanted, merge};
 use crate::path::{ModId, ModPath};
+use crate::saves::{self, Installed, SaveFolder};
 use crate::{Error, Result, files};
 
 const SCHEMA: u32 = 1;
@@ -39,17 +41,31 @@ pub struct Prepared {
     pub links: usize,
     /// Files the game wrote into the play tree, which stay as they are.
     pub written_by_game: usize,
+    pub saves: SaveFolder,
+    /// Files of the mods left out because they go in the linked save folder.
+    pub left_out_of_saves: Vec<ModPath>,
 }
 
 #[derive(Serialize, Deserialize)]
 struct RawRecord {
     schema: u32,
+    /// The save folder, when it is a link to the install's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    saves: Option<String>,
     #[serde(default)]
     links: BTreeMap<String, Placed>,
 }
 
+/// What decanter placed in a play tree.
+#[derive(Debug, Default)]
+pub(crate) struct Record {
+    /// Never anything under `saves`, which is the install.
+    pub(crate) links: BTreeMap<ModPath, Placed>,
+    pub(crate) saves: Option<ModPath>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-struct Placed {
+pub(crate) struct Placed {
     target: String,
     /// Hard links only: what the file was when linked.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -72,7 +88,12 @@ enum State {
     Foreign,
 }
 
-pub(crate) fn reconcile(game: &GameMods, account: &str, mods: &[ModManifest]) -> Result<Prepared> {
+pub(crate) fn reconcile(
+    game: &GameMods,
+    account: &str,
+    mods: &[ModManifest],
+    installed: Installed<'_>,
+) -> Result<Prepared> {
     let play = game.play_dir(account)?;
     fs::create_dir_all(&play).map_err(Error::io(&play))?;
     let play_metadata = play.symlink_metadata().map_err(Error::io(&play))?;
@@ -80,26 +101,38 @@ pub(crate) fn reconcile(game: &GameMods, account: &str, mods: &[ModManifest]) ->
         return Err(Error::Escapes(play));
     }
     let record_path = game.record_path(account)?;
-    let previous = read_record(&record_path)?;
-    let wanted = merge(game, mods)?;
+    let mut record = read_record(&record_path)?;
+    let folder = saves::settle(game, &play, &record_path, installed, &mut record)?;
+    let mut wanted = merge(game, mods)?;
+    let left_out_of_saves = record
+        .saves
+        .as_ref()
+        .map_or_else(Vec::new, |path| saves::set_apart(path, &mut wanted));
+    if !left_out_of_saves.is_empty() {
+        tracing::warn!(
+            account,
+            files = left_out_of_saves.len(),
+            "mod files left out, they go in the save folder, which is the install's"
+        );
+    }
     let mut placement = Placement::default();
-    if let Err(err) = placement.place(game, &play, mods, &previous, &wanted) {
+    if let Err(err) = placement.place(game, &play, mods, &record.links, &wanted) {
         // Recorded anyway, the previous record under what was placed, so that every link decanter
         // made stays known as its own at the next launch rather than taken for the game's files.
-        let mut known = previous;
-        known.extend(placement.placed);
-        write_record(&record_path, &known)?;
+        record.links.extend(placement.placed);
+        write_record(&record_path, &record)?;
         return Err(err);
     }
-    write_record(&record_path, &placement.placed)?;
     let Placement {
         placed,
         written_by_game,
     } = placement;
+    record.links = placed;
+    write_record(&record_path, &record)?;
     tracing::info!(
         account,
         root = %play.display(),
-        links = placed.len(),
+        links = record.links.len(),
         mods = mods.len(),
         written_by_game,
         "play tree reconciled"
@@ -113,8 +146,10 @@ pub(crate) fn reconcile(game: &GameMods, account: &str, mods: &[ModManifest]) ->
         dll_overrides: dll::effective(mods),
         left_out: Vec::new(),
         is_active: true,
-        links: placed.len(),
+        links: record.links.len(),
         written_by_game,
+        saves: folder,
+        left_out_of_saves,
     })
 }
 
@@ -217,7 +252,7 @@ fn state(link: &Path, record: Option<&Placed>, entry: &Wanted) -> Result<State> 
     }
 }
 
-fn is_placed(link: &Path, record: &Placed) -> Result<bool> {
+pub(crate) fn is_placed(link: &Path, record: &Placed) -> Result<bool> {
     match link.symlink_metadata() {
         Ok(metadata) => Ok(os::is_placed(link, &metadata, record)),
         Err(err) if matches!(err.kind(), io::ErrorKind::NotFound | io::ErrorKind::NotADirectory) => Ok(false),
@@ -326,9 +361,9 @@ mod os {
     }
 }
 
-fn read_record(path: &Path) -> Result<BTreeMap<ModPath, Placed>> {
+pub(crate) fn read_record(path: &Path) -> Result<Record> {
     let Some(raw) = files::read::<RawRecord>(path)? else {
-        return Ok(BTreeMap::new());
+        return Ok(Record::default());
     };
     if raw.schema != SCHEMA {
         return Err(Error::malformed(path, &"unknown schema"));
@@ -341,13 +376,19 @@ fn read_record(path: &Path) -> Result<BTreeMap<ModPath, Placed>> {
         let link = ModPath::parse(&text).map_err(|err| Error::malformed(path, &err))?;
         links.insert(link, placed);
     }
-    Ok(links)
+    let saves = raw
+        .saves
+        .map(|text| ModPath::parse(&text).map_err(|err| Error::malformed(path, &err)))
+        .transpose()?;
+    Ok(Record { links, saves })
 }
 
-fn write_record(path: &Path, links: &BTreeMap<ModPath, Placed>) -> Result<()> {
+pub(crate) fn write_record(path: &Path, record: &Record) -> Result<()> {
     let raw = RawRecord {
         schema: SCHEMA,
-        links: links
+        saves: record.saves.as_ref().map(ToString::to_string),
+        links: record
+            .links
             .iter()
             .map(|(link, placed)| (link.as_str().to_owned(), placed.clone()))
             .collect(),
@@ -385,7 +426,10 @@ pub(crate) fn written_by_game(game: &GameMods, account: &str) -> Result<Vec<ModP
             let Ok(path) = ModPath::parse(&relative) else {
                 continue;
             };
-            let placed = match record.get(&path) {
+            if file_type.is_symlink() && record.saves.as_ref() == Some(&path) {
+                continue;
+            }
+            let placed = match record.links.get(&path) {
                 Some(placed) => {
                     let metadata = entry.path().symlink_metadata().map_err(Error::io(&entry.path()))?;
                     os::is_placed(&entry.path(), &metadata, placed)

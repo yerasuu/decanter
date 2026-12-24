@@ -15,6 +15,7 @@ mod nexus;
 mod order;
 mod packs;
 mod replace;
+mod saves;
 mod search;
 mod steam;
 mod thunderstore;
@@ -24,7 +25,7 @@ use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 use decanter_core::Game;
-use decanter_mods::{EffectiveOverride, GameMods, ModConflicts, ModId, ModManifest, ModPath};
+use decanter_mods::{EffectiveOverride, GameMods, ModConflicts, ModId, ModManifest, ModPath, SaveState};
 use gpui::{Context, Div, ExternalPaths, SharedString, Window, div, prelude::*, px};
 use rust_i18n::t;
 
@@ -78,6 +79,7 @@ struct Loaded {
     rows: Vec<Row>,
     names: HashMap<ModId, String>,
     written_by_game: Vec<ModPath>,
+    saves: SaveState,
     slot_count: usize,
     /// What the enabled mods ask Wine for, the later one winning a DLL.
     dll: Vec<EffectiveOverride>,
@@ -207,7 +209,6 @@ impl ModsTab {
         let account_id = self.target.account_id.clone();
         let installed = crate::core::installed_game(&account_id, &self.target.product_id);
         self.mods = installed.as_ref().and_then(crate::mods::for_game);
-        let build_id = installed.map(|game| game.build_id).unwrap_or_default();
         self.running = crate::launch::is_running(&account_id, &self.target.product_id);
         let is_running = self.running;
         self.nexus_experimental = crate::nexus::is_experimental();
@@ -217,19 +218,26 @@ impl ModsTab {
             browser.discard();
         }
         self.follow_nexus_switch();
-        let Some(mods) = self.mods.clone() else {
+        let (Some(mods), Some(game)) = (self.mods.clone(), installed) else {
             return;
         };
         cx.spawn(async move |this, cx| {
+            let saves = crate::mods::save_state(&account_id, &game)
+                .await
+                .inspect_err(
+                    |err| tracing::warn!(game_id = %game.game_id, %err, "the game's saves could not be compared"),
+                )
+                .unwrap_or_default();
             let read = tokio::task::spawn_blocking(move || {
                 let applied = steam::apply(&mods, &account_id, is_running);
-                snapshot(&mods, &account_id, &build_id, applied)
+                snapshot(&mods, &account_id, &game.build_id, saves, applied)
             })
             .await;
             let _ = this.update(cx, |this, cx| {
                 match read {
                     Ok(Ok(loaded)) => {
                         this.enable_on_install.get_or_insert(loaded.enable_on_install);
+                        this.tell_differing_saves(!loaded.saves.differs.is_empty(), cx);
                         this.loaded = Some(loaded);
                     }
                     Ok(Err(err)) => {
@@ -581,6 +589,7 @@ fn snapshot(
     mods: &GameMods,
     account_id: &str,
     build_id: &str,
+    saves: SaveState,
     applied: Option<steam::Applied>,
 ) -> decanter_mods::Result<Loaded> {
     let all = mods.list()?;
@@ -631,6 +640,7 @@ fn snapshot(
         rows,
         names,
         written_by_game,
+        saves,
         slot_count: slots.len(),
         dll,
         is_active,
@@ -854,6 +864,7 @@ impl Render for ModsTab {
             .when(is_installed, |tab| {
                 tab.children(self.switch_panel(locked, cx))
                     .children(self.steam_panel(locked, cx))
+                    .children(self.saves_panel(locked, cx))
                     .child(mod_list)
             })
             .children(self.batch_panel(&self.target.title, cx))
