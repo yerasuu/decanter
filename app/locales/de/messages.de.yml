@@ -4,6 +4,7 @@ messages.errors.prefix: das Prefix des Spiels konnte nicht ermittelt werden
 messages.errors.user_folders: deine Windows-Benutzerordner wurden nicht gefunden
 messages.errors.no_prefix: dieses Spiel hat kein Prefix
 messages.errors.delete_prefix: 'Prefix wird gelöscht: %{error}'
+messages.errors.open_regedit: 'Registrierungs-Editor wird geöffnet: %{error}'
 messages.errors.db_open: 'Datenbank wird geöffnet: %{error}'
 messages.errors.no_library: es gibt noch keine Bibliothek
 messages.errors.library_unavailable: die Bibliothek unter %{path} ist nicht verfügbar

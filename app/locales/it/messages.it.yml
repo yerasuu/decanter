@@ -4,6 +4,7 @@ messages.errors.prefix: impossibile determinare il prefisso del gioco
 messages.errors.user_folders: impossibile trovare le cartelle utente di Windows
 messages.errors.no_prefix: questo gioco non ha un prefisso
 messages.errors.delete_prefix: "eliminazione del prefisso: %{error}"
+messages.errors.open_regedit: "apertura dell'editor del Registro di sistema: %{error}"
 messages.errors.db_open: "apertura del database: %{error}"
 messages.errors.no_library: non c'è ancora nessuna libreria
 messages.errors.library_unavailable: "la libreria in %{path} non è disponibile"

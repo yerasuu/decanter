@@ -4,6 +4,7 @@ messages.errors.prefix: não foi possível localizar o prefixo do jogo
 messages.errors.user_folders: não foi possível encontrar as pastas de usuário do Windows
 messages.errors.no_prefix: este jogo não tem prefixo
 messages.errors.delete_prefix: 'excluindo o prefixo: %{error}'
+messages.errors.open_regedit: 'abrindo o editor do Registro: %{error}'
 messages.errors.db_open: 'abrindo o banco de dados: %{error}'
 messages.errors.no_library: ainda não há uma biblioteca
 messages.errors.library_unavailable: a biblioteca em %{path} não está disponível

@@ -4,6 +4,7 @@ messages.errors.prefix: "ゲームのプレフィックスを解決できませ�
 messages.errors.user_folders: "Windows のユーザーフォルダーが見つかりませんでした"
 messages.errors.no_prefix: "このゲームにはプレフィックスがありません"
 messages.errors.delete_prefix: "プレフィックスを削除中: %{error}"
+messages.errors.open_regedit: "レジストリ エディターを開いています: %{error}"
 messages.errors.db_open: "データベースを開いています: %{error}"
 messages.errors.no_library: "ライブラリがまだありません"
 messages.errors.library_unavailable: "%{path} のライブラリを利用できません"
