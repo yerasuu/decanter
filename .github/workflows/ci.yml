@@ -307,4 +307,18 @@ jobs:
             python3 scripts/release-manifest "appdirs/appdir-$arch/AppDir" "$arch" "$GITHUB_REF_NAME" "manifest-$arch" "${prev_dir[@]}"
             cp -- "manifest-$arch"/* dist/
           done
-          gh release upload "$GITHUB_REF_NAME" --clobber dist/*
+          # Signatures are made by hand over what was uploaded, so a rerun replacing those files
+          # would break them: once one is there, only what is missing goes up.
+          published="$(gh release view "$GITHUB_REF_NAME" --json assets --jq '.assets[].name')"
+          if grep -q '\.minisig$' <<<"$published"; then
+            missing=()
+            for file in dist/*; do
+              grep -qxF -- "${file##*/}" <<<"$published" || missing+=("$file")
+            done
+            echo "::notice::$GITHUB_REF_NAME is signed, keeping its published files"
+            if ((${#missing[@]})); then
+              gh release upload "$GITHUB_REF_NAME" "${missing[@]}"
+            fi
+          else
+            gh release upload "$GITHUB_REF_NAME" --clobber dist/*
+          fi
