@@ -2,6 +2,9 @@
 //! signed CDN URL for every chunk — everything [`super::install_into`]
 //! needs before a single byte moves.
 
+use std::collections::HashSet;
+use std::path::{Path, PathBuf};
+
 use anyhow::Context;
 use decanter_core::{GameSystem, InstalledGame};
 use decanter_runtime::sanitize_relative_path;
@@ -348,34 +351,41 @@ pub(super) async fn resolve_depot_files(
     })
 }
 
-/// The builds a DLC and its game were installed from, which differ when the DLC was added to a game on
-/// an older build. `None` for one whose manifest recorded none, which reads as the branch's newest.
+/// The build each product in a game's folder was installed from, which differ when a DLC was added to a
+/// game on an older build. `None` for one whose manifest recorded none, which reads as the branch's
+/// newest.
 #[derive(Debug, PartialEq, Eq)]
 pub(super) struct InstalledBuilds<'game> {
-    pub(super) game: Option<&'game str>,
     pub(super) dlc: Option<&'game str>,
+    /// The game and its other DLC, by product id: what stays installed without the DLC.
+    pub(super) others: Vec<(&'game str, Option<&'game str>)>,
 }
 
 impl<'game> InstalledBuilds<'game> {
     /// `None` when `dlc_id` isn't installed in `game`.
     pub(super) fn of(game: &'game InstalledGame, dlc_id: &str) -> Option<Self> {
         let recorded = |build_id: &'game str| (!build_id.is_empty()).then_some(build_id);
-        game.dlcs.get(dlc_id).map(|dlc| Self {
-            game: recorded(&game.build_id),
-            dlc: recorded(&dlc.build_id),
+        let removed = game.dlcs.get(dlc_id)?;
+        let dlcs = game.dlcs.iter().filter(|(id, _)| *id != dlc_id);
+        Some(Self {
+            dlc: recorded(&removed.build_id),
+            others: std::iter::once((game.game_id.as_str(), recorded(&game.build_id)))
+                .chain(dlcs.map(|(id, dlc)| (id.as_str(), recorded(&dlc.build_id))))
+                .collect(),
         })
     }
 }
 
-/// The files a DLC installed that the base game does not also ship,
-/// relative to the install directory.
+/// The files a DLC installed that neither the base game nor another installed DLC also ships, relative
+/// to the install directory.
 ///
 /// The subtraction is the point. A DLC's files land mixed into the base
-/// game's directory, and the two depots can name the same path — a patched
+/// game's directory, and two products' depots can name the same path — a patched
 /// executable, a shared asset bundle. Deleting those would break the game
-/// the DLC was removed from, so only what is unique to the DLC goes.
+/// the DLC was removed from, so only what is unique to the DLC goes. One list that can't be read fails
+/// the whole call, since what that product shares is then unknown.
 ///
-/// Both lists come from the builds in `installed`, never from the branch's newest one, since a file
+/// Every list comes from the builds in `installed`, never from the branch's newest one, since a file
 /// only the installed build ships would be left behind and one that moved from the game to the DLC
 /// since would be taken from the game.
 pub(super) async fn dlc_only_files(
@@ -385,40 +395,63 @@ pub(super) async fn dlc_only_files(
     branch: Option<&str>,
     installed: InstalledBuilds<'_>,
     system: GameSystem,
-) -> anyhow::Result<Vec<std::path::PathBuf>> {
+) -> anyhow::Result<Vec<PathBuf>> {
     let http = crate::achv_try!(Sessionless::new().context("building the GOG HTTP client"));
-    let dlc_files = crate::achv_try!(
+    let files_of = async |content, build_id| {
         resolve_depot_files(
             &http,
             access_token,
             parent,
-            dlc,
+            content,
             branch,
-            installed.dlc,
+            build_id,
             system,
-            Languages::ALL
+            Languages::ALL,
         )
         .await
-    );
-    let base_files = crate::achv_try!(
-        resolve_depot_files(
-            &http,
-            access_token,
-            parent,
-            parent,
-            branch,
-            installed.game,
-            system,
-            Languages::ALL
-        )
-        .await
-    );
+        .map(|found| found.files)
+    };
+    let dlc_files = crate::achv_try!(files_of(dlc, installed.dlc).await);
+    let mut kept = Vec::new();
+    for (id, build_id) in installed.others {
+        let content = crate::achv_try!(id.parse().context("GOG product id must be numeric"));
+        kept.extend(crate::achv_try!(files_of(content, build_id).await));
+    }
+    Ok(only_in(&dlc_files, &kept))
+}
 
-    let shared: std::collections::HashSet<String> = base_files.files.into_iter().map(|file| file.path).collect();
-    Ok(dlc_files
-        .files
-        .into_iter()
-        .filter(|file| !shared.contains(&file.path))
+/// Compared ignoring case, since on a file system that does both names are one file.
+fn only_in(dlc: &[DepotFile], kept: &[DepotFile]) -> Vec<PathBuf> {
+    let folded = |path: &Path| path.to_string_lossy().to_lowercase();
+    let kept: HashSet<String> = kept
+        .iter()
         .filter_map(|file| manifest_relative_path(&file.path))
-        .collect())
+        .map(|path| folded(&path))
+        .collect();
+    dlc.iter()
+        .filter_map(|file| manifest_relative_path(&file.path))
+        .filter(|path| !kept.contains(&folded(path)))
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_dlc_takes_only_the_files_nothing_else_installed_ships() {
+        let files = |paths: &[&str]| -> Vec<DepotFile> {
+            paths
+                .iter()
+                .map(|path| DepotFile {
+                    path: (*path).to_owned(),
+                    chunks: Vec::new(),
+                    flags: Vec::new(),
+                })
+                .collect()
+        };
+        let dlc = files(&["dlc\\own.pak", "Shared\\both.pak", "game.exe", "..\\outside"]);
+        let kept = files(&["game.exe", "shared\\both.pak", "other.pak"]);
+        assert_eq!(only_in(&dlc, &kept), [Path::new("dlc/own.pak")]);
+    }
 }

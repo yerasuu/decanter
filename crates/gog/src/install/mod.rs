@@ -1024,8 +1024,8 @@ pub async fn uninstall(library: &Library, account_id: &str, product_id: &str) ->
 /// Removes one DLC from the game it was installed into.
 ///
 /// Only the files the DLC alone shipped are deleted — see
-/// [`plan::dlc_only_files`] for why anything the base game also carries
-/// has to stay. What's left is the game exactly as it was before the DLC.
+/// [`plan::dlc_only_files`] for why anything the base game or another
+/// installed DLC also carries has to stay. What's left is the game exactly as it was before the DLC.
 ///
 /// Removing a DLC that isn't recorded is a no-op: that is the state being
 /// asked for.
@@ -1249,25 +1249,26 @@ mod tests {
     }
 
     #[test]
-    fn a_dlc_goes_by_the_builds_it_and_its_game_were_installed_from() {
+    fn a_dlc_goes_by_the_builds_everything_in_the_folder_was_installed_from() {
         let mut game = recorded_game();
         game.build_id = "older".to_owned();
         game.dlcs.insert("3".to_owned(), dlc("Removed"));
+        game.dlcs.insert("4".to_owned(), dlc("Kept"));
         let mut unrecorded = game.clone();
         unrecorded.build_id.clear();
 
         assert_eq!(
             plan::InstalledBuilds::of(&game, "3"),
             Some(plan::InstalledBuilds {
-                game: Some("older"),
                 dlc: Some("1"),
+                others: vec![("2", Some("older")), ("4", Some("1"))],
             })
         );
         assert_eq!(
-            plan::InstalledBuilds::of(&unrecorded, "3").map(|builds| builds.game),
-            Some(None)
+            plan::InstalledBuilds::of(&unrecorded, "3").map(|builds| builds.others),
+            Some(vec![("2", None), ("4", Some("1"))])
         );
-        assert_eq!(plan::InstalledBuilds::of(&game, "4"), None);
+        assert_eq!(plan::InstalledBuilds::of(&game, "5"), None);
     }
 
     /// Files as `name` and content, one chunk each, served zlib-compressed by `serve`.
