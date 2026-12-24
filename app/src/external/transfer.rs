@@ -14,6 +14,7 @@
 //! copy the user cancels deletes its own at once, since there is nothing
 //! left to retry.
 
+use std::ffi::OsString;
 use std::io::{self, BufRead as _, BufReader, Read as _};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -24,6 +25,9 @@ use std::time::Duration;
 use decanter_core::MoveProgress;
 
 use crate::i18n::Text;
+
+/// Where rsync keeps a file it was interrupted on, inside the staging directory.
+const PARTIAL_DIR: &str = ".rsync-partial";
 
 /// How far a copy has got, written from the import's blocking thread and
 /// read by the UI on its own timer —
@@ -263,8 +267,31 @@ fn copy(
         }
         Err(RsyncError::Failed(err)) => Err(Error::Rsync(err)),
         Err(RsyncError::Stopped) => Err(Error::Cancelled),
-        Ok(()) => Ok(total_bytes),
+        Ok(()) => {
+            crate::achv_try!(discard_partials(staging).map_err(|err| Error::Clean {
+                path: staging.to_owned(),
+                err
+            }));
+            Ok(total_bytes)
+        }
     }
+}
+
+/// `--delete` spares rsync's partial folders, so one left for a file the source no longer has would
+/// be counted as part of the copy.
+fn discard_partials(dir: &Path) -> io::Result<()> {
+    for entry in std::fs::read_dir(dir)? {
+        let entry = entry?;
+        if !entry.file_type()?.is_dir() {
+            continue;
+        }
+        if entry.file_name() == PARTIAL_DIR {
+            std::fs::remove_dir_all(entry.path())?;
+        } else {
+            discard_partials(&entry.path())?;
+        }
+    }
+    Ok(())
 }
 
 enum RsyncError {
@@ -283,19 +310,21 @@ fn rsync(
 ) -> Result<(), RsyncError> {
     // Trailing slashes: copy the contents of `src` into `staging`, not
     // `src` itself as a subdirectory.
-    let from = format!("{}/", src.display());
-    let to = format!("{}/", staging.display());
+    let contents_of = |dir: &Path| {
+        let mut argument = OsString::from(dir);
+        argument.push("/");
+        argument
+    };
+    let (from, to) = (contents_of(src), contents_of(staging));
     let mut child = match Command::new("rsync")
         // -a keeps links as links, permissions, times; -H hard links; -S
         // sparse files. --partial-dir keeps an interrupted file for the
-        // next attempt to resume instead of starting it over.
-        .args([
-            "-aHS",
-            "--no-inc-recursive",
-            "--info=progress2",
-            "--partial-dir=.rsync-partial",
-            "--",
-        ])
+        // next attempt to resume instead of starting it over. --delete
+        // because a resumed staging directory may hold files the source no
+        // longer does, which would fail the size check for good.
+        .args(["-aHS", "--delete", "--no-inc-recursive", "--info=progress2"])
+        .arg(format!("--partial-dir={PARTIAL_DIR}"))
+        .arg("--")
         .arg(&from)
         .arg(&to)
         .stdout(Stdio::piped())
@@ -306,7 +335,7 @@ fn rsync(
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Err(RsyncError::Missing),
         Err(err) => return Err(RsyncError::Failed(err.to_string())),
     };
-    tracing::info!(from, to, "copying prefix with rsync");
+    tracing::info!(from = %src.display(), to = %staging.display(), "copying prefix with rsync");
     // Drained on its own thread: a full stderr pipe would stall rsync
     // while this one is still reading stdout.
     let stderr = child.stderr.take().map(|mut stderr| {
@@ -346,7 +375,7 @@ fn rsync(
             if let Err(err) = child.kill().and_then(|()| child.wait().map(drop)) {
                 tracing::warn!(%err, "could not stop rsync");
             }
-            tracing::info!(to, "rsync stopped");
+            tracing::info!(to = %staging.display(), "rsync stopped");
             return Err(RsyncError::Stopped);
         }
     }
@@ -369,4 +398,48 @@ fn transferred(chunk: &[u8]) -> Option<u64> {
     let line = std::str::from_utf8(chunk).ok()?;
     let first = line.split_whitespace().next()?;
     first.replace(',', "").parse().ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn scratch(name: &str) -> PathBuf {
+        std::env::temp_dir().join(format!("decanter-transfer-{name}-{}", std::process::id()))
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn copies_a_prefix_whose_path_is_not_utf8() -> anyhow::Result<()> {
+        use std::os::unix::ffi::OsStrExt as _;
+
+        let base = scratch("bytes");
+        let src = base.join(std::ffi::OsStr::from_bytes(b"pre\xfffix"));
+        std::fs::create_dir_all(&src)?;
+        std::fs::write(src.join("system.reg"), b"registry")?;
+        let dst = base.join("copy");
+
+        bring(&src, &dst, Mode::Copy, &AtomicBool::new(false), |_| {})?;
+        assert_eq!(std::fs::read(dst.join("system.reg"))?, b"registry");
+        std::fs::remove_dir_all(&base)?;
+        Ok(())
+    }
+
+    #[test]
+    fn a_resumed_copy_drops_what_the_source_no_longer_has() -> anyhow::Result<()> {
+        let base = scratch("leftovers");
+        let src = base.join("src");
+        std::fs::create_dir_all(src.join("drive_c"))?;
+        std::fs::write(src.join("drive_c").join("save"), b"save")?;
+        let staging = base.join(".dst.partial");
+        let partials = staging.join("drive_c").join(PARTIAL_DIR);
+        std::fs::create_dir_all(&partials)?;
+        std::fs::write(partials.join("gone"), b"half a file")?;
+        std::fs::write(staging.join("stale"), b"since deleted")?;
+
+        let total = copy(&src, &staging, &AtomicBool::new(false), |_| {})?;
+        assert_eq!(decanter_core::directory_size(&staging)?, total);
+        std::fs::remove_dir_all(&base)?;
+        Ok(())
+    }
 }

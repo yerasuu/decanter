@@ -225,11 +225,7 @@ async fn install(path: &Path, on_progress: &mut dyn FnMut(Progress)) -> anyhow::
     // Shelled out to rather than pulling in a tar-handling crate for one
     // archive this rarely: `tar` is as close to guaranteed present on
     // Linux as `umu-run` itself needing to be.
-    let status = Command::new("tar")
-        .arg("-xf")
-        .arg(&archive_path)
-        .arg("-C")
-        .arg(&temp_dir)
+    let status = unpack_command(&archive_path, &temp_dir)
         .status()
         .await
         .context("spawning tar to extract umu-run")?;
@@ -258,6 +254,13 @@ async fn install(path: &Path, on_progress: &mut dyn FnMut(Progress)) -> anyhow::
     Ok(())
 }
 
+fn unpack_command(archive: &Path, into: &Path) -> Command {
+    let mut command = Command::new("tar");
+    command.arg("-xf").arg(archive).arg("-C").arg(into).env("LC_ALL", "C");
+    decanter_core::strip_launcher_env(command.as_std_mut());
+    command
+}
+
 async fn remove_other_versions(current: &Path) {
     let Some(bin) = current.parent() else {
         return;
@@ -270,6 +273,23 @@ async fn remove_other_versions(current: &Path) {
         let stale = path != current && entry.file_name().to_string_lossy().starts_with(FILE_PREFIX);
         if stale && let Err(err) = tokio::fs::remove_file(&path).await {
             tracing::warn!(path = %path.display(), %err, "cannot remove an old umu-run");
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::ffi::OsStr;
+
+    use super::*;
+
+    #[test]
+    fn unpacking_runs_tar_without_the_launcher_environment() {
+        let command = unpack_command(Path::new("a.tar"), Path::new("into"));
+        let envs: Vec<_> = command.as_std().get_envs().collect();
+        assert!(envs.contains(&(OsStr::new("LC_ALL"), Some(OsStr::new("C")))));
+        for removed in ["LD_LIBRARY_PATH", "LD_PRELOAD"] {
+            assert!(envs.contains(&(OsStr::new(removed), None)), "{removed} is inherited");
         }
     }
 }
