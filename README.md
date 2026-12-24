@@ -284,7 +284,7 @@ arguments and prints its output in the terminal):
 |---|---|
 | `library` | Lists the account's GOG library |
 | `install --product-id … --title …` | Installs a game (`--branch`, `--build-id`, `--language`, `--no-wait` optional) |
-| `cancel-install --product-id …` | Cancels an install left running |
+| `cancel-install --product-id …` | Deletes an unfinished download no other decanter process is running |
 | `launch --product-id …` | Launches an installed game, waits, then polls achievements |
 | `achievements --product-id …` | Polls achievements without launching |
 | `hook-diagnostics --product-id …` | Lists recorded `Galaxy64.dll` hook failures |

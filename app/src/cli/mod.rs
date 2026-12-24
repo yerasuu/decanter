@@ -95,8 +95,9 @@ pub enum Cmd {
         #[arg(long)]
         no_wait: bool,
     },
-    /// Cancels an install left running for this (account, product) —
-    /// useful to clear an orphan left by a client that died mid-transfer.
+    /// Deletes the unfinished download of this (account, product), such as an
+    /// orphan left by a client that died mid-transfer. Fails while another
+    /// decanter process is running it.
     CancelInstall {
         #[arg(long)]
         account_id: String,
@@ -202,8 +203,11 @@ async fn dispatch(cmd: Cmd) -> anyhow::Result<i32> {
             install::install(target, no_wait).await?;
         }
         Cmd::CancelInstall { account_id, product_id } => {
-            install::cancel(&account_id, &product_id).await;
-            println!("cancelled (or nothing was in flight)");
+            if install::cancel(&account_id, &product_id).await? {
+                println!("cancelled: what {product_id} had downloaded is deleted");
+            } else {
+                println!("nothing to cancel: {product_id} has no unfinished download");
+            }
         }
         Cmd::HookDiagnostics { account_id, product_id } => {
             let diagnostics = db.list_hook_diagnostics(&account_id, decanter_core::Storefront::Gog, &product_id)?;

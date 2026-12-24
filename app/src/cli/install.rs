@@ -181,10 +181,54 @@ async fn sync_steam_shortcut_after_install(library: &decanter_core::Library, acc
     }
 }
 
-/// For clearing out an install left running by a client that died
-/// mid-transfer — installing again for the same identity just races
-/// whatever this cancels.
-pub async fn cancel(account_id: &str, product_id: &str) {
+/// Clears out a download a client that died mid-transfer left behind, in every folder of the
+/// account's library. Says whether there was one.
+///
+/// # Errors
+/// When a living decanter process runs that download, which only that process can cancel, or what
+/// it had fetched can't be deleted.
+pub async fn cancel(account_id: &str, product_id: &str) -> anyhow::Result<bool> {
     tracing::info!(account_id, product_id, "cancelling install");
-    decanter_gog::cancel(account_id, product_id).await;
+    let library = crate::achv_try!(
+        crate::core::library_for_account(account_id).map_err(|err| anyhow::anyhow!("resolving library: {err}"))
+    );
+    discard_orphan(&library, account_id, product_id).await
+}
+
+async fn discard_orphan(library: &decanter_core::Library, account_id: &str, product_id: &str) -> anyhow::Result<bool> {
+    decanter_gog::discard(library, account_id, product_id)
+        .await
+        .inspect_err(|err| tracing::error!(account_id, product_id, %err, "install not cancelled"))
+        .context("nothing was cancelled; if the app is downloading it, cancel it there")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn cancelling_deletes_an_orphan_and_spares_a_live_download() -> anyhow::Result<()> {
+        let root = std::env::temp_dir().join(format!("decanter-cancel-{}", std::process::id()));
+        let library = decanter_core::Library::new(&root);
+        let staging = root.join("downloading").join("account").join("1207658924");
+        let fill = || std::fs::create_dir_all(&staging).and_then(|()| std::fs::write(staging.join("part"), "bytes"));
+
+        fill()?;
+        let orphan = discard_orphan(&library, "account", "1207658924").await;
+        let is_deleted = !staging.exists();
+        let nothing = discard_orphan(&library, "account", "1207658924").await;
+
+        fill()?;
+        // Held last: a child another test forks keeps the lock for a moment after it is dropped here.
+        let held = decanter_runtime::journal::lock(&staging)?;
+        let while_held = discard_orphan(&library, "account", "1207658924").await;
+        let is_spared = staging.join("part").is_file();
+        drop(held);
+        std::fs::remove_dir_all(&root)?;
+
+        assert!(orphan? && is_deleted);
+        assert!(!nothing?);
+        assert!(while_held.is_err() && is_spared);
+        Ok(())
+    }
 }

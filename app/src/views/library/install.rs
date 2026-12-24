@@ -316,6 +316,7 @@ pub async fn discard_paused(key: DownloadKey, state: AppState, cx: &mut AsyncApp
                     "deleting a paused download failed"
                 );
             })
+            .map(drop)
             .map_err(Text::verbatim),
         Err(err) => Err(Text::new("library.install.library_error").text("error", err.localized())),
     };

@@ -356,11 +356,12 @@ pub(super) fn is_offline(err: &anyhow::Error) -> bool {
 
 /// Deletes what `account_id`'s unfinished download of `product_id` (and of
 /// its repair) had fetched, in every library folder: the end of a confirmed
-/// cancel (#1133) of a download nothing is running.
+/// cancel (#1133) of a download nothing is running. Says whether there was any.
 ///
 /// # Errors
 /// When another decanter process runs it, or it can't be removed.
-pub async fn discard(library: &Library, account_id: &str, product_id: &str) -> anyhow::Result<()> {
+pub async fn discard(library: &Library, account_id: &str, product_id: &str) -> anyhow::Result<bool> {
+    let mut has_found = false;
     for root in library.roots() {
         for folder in [product_id.to_owned(), format!("{product_id}-repair")] {
             let staging = crate::achv_try!(staging_in(&root, account_id, &folder));
@@ -368,9 +369,10 @@ pub async fn discard(library: &Library, account_id: &str, product_id: &str) -> a
                 continue;
             }
             crate::achv_try!(journal::discard(&staging).await);
+            has_found = true;
             tracing::info!(account_id, product_id, staging = %staging.display(), "discarded an unfinished download");
         }
     }
     super::queue::forget(&(account_id.to_owned(), product_id.to_owned())).await;
-    Ok(())
+    Ok(has_found)
 }
