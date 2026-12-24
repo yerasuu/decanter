@@ -9,13 +9,15 @@ use super::{column, field_row};
 use crate::i18n::Text;
 use crate::theme;
 use crate::widgets::input::{InputEvent, TextInput};
-use crate::widgets::{ButtonKind, button};
+use crate::widgets::{ButtonKind, button, confirm_panel};
 
 pub struct ModioKeySection {
     input: Entity<TextInput>,
     /// Whether a key is saved, `None` until the keyring answered.
     saved: Option<bool>,
     busy: bool,
+    /// Deleting the saved key waits for the user's answer.
+    is_confirming_forget: bool,
     status: Option<Text>,
     is_error: bool,
 }
@@ -34,6 +36,7 @@ impl ModioKeySection {
             input,
             saved: None,
             busy: false,
+            is_confirming_forget: false,
             status: None,
             is_error: false,
         }
@@ -67,6 +70,7 @@ impl ModioKeySection {
             cx.notify();
             return;
         }
+        self.is_confirming_forget = false;
         self.busy = true;
         cx.notify();
         cx.spawn(async move |this, cx| {
@@ -119,7 +123,24 @@ impl ModioKeySection {
         .detach();
     }
 
+    fn forget_question(&self, cx: &Context<Self>) -> Option<gpui::Div> {
+        self.is_confirming_forget.then(|| {
+            confirm_panel(
+                "modio-key-forget-confirm",
+                t!("settings.credentials.confirm.title"),
+                t!("mods.modio.credentials.confirm"),
+                t!("mods.modio.key.forget"),
+                cx.listener(|this, _, _, cx| this.forget(cx)),
+                cx.listener(|this, _, _, cx| {
+                    this.is_confirming_forget = false;
+                    cx.notify();
+                }),
+            )
+        })
+    }
+
     fn forget(&mut self, cx: &mut Context<Self>) {
+        self.is_confirming_forget = false;
         self.busy = true;
         cx.notify();
         cx.spawn(async move |this, cx| {
@@ -230,10 +251,14 @@ impl Render for ModioKeySection {
                             busy || !saved,
                         )
                         .when(!busy && saved, |b| {
-                            b.on_click(cx.listener(|this, _, _, cx| this.forget(cx)))
+                            b.on_click(cx.listener(|this, _, _, cx| {
+                                this.is_confirming_forget = true;
+                                cx.notify();
+                            }))
                         }),
                     ),
             )
+            .children(self.forget_question(cx))
             .children(status)
     }
 }

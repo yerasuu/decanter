@@ -16,7 +16,7 @@ use crate::i18n::Text;
 use crate::nexus::{account_line, failure_text};
 use crate::theme;
 use crate::widgets::input::TextInput;
-use crate::widgets::{ButtonKind, SettingRow, button};
+use crate::widgets::{ButtonKind, SettingRow, button, confirm_panel};
 
 /// Where a personal key is made: the account's API access page on the site.
 const KEY_PAGE: &str = "https://www.nexusmods.com/users/myaccount?tab=api";
@@ -27,6 +27,8 @@ pub struct NexusSection {
     /// `None` while the keyring is read.
     is_saved: Option<bool>,
     busy: bool,
+    /// Deleting the saved key waits for the user's answer.
+    is_confirming_forget: bool,
     status: Option<Text>,
     account: Option<Account>,
 }
@@ -59,6 +61,7 @@ impl NexusSection {
             input,
             is_saved: None,
             busy: false,
+            is_confirming_forget: false,
             status: None,
             account: None,
         }
@@ -68,6 +71,7 @@ impl NexusSection {
         match crate::nexus::set_experimental(is_on) {
             Ok(()) => {
                 self.is_experimental = is_on;
+                self.is_confirming_forget = false;
                 self.status = None;
                 self.account = None;
             }
@@ -86,6 +90,7 @@ impl NexusSection {
             cx.notify();
             return;
         }
+        self.is_confirming_forget = false;
         self.busy = true;
         self.account = None;
         self.status = Some(Text::new("mods.nexus.settings.saving"));
@@ -142,7 +147,24 @@ impl NexusSection {
         .detach();
     }
 
+    fn forget_question(&self, cx: &Context<Self>) -> Option<gpui::Div> {
+        self.is_confirming_forget.then(|| {
+            confirm_panel(
+                "nexus-key-forget-confirm",
+                t!("settings.credentials.confirm.title"),
+                t!("mods.nexus.credentials.confirm"),
+                t!("mods.nexus.settings.forget"),
+                cx.listener(|this, _, _, cx| this.forget(cx)),
+                cx.listener(|this, _, _, cx| {
+                    this.is_confirming_forget = false;
+                    cx.notify();
+                }),
+            )
+        })
+    }
+
     fn forget(&mut self, cx: &mut Context<Self>) {
+        self.is_confirming_forget = false;
         self.busy = true;
         self.account = None;
         cx.notify();
@@ -240,9 +262,15 @@ impl Render for NexusSection {
                             t!("mods.nexus.settings.forget"),
                             !can_use,
                         )
-                        .when(can_use, |b| b.on_click(cx.listener(|this, _, _, cx| this.forget(cx)))),
+                        .when(can_use, |b| {
+                            b.on_click(cx.listener(|this, _, _, cx| {
+                                this.is_confirming_forget = true;
+                                cx.notify();
+                            }))
+                        }),
                     ),
             )
+            .children(self.forget_question(cx))
             .children(
                 self.account
                     .as_ref()
