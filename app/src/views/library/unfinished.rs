@@ -188,7 +188,7 @@ async fn scan(library: &Library, state: &AppState, cx: &mut AsyncApp) -> (Vec<Do
                     }
                     let mut row = install::queued(download.title.clone(), kind_of(library, &download));
                     row.status = status_of(&download);
-                    row.root = Some(download.root.clone());
+                    row.root = Some(download.root);
                     background.installing.insert(key, row);
                 }
             }
