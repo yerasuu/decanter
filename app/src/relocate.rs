@@ -99,13 +99,11 @@ pub fn move_game(account_id: &str, game_id: &str, to: &Path, progress: &Progress
         .filter(|other| other.prefix_of.as_deref() == Some(game_id))
         .collect();
     for record in std::iter::once(game).chain(hosted) {
-        let record = InstalledGame {
-            launch_executable: record
-                .launch_executable
-                .as_deref()
-                .map(|exe| remap(exe, &old_prefix, &new_prefix)),
-            ..record
-        };
+        let mut record = record;
+        record.rebase_paths(&old_prefix, &new_prefix);
+        if let (Some(files), Some(new_files)) = (&files, &new_files) {
+            record.rebase_paths(files, new_files);
+        }
         crate::achv_try!(
             library
                 .relocate_manifest(&record, to)
@@ -304,12 +302,4 @@ fn unfinished_wrap(games: &Path) -> Option<(PathBuf, String)> {
 /// A copy or wrap under way in a games folder, never part of a dump.
 fn is_staging(name: &str) -> bool {
     name.starts_with('.') && (name.ends_with(".partial") || name.ends_with(".wrapping"))
-}
-
-/// `exe` with `from` swapped for `to` when it's under `from`.
-fn remap(exe: &str, from: &Path, to: &Path) -> String {
-    Path::new(exe).strip_prefix(from).map_or_else(
-        |_| exe.to_owned(),
-        |relative| to.join(relative).to_string_lossy().into_owned(),
-    )
 }

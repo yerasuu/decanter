@@ -562,7 +562,7 @@ pub fn set_cloud_save_path(account_id: &str, product_id: &str, path: Option<&str
     let mut current = crate::achv_try!(
         installed_game(account_id, product_id).ok_or_else(|| StoreError::NotInstalled(product_id.to_owned()))
     );
-    current.cloud_save_path = path.filter(|value| !value.is_empty()).map(str::to_string);
+    current.set_cloud_save_path(path.filter(|value| !value.is_empty()).map(str::to_string));
     library
         .write_manifest(&current)
         .inspect(|()| tracing::debug!(account_id, product_id, "cloud save path updated"))

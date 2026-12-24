@@ -235,6 +235,21 @@ pub struct MoveProgress {
 }
 
 impl InstalledGame {
+    /// A different folder was never synced, so nothing in it or in the cloud may read as deleted.
+    pub fn set_cloud_save_path(&mut self, path: Option<String>) {
+        if self.cloud_save_path != path {
+            self.cloud_save_last_sync = None;
+        }
+        self.cloud_save_path = path;
+    }
+
+    /// Follows a move of the folder `from` to `to` in the absolute paths the record holds.
+    pub fn rebase_paths(&mut self, from: &Path, to: &Path) {
+        for path in [&mut self.launch_executable, &mut self.cloud_save_path] {
+            *path = path.take().map(|old| rebased(old, from, to));
+        }
+    }
+
     /// `None` for a file that isn't a manifest decanter can use. Anything
     /// missing a game id, storefront or install directory is unusable
     /// rather than partially usable.
@@ -1089,4 +1104,48 @@ pub(crate) fn safe_component(value: &str) -> Option<&str> {
         return None;
     }
     Some(value)
+}
+
+fn rebased(path: String, from: &Path, to: &Path) -> String {
+    match Path::new(&path).strip_prefix(from) {
+        Ok(relative) => to.join(relative).to_string_lossy().into_owned(),
+        Err(_) => path,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn synced_game() -> Option<InstalledGame> {
+        let (_, root) = crate::vdf::from_str(
+            r#""AppState" { "storefront" "STOREFRONT_GOG" "accountid" "1" "gameid" "2" "installdir" "Game"
+                "LaunchExecutable" "/old/prefix/game.exe" }"#,
+        )
+        .ok()?;
+        let mut game = InstalledGame::from_vdf(&root)?;
+        game.cloud_save_path = Some("/old/prefix/Saves".to_owned());
+        game.cloud_save_last_sync = Some(100);
+        Some(game)
+    }
+
+    #[test]
+    fn another_save_folder_forgets_the_last_sync() -> Result<(), &'static str> {
+        let mut game = synced_game().ok_or("fixture")?;
+        game.set_cloud_save_path(Some("/old/prefix/Saves".to_owned()));
+        assert_eq!(game.cloud_save_last_sync, Some(100));
+        game.set_cloud_save_path(Some("/elsewhere".to_owned()));
+        assert_eq!(game.cloud_save_last_sync, None);
+        Ok(())
+    }
+
+    #[test]
+    fn a_moved_folder_takes_the_save_folder_along() -> Result<(), &'static str> {
+        let mut game = synced_game().ok_or("fixture")?;
+        game.rebase_paths(Path::new("/old/prefix"), Path::new("/new/prefix"));
+        assert_eq!(game.launch_executable.as_deref(), Some("/new/prefix/game.exe"));
+        assert_eq!(game.cloud_save_path.as_deref(), Some("/new/prefix/Saves"));
+        assert_eq!(game.cloud_save_last_sync, Some(100));
+        Ok(())
+    }
 }
