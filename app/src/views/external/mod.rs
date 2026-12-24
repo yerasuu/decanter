@@ -328,7 +328,13 @@ impl ExternalView {
 
     fn game_list(&self, cx: &Context<Self>) -> impl IntoElement + use<> {
         let unmanaged = self.unmanaged(cx);
-        if self.games.is_empty() && self.steam.is_empty() && unmanaged.games.is_empty() {
+        let hidden = self
+            .profile_id
+            .as_deref()
+            .map(crate::views::library::hidden_ids_in_profile)
+            .unwrap_or_default();
+        let listed: Vec<&InstalledGame> = crate::external::shown(&self.games, &hidden).collect();
+        if listed.is_empty() && self.steam.is_empty() && unmanaged.games.is_empty() {
             return theme::empty(t!("external.games.empty")).into_any_element();
         }
         let running = AppState::get(cx).background.read(cx).running.clone();
@@ -340,8 +346,8 @@ impl ExternalView {
                 .map_or_else(String::new, |game| game.name.clone())
         };
         let (edit, remove) = (t!("external.games.edit"), t!("external.games.remove.button"));
-        let mut rows: Vec<AnyElement> = Vec::with_capacity(self.games.len());
-        for (index, game) in self.games.iter().enumerate() {
+        let mut rows: Vec<AnyElement> = Vec::with_capacity(listed.len());
+        for (index, game) in listed.into_iter().enumerate() {
             let is_running = running.contains(&game.game_id);
             let hosted = self
                 .games

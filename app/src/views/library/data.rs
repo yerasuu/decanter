@@ -461,7 +461,7 @@ pub(super) fn favorite_ids_in_profile(profile_id: &str) -> std::collections::Has
         .collect()
 }
 
-pub(super) fn hidden_ids_in_profile(profile_id: &str) -> std::collections::HashSet<String> {
+pub(crate) fn hidden_ids_in_profile(profile_id: &str) -> std::collections::HashSet<String> {
     let Ok(db) = Db::open_active()
         .inspect_err(|err| tracing::warn!(profile_id, error = %err, "failed to open db, no hidden ids applied"))
     else {

@@ -21,6 +21,7 @@ pub mod transfer;
 pub mod umu;
 pub mod unmanaged;
 
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 use decanter_core::{Game, GameArt, InstallState, InstalledGame, Storefront};
@@ -48,6 +49,14 @@ pub fn list(profile_id: &str) -> Vec<InstalledGame> {
     games.sort_by_cached_key(|game| game.name.to_lowercase());
     tracing::debug!(profile_id, count = games.len(), "listed external games");
     games
+}
+
+/// The games the list shows: a hidden one stays out of sight here too.
+pub fn shown<'games>(
+    games: &'games [InstalledGame],
+    hidden: &'games HashSet<String>,
+) -> impl Iterator<Item = &'games InstalledGame> {
+    games.iter().filter(|game| !hidden.contains(&game.game_id))
 }
 
 /// The library row for an external game or a Steam entry, shaped like a GOG
@@ -391,4 +400,32 @@ fn prefix_in(profile_id: &str, id: &str, root: Option<&Path>) -> Option<decanter
         .ok()?
         .compatdata(profile_id, id)
         .map(decanter_runtime::Prefix::new)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn hidden_games_are_not_listed() -> std::io::Result<()> {
+        let root = std::env::temp_dir().join(format!("decanter-external-hidden-{}", std::process::id()));
+        let library = decanter_core::Library::new(&root);
+        for id in ["seen", "unseen"] {
+            let Some(manifest) = library.manifest_path("p", Storefront::Unspecified, id) else {
+                continue;
+            };
+            std::fs::create_dir_all(manifest.parent().unwrap_or(&root))?;
+            let text = format!(
+                r#""AppState" {{ "storefront" "STOREFRONT_UNSPECIFIED" "accountid" "p" "gameid" "{id}" "installdir" "{id}" }}"#
+            );
+            std::fs::write(manifest, text)?;
+        }
+        let games: Vec<InstalledGame> = library.scan("p").into_values().collect();
+        std::fs::remove_dir_all(&root)?;
+
+        let hidden = HashSet::from(["unseen".to_owned()]);
+        let listed: Vec<&str> = shown(&games, &hidden).map(|game| game.game_id.as_str()).collect();
+        assert_eq!(listed, ["seen"]);
+        Ok(())
+    }
 }

@@ -13,6 +13,7 @@ mod browser;
 mod bulk;
 mod context_menu;
 mod data;
+pub(crate) use data::hidden_ids_in_profile;
 mod detail;
 pub mod epic_install;
 mod filters;
