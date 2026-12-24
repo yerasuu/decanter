@@ -1,5 +1,5 @@
 //! Who made a downloaded mod and on what terms, kept in its `mod.toml` `[origin]` so the Mods tab
-//! credits the authors and the platform offline (docs/mod-platforms-attribution.md, checklist item
+//! credits the authors and the platform offline (docs/concepts/mod-platforms-attribution.md, checklist item
 //! 7). A platform's crate fills it from its answer at install and again on an update check; it is
 //! checked here, when it is attached and when it is read, since it is shown and its links opened.
 

@@ -4,7 +4,7 @@
 //!
 //! GOG documents none of the protocol. The messages come from the reverse-engineered, CC0
 //! definitions vendored in `proto/`; the framing and the order of calls are what comet's handlers
-//! show, not anything seen from a real SDK yet (docs/galaxy-local-service-plan.md, sections 0-2).
+//! show, not anything seen from a real SDK yet (docs/concepts/galaxy-local-service-plan.md, sections 0-2).
 //! It serves sign-in, achievements (list, unlock, clear), user stats (list, bounded update) and
 //! time played; every other request is answered `NOT_IMPLEMENTED` and counted. Nothing here
 //! reaches the network beyond the loopback listener, which serves only programs of the same user

@@ -1,5 +1,5 @@
 //! Crediting a mod's authors and its platform, in the browsers and under every installed mod
-//! (docs/mod-platforms-attribution.md, section 5): the platform's name as plain text, never a
+//! (docs/concepts/mod-platforms-attribution.md, section 5): the platform's name as plain text, never a
 //! logo nobody has cleared, the author linked to their profile, the mod's page, its licence or
 //! permissions as the platform gives them, an adult badge, and a line saying decanter is not the
 //! platform's. What an installed mod shows comes from its `mod.toml`, so it holds offline.

@@ -9,7 +9,7 @@ rust-version.workspace = true
 [lints]
 workspace = true
 
-# Read-only use of Thunderstore's public API as docs/mod-platforms-analysis.md section 2 describes it;
+# Read-only use of Thunderstore's public API as docs/concepts/mod-platforms-analysis.md section 2 describes it;
 # every archive is handed to decanter-mods' import, which alone extracts.
 [dependencies]
 base64.workspace = true

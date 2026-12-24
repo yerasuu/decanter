@@ -289,7 +289,7 @@ jobs:
           else
             echo "::warning::no Windows build to attach"
           fi
-          # What the file-level updater reads (docs/autoupdate-design.md): a manifest per architecture,
+          # What the file-level updater reads (docs/concepts/autoupdate-design.md): a manifest per architecture,
           # its files compressed under their hashes, and a patch against the previous release. The
           # manifest is signed by hand afterwards (scripts/sign-release), like the AppImage.
           previous="$(gh release list --exclude-drafts --exclude-pre-releases --limit 100 --json tagName --jq '.[].tagName' \

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! The account's owned games: the entitlements listing of Amazon's distribution service.
 //!
-//! The endpoint, headers, body and answer fields are nile's as docs/amazon-nile-integration-analysis.md
+//! The endpoint, headers, body and answer fields are nile's as docs/concepts/amazon-nile-integration-analysis.md
 //! section 3 reads them. Nothing here has been checked against Amazon (UNVERIFIED until the owner's
 //! spike, kb #1519), so the answer is read tolerantly: every field but the ids and the title is
 //! optional, one entry that does not fit is skipped and counted, and counts and lengths are capped.

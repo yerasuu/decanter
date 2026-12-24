@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Installing, verifying and uninstalling an Amazon game (kb #1613, stage S4 of
-//! docs/amazon-nile-integration-analysis.md, sections 4.1 to 4.3).
+//! docs/concepts/amazon-nile-integration-analysis.md, sections 4.1 to 4.3).
 //!
 //! Shaped as `decanter-gog`'s installs: files are fetched into a staging folder beside the library's
 //! `common/`, with a log of the finished ones so a pause, a lost network or a crash carries on from

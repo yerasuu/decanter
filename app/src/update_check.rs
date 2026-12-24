@@ -1,5 +1,5 @@
 //! Looks for decanter's own new releases while it runs, as the active library's `updates_mode`
-//! says (docs/autoupdate-design.md): 30 s after start, then every 6 h. `notify` puts up the shell's
+//! says (docs/concepts/autoupdate-design.md): 30 s after start, then every 6 h. `notify` puts up the shell's
 //! notice; `auto` also installs the release where this build can install one, and leaves the
 //! restart to the user. This build's own version published again as another build is offered too
 //! (decision #1858), and `auto` installs it only over a release decanter installed. A release whose signature the owner hasn't published yet is waited for in

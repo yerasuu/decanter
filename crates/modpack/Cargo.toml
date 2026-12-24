@@ -9,7 +9,7 @@ rust-version.workspace = true
 [lints]
 workspace = true
 
-# Mod packs as docs/mod-packs-and-search-design.md sections 3, 5 and 8 describe them: the format, its
+# Mod packs as docs/concepts/mod-packs-and-search-design.md sections 3, 5 and 8 describe them: the format, its
 # validator, the resolver, the diff and the plan. Pure: no network and no provider types, which stay
 # in the app's glue, so the only filesystem access is reading and writing the pack's own files.
 [dependencies]

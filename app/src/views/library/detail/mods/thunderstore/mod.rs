@@ -1,7 +1,7 @@
 //! Adding mods from Thunderstore: the game's community (matched by title, chosen by the user and
 //! remembered beside its mods), searching its packages, a package's versions and dependencies, and
 //! installing one with what it needs through the same import as any archive
-//! (docs/mod-platforms-analysis.md, section 6). The network is `decanter_thunderstore`'s.
+//! (docs/concepts/mod-platforms-analysis.md, section 6). The network is `decanter_thunderstore`'s.
 
 mod install;
 mod updates;

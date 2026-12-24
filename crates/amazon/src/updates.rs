@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Whether Amazon has published a newer version of an installed game: `GetLiveVersionIds` on the
-//! distribution service (docs/amazon-nile-integration-analysis.md, section 4.1, step 4). Same host,
+//! distribution service (docs/concepts/amazon-nile-integration-analysis.md, section 4.1, step 4). Same host,
 //! headers and token as the download request. UNVERIFIED against Amazon until the owner's first
 //! check, so the answer is read strictly and anything else is logged with its counts.
 

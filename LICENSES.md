@@ -50,10 +50,10 @@ similar permissive terms. Exceptions this review found:
   pem-rfc7468, signature: Apache-2.0 OR MIT; num-bigint-dig 0.8: MIT OR Apache-2.0) to verify the Amazon Games
   manifest's signature, and lzma-rust2 (Apache-2.0) to decompress it (kb #1611). Both are pure Rust and compatible
   with GPL-3.0-or-later.
-- `crates/epic` is written clean-room from the protocol facts of `docs/epic-api-behaviour-spec.md`, with no code of
+- `crates/epic` is written clean-room from the protocol facts of `docs/concepts/epic-api-behaviour-spec.md`, with no code of
   legendary-gl (GPL-3.0-or-later). The only values copied from legendary-gl 0.21.1 (`legendary/api/egs.py`) are the
   official Epic Games Launcher's OAuth client id and secret, Epic's own identifiers, pinned as constants (decision
-  D3 of `docs/epic-legendary-integration-analysis.md`). It adds no dependency.
+  D3 of `docs/concepts/epic-legendary-integration-analysis.md`). It adds no dependency.
 - `crates/mods` adds zip 9.1.3 (MIT) and sevenz-rust2 0.24.1 (Apache-2.0) to read mod archives (decision #1234),
   with deflate64 (MIT), ppmd-rust (CC0-1.0 OR MIT-0), typed-path (MIT OR Apache-2.0) and lzma-rust2 0.23 (Apache-2.0,
   beside the 0.25 crates/amazon uses). All are pure Rust and compatible with GPL-3.0-or-later. bzip2 support is left
@@ -77,14 +77,14 @@ similar permissive terms. Exceptions this review found:
   permission covers only combining with UnRAR; `scripts/licenses.py check` fails if unrar_sys is in the build and
   this component or its text is missing.
 - `crates/modpack` holds the mod pack format, its validator and resolver from
-  `docs/mod-packs-and-search-design.md` and adds no dependency: serde, thiserror, toml and uuid are already in the
+  `docs/concepts/mod-packs-and-search-design.md` and adds no dependency: serde, thiserror, toml and uuid are already in the
   workspace.
-- `crates/nexus` reads Nexus Mods' v1 API with the user's own key from the facts of `docs/mod-platforms-analysis.md`
+- `crates/nexus` reads Nexus Mods' v1 API with the user's own key from the facts of `docs/concepts/mod-platforms-analysis.md`
   and adds no dependency: md5, reqwest, serde, serde_json, sha2, tokio, toml and url are already in the workspace.
-- `crates/thunderstore` reads Thunderstore's public API from the facts of `docs/mod-platforms-analysis.md` and adds
+- `crates/thunderstore` reads Thunderstore's public API from the facts of `docs/concepts/mod-platforms-analysis.md` and adds
   no dependency: reqwest, serde, serde_json, sha2, tokio, toml and url are already in the workspace.
 - `crates/modio` reads mod.io's REST API v1 with the user's own key from the facts of
-  `docs/mod-platforms-analysis.md` and adds no dependency: md5, reqwest, serde, serde_json, sha2, tokio, toml and
+  `docs/concepts/mod-platforms-analysis.md` and adds no dependency: md5, reqwest, serde, serde_json, sha2, tokio, toml and
   url are already in the workspace.
 - `cbindgen`, `dwrote` and `option-ext` are MPL-2.0, used unmodified; their notices travel with the source.
 - `r-efi` offers LGPL-2.1-or-later as a third alternative; `self_cell` offers GPL-2.0-only as a second one. Neither

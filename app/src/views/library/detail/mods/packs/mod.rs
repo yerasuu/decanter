@@ -1,4 +1,4 @@
-//! Mod packs in the Mods tab (docs/mod-packs-and-search-design.md, sections 4 to 6): the game's
+//! Mod packs in the Mods tab (docs/concepts/mod-packs-and-search-design.md, sections 4 to 6): the game's
 //! packs, a new one made from the installed mods, its entries edited, and applying it. A pack is a
 //! recipe in `packs/` beside the mods; every pack file read from there goes through `Pack::parse`,
 //! since anything may have written it, and every write is read back through the same checks.

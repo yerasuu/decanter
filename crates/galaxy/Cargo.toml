@@ -11,7 +11,7 @@ rust-version.workspace = true
 workspace = true
 
 # No HTTP client on purpose: the service answers from what decanter stores and never reaches GOG
-# (docs/galaxy-local-service-plan.md, security requirement 9).
+# (docs/concepts/galaxy-local-service-plan.md, security requirement 9).
 [dependencies]
 # The per-process key and the digest of log_id: identifiers in logs that cannot be traced back to
 # the account or the games played (plan, requirement 7). Both are already in the graph.

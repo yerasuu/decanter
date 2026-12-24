@@ -1,6 +1,6 @@
 //! The local Galaxy service's [`GameStore`] over decanter's database: what a game's SDK reads and
 //! writes through `decanter-galaxy`, answered from the local tables only. Nothing here reaches
-//! GOG (docs/galaxy-local-service-plan.md, sections 3.2 and 5, requirement 9); syncing is
+//! GOG (docs/concepts/galaxy-local-service-plan.md, sections 3.2 and 5, requirement 9); syncing is
 //! `poll_achievements` and `seed_user_stats`, which never overwrite what this records.
 
 use core::num::{NonZeroI64, NonZeroU32};

@@ -1,5 +1,5 @@
 //! Third-party mods over an installed game, applied without writing to the install
-//! (docs/third-party-mods-design.md, decision #1205).
+//! (docs/concepts/third-party-mods-design.md, decision #1205).
 //!
 //! A game's mods live beside its install, in `<root>/decanter/mods/<store>/<game id>/`: one folder
 //! per mod with its `mod.toml`, shared by every account that has the game, and per account the set

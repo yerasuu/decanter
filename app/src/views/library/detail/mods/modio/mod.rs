@@ -2,7 +2,7 @@
 //! the user's own press, then the game's mod.io game (searched by title, chosen by the user and
 //! remembered beside its mods, its own record checked for third-party access every time), a page
 //! of its mods, a mod's files and dependencies, and installing one file through the same import
-//! as any archive (docs/mod-platforms-analysis.md, section 3). The network is `decanter_modio`'s.
+//! as any archive (docs/concepts/mod-platforms-analysis.md, section 3). The network is `decanter_modio`'s.
 //!
 //! Every search is a request, so a page is kept in memory for ten minutes (design, section 2.4):
 //! going back to a sort or a query already asked shows it again without asking mod.io.

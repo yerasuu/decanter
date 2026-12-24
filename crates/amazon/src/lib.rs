@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Amazon Games: the account session, the library listing, a game's file manifest, installing it
 //! and what launching it needs (kb #1520, #1521, #1611 and #1613, stages S1 to S5 of
-//! docs/amazon-nile-integration-analysis.md).
+//! docs/concepts/amazon-nile-integration-analysis.md).
 //!
 //! Amazon documents none of this. The wire protocol is the one
 //! [nile](https://github.com/imLinguin/nile) speaks and the

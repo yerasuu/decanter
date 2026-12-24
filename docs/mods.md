@@ -1,6 +1,6 @@
 # Third-party mods
 
-What is built of [third-party-mods-design.md](third-party-mods-design.md): phases 1 to 4 for GOG, Amazon Games and Epic Games
+What is built of [third-party-mods-design.md](concepts/third-party-mods-design.md): phases 1 to 4 for GOG, Amazon Games and Epic Games
 games, and Steam games copied into their install (see Steam games below): loose folders and zip, 7z or RAR archives, DLL overrides and load order, update checks and the uninstall dialog. The code is `crates/mods` (data, import, archives, play tree) and `app/src/mods.rs` (launch);
 the Mods tab of the game's detail view is `app/src/views/library/detail/mods/`.
 
@@ -91,7 +91,7 @@ The Mods tab has a row of sections: *Instalados (N)* (the mod list with its orde
 *Añadir archivo comprimido…* and *Añadir carpeta de mod...*), then *Thunderstore*, *mod.io* and *Nexus Mods* (the last
 only with its experimental switch on); a later section (packs) is one more `search::Section` variant. Each provider
 section is the whole width of the tab (`mods/search/` in the app; design
-[mod-packs-and-search-design.md](mod-packs-and-search-design.md) sections 2.3 to 2.5, decision #1635): a top bar with
+[mod-packs-and-search-design.md](concepts/mod-packs-and-search-design.md) sections 2.3 to 2.5, decision #1635): a top bar with
 the provider's name, the mapped game or community with *Cambiar juego* (*Cambiar comunidad* for Thunderstore), the
 account and request-budget lines; a search bar with the shared query box and that provider's sort and filter
 controls; the results on the left (picture, name, author, summary, numbers, flags, platform label, adult badge,
@@ -171,7 +171,7 @@ entry Steam has installed gets the same Mods tab, Nexus Mods browser included (`
 ## Thunderstore
 
 The Thunderstore section is its browser (`crates/thunderstore`, `mods/thunderstore/` in the app;
-[mod-platforms-analysis.md](mod-platforms-analysis.md) section 2). No account; nothing is asked of Thunderstore until
+[mod-platforms-analysis.md](concepts/mod-platforms-analysis.md) section 2). No account; nothing is asked of Thunderstore until
 the user acts, requests are paced to one a second and name decanter in the User-Agent, HTTPS only, redirects only to
 `*.thunderstore.io`.
 
@@ -199,7 +199,7 @@ the user acts, requests are paced to one a second and name decanter in the User-
 ## mod.io
 
 The mod.io section is its browser (`crates/modio`, `mods/modio/` in the app;
-[mod-platforms-analysis.md](mod-platforms-analysis.md) section 3) on mod.io's REST API v1. decanter ships no API key
+[mod-platforms-analysis.md](concepts/mod-platforms-analysis.md) section 3) on mod.io's REST API v1. decanter ships no API key
 (decision #1629): the user makes one at `https://mod.io/me/access` and saves it in *Ajustes › General › mod.io*, which
 also has *Probar clave* (`GET /games?_limit=1`) and *Borrar clave*. The key lives in the keyring
 (`SecretKey::MODIO`, entry `modio/api_key`), travels only as the `api_key` query parameter to `api.mod.io`, and never
@@ -231,7 +231,7 @@ a 429 holds every request back for its `retry-after` (60 s when 0 or missing), a
 
 Off by default, behind Ajustes' experimental switch (see Credits and attribution).
 The Nexus Mods section is its browser (`crates/nexus`, `mods/nexus/` in the app;
-[mod-platforms-analysis.md](mod-platforms-analysis.md) section 1). decanter registers no application and ships no key
+[mod-platforms-analysis.md](concepts/mod-platforms-analysis.md) section 1). decanter registers no application and ships no key
 (decision #1629): each user pastes a personal API key in Ajustes › General, kept in the OS keyring
 (`SecretKey::NEXUS`, `nexusmods/api_key`) and sent only to `api.nexusmods.com` in the `apikey` header. *Probar clave*
 asks `/v1/users/validate.json` and shows the account and whether it is Premium. No `nxm://` handler is registered.
@@ -271,7 +271,7 @@ asks `/v1/users/validate.json` and shows the account and whether it is Premium. 
 ## Credits and attribution
 
 What each platform asks of decanter, with its source, is in
-[mod-platforms-attribution.md](mod-platforms-attribution.md) (rows marked unverified follow the conservative reading;
+[mod-platforms-attribution.md](concepts/mod-platforms-attribution.md) (rows marked unverified follow the conservative reading;
 every text is in `app/locales/<lang>/mods_credits.<lang>.yml`, so wording can change).
 
 - `mod.toml` `[origin]` also keeps the credits (`decanter_mods::ModCredits`), filled at install and refreshed by
@@ -302,7 +302,7 @@ every text is in `app/locales/<lang>/mods_credits.<lang>.yml`, so wording can ch
 ## Packs
 
 A pack is a named, ordered list of mod references for one game, as
-[mod-packs-and-search-design.md](mod-packs-and-search-design.md) sections 3 to 6 describe it: the format, validator,
+[mod-packs-and-search-design.md](concepts/mod-packs-and-search-design.md) sections 3 to 6 describe it: the format, validator,
 resolver, diff and plan are `crates/modpack`, the section is `app/src/views/library/detail/mods/packs/`. The Mods tab
 switches between *Instalados* and *Packs*; the Packs section lists the game's packs on the left and shows the chosen
 pack's entries, or its apply plan and progress, on the right.

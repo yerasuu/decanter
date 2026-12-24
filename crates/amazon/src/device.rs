@@ -2,7 +2,7 @@
 //! The three calls of Amazon's auth service: registering decanter as a launcher device, renewing
 //! its access token and deregistering it.
 //!
-//! Endpoints, field names and values are nile's as docs/amazon-nile-integration-analysis.md
+//! Endpoints, field names and values are nile's as docs/concepts/amazon-nile-integration-analysis.md
 //! sections 2.1 to 2.3 read them; nothing Amazon publishes describes them, so every shape is
 //! UNVERIFIED until the owner's spike (kb #1519). Where the analysis leaves a detail open the
 //! choice is marked INFER: the refresh and deregistration bodies are sent as JSON, and the refresh

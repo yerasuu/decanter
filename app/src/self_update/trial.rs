@@ -1,5 +1,5 @@
 //! A release installed file by file is trusted only once it has started
-//! (task #1813; decision 3 of docs/autoupdate-design.md, with the previous
+//! (task #1813; decision 3 of docs/concepts/autoupdate-design.md, with the previous
 //! version folder as the `.prev`): the process that hands over to it writes
 //! `trial` beside `current`, naming the release, the one to go back to and
 //! itself, and the release clears it once its main window is open. A start that

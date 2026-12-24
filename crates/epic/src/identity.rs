@@ -4,7 +4,7 @@
 //! Epic publishes no API and no third-party client policy for its launcher services, so decanter
 //! signs in as the official Epic Games Launcher: its login client and its user agents (spec,
 //! section 2.2). The values are pinned here rather than fetched at run time, so a rotation by Epic
-//! needs a decanter release (decision D3 of docs/epic-legendary-integration-analysis.md). The
+//! needs a decanter release (decision D3 of docs/concepts/epic-legendary-integration-analysis.md). The
 //! client id and secret are the only values taken from legendary-gl 0.21.1 (`api/egs.py`), and
 //! UNVERIFIED that Epic still accepts them. Presenting itself as that launcher is the account risk
 //! the consent notice tells the user about before the first login.

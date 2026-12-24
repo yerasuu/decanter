@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! A game's `fuel.json`, what Amazon's launcher starts it with (stage S5 of
-//! docs/amazon-nile-integration-analysis.md, section 5.1): `Main.Command`, `Main.Args` and
+//! docs/concepts/amazon-nile-integration-analysis.md, section 5.1): `Main.Command`, `Main.Args` and
 //! `Main.WorkingSubdirOverride`, relative to the game's folder.
 //!
 //! nile reads it with json5. Amazon documents neither the file nor which json5 features games use,

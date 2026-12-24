@@ -9,7 +9,7 @@ rust-version.workspace = true
 [lints]
 workspace = true
 
-# Written from the protocol facts of docs/amazon-nile-integration-analysis.md, never from nile's code
+# Written from the protocol facts of docs/concepts/amazon-nile-integration-analysis.md, never from nile's code
 # (decision #1518, D1).
 [dependencies]
 decanter-core.workspace = true

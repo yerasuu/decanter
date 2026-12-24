@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! mod.io: which mod.io game a library game is, that game's mods, a mod's files and dependencies,
 //! mod.io's terms of use, and downloading one modfile into the game's mods folder for
-//! decanter-mods' import, which alone extracts it (docs/mod-platforms-analysis.md, sections 3, 4
+//! decanter-mods' import, which alone extracts it (docs/concepts/mod-platforms-analysis.md, sections 3, 4
 //! and 6).
 //!
 //! decanter ships no API key of its own (decision #1629): every request carries the user's key,

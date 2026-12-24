@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Amazon's own Games SDK, fetched from Amazon's CDN into the library rather than shipped with
-//! decanter (stage S5 of docs/amazon-nile-integration-analysis.md, section 5.2): the files of the
+//! decanter (stage S5 of docs/concepts/amazon-nile-integration-analysis.md, section 5.2): the files of the
 //! launcher's update channel whose path holds `FuelSDK_x64.dll` or `AmazonGamesSDK_`, through the
 //! same signed manifest, host allow-list and hashed transfer as a game's files. What games call in
 //! it is UNKNOWN; nile only points `FUEL_DIR` and `AMAZON_GAMES_SDK_PATH` at it.

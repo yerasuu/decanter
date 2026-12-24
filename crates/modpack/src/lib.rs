@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Mod packs: a named, ordered list of mod references for one game, mixing providers and local
-//! archives (docs/mod-packs-and-search-design.md, sections 3, 5 and 8).
+//! archives (docs/concepts/mod-packs-and-search-design.md, sections 3, 5 and 8).
 //!
 //! A pack is a recipe, not state: [`Pack`] is the file shared and exported, checked as untrusted
 //! input wherever it is read; [`resolve`] turns its entries and their edges into the one sequence

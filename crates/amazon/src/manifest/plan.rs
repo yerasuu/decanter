@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! What an install or an update has to fetch and delete, by comparing the new manifest with the one
-//! saved at the last install (docs/amazon-nile-integration-analysis.md, section 4.3). Files are
+//! saved at the last install (docs/concepts/amazon-nile-integration-analysis.md, section 4.3). Files are
 //! whole objects: Amazon's delta format is unknown and unused, so a changed file is fetched again.
 
 use std::collections::{HashMap, HashSet};

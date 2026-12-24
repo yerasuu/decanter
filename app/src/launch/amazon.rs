@@ -1,5 +1,5 @@
 //! What an Amazon Games title gets before it starts under Proton (stage S5 of
-//! docs/amazon-nile-integration-analysis.md, sections 5.1 to 5.3): its `fuel.json`'s arguments and
+//! docs/concepts/amazon-nile-integration-analysis.md, sections 5.1 to 5.3): its `fuel.json`'s arguments and
 //! folder, Amazon's SDK fetched into the library once, and the variables nile hands it. No
 //! achievement hook and no cloud saves: Amazon offers decanter neither (section 6).
 

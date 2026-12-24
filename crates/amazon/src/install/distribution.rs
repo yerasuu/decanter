@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Where a game's files are: `GetGameDownload` on the distribution service, then `manifest.proto`
-//! and `files/<sha256>` under the URL it answers (docs/amazon-nile-integration-analysis.md,
+//! and `files/<sha256>` under the URL it answers (docs/concepts/amazon-nile-integration-analysis.md,
 //! section 4.1). UNVERIFIED against Amazon: whether that URL is pre-signed, which host serves it and
 //! whether it honours `Range` are what the owner's first install shows (U2).
 //!

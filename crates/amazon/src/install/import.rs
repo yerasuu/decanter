@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! Registering a game folder the user already has (stage S8 of docs/amazon-nile-integration-analysis.md,
+//! Registering a game folder the user already has (stage S8 of docs/concepts/amazon-nile-integration-analysis.md,
 //! section 4.3): the folder is hashed against Amazon's live manifest and, once it matches, recorded
 //! as the install without moving or copying a file. The folder is untrusted, so it is held to the
 //! shape a record needs and every file is reached through `disk::inside`, which refuses links.

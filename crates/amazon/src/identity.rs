@@ -4,7 +4,7 @@
 //! Amazon publishes no API and no third-party client policy for its games service, so every
 //! value here is the official Amazon Games launcher's as nile sends it
 //! ([nile](https://github.com/imLinguin/nile), `nile/constants.py` and `nile/api/authorization.py`
-//! as read in docs/amazon-nile-integration-analysis.md, sections 1.2 and 2.1; the
+//! as read in docs/concepts/amazon-nile-integration-analysis.md, sections 1.2 and 2.1; the
 //! [community research wiki](https://github.com/Lariaa/GameLauncherResearch/wiki/Amazon-Games)
 //! nile cites). UNVERIFIED against Amazon: the owner's spike with stock nile (kb #1519) confirms
 //! or corrects them. Registering as that launcher is the account risk the owner accepted (decision

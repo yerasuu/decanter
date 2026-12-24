@@ -1,6 +1,6 @@
 //! The local Galaxy service around one launch: decanter's process-wide listener on
 //! `127.0.0.1:9977`, the game registered by its Galaxy client id before it starts and released
-//! when the caller drops the lease (docs/galaxy-local-service-plan.md, sections 1.3, 1.4 and 3.1).
+//! when the caller drops the lease (docs/concepts/galaxy-local-service-plan.md, sections 1.3, 1.4 and 3.1).
 
 use core::time::Duration;
 use std::net::{Ipv4Addr, TcpListener};

@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Epic Games: the client of the official launcher's web services, which decanter speaks as that
-//! launcher (docs/epic-legendary-integration-analysis.md, option R of D4). It signs an account in
+//! launcher (docs/concepts/epic-legendary-integration-analysis.md, option R of D4). It signs an account in
 //! from the browser, keeps its session in the OS keyring, lists its library, and installs,
 //! verifies, updates and uninstalls its games and builds their offline command line; only
 //! [`install`], [`repair`], [`uninstall`] and [`discard`] write to the library. Its cloud saves are
 //! restored with [`download_saves`] and uploaded with [`upload_saves`], the one call that writes to
 //! the account.
 //!
-//! Epic documents none of this. The protocol is the one docs/epic-api-behaviour-spec.md describes,
+//! Epic documents none of this. The protocol is the one docs/concepts/epic-api-behaviour-spec.md describes,
 //! written from legendary-gl 0.21.1 as facts only: no code of legendary's is here (decisions #1225,
 //! #1541 and #1617), and every fact is UNVERIFIED against Epic until the owner's own tests. Every
 //! host lives in [`Host`]'s table, and every call ends in a [`CallError`] that keeps a refused

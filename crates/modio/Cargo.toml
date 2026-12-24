@@ -9,7 +9,7 @@ rust-version.workspace = true
 [lints]
 workspace = true
 
-# Read-only use of mod.io's REST API v1 with the user's own API key, as docs/mod-platforms-analysis.md
+# Read-only use of mod.io's REST API v1 with the user's own API key, as docs/concepts/mod-platforms-analysis.md
 # section 3 describes it; every archive is handed to decanter-mods' import, which alone extracts.
 [dependencies]
 decanter-core.workspace = true

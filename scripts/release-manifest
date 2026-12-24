@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Builds what decanter's file-level updater reads from a release: a manifest of an AppDir, each file
 compressed under its sha256, and a patch against the previous release for each large file that changed
-(docs/autoupdate-design.md, decision #1797).
+(docs/concepts/autoupdate-design.md, decision #1797).
 
   scripts/release-manifest APPDIR ARCH TAG OUT_DIR [--previous PREV_DIR]
 

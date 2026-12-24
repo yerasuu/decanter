@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Thunderstore: its communities (one per game), a community's packages, a package's versions and
 //! dependencies, and downloading a version's zip into the game's mods folder for decanter-mods'
-//! import, which alone extracts it (docs/mod-platforms-analysis.md, sections 2, 4 and 6).
+//! import, which alone extracts it (docs/concepts/mod-platforms-analysis.md, sections 2, 4 and 6).
 //!
 //! Thunderstore needs no account to read. Its README documents `/api/v1/package/`; the
 //! community-scoped listing and `/api/experimental/community/` are known only from secondary

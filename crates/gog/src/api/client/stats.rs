@@ -2,7 +2,7 @@
 //! One game's user stats with their definitions, from Galaxy's `gameplay.gog.com`, read only.
 //!
 //! GOG does not document this endpoint. Its path is the achievements one with `stats` in place
-//! of `achievements` (comet's `api/gog/stats.rs`, read in `docs/comet-integration-analysis.md`
+//! of `achievements` (comet's `api/gog/stats.rs`, read in `docs/concepts/comet-integration-analysis.md`
 //! §1.4), but keyed by the game's own Galaxy client id and borne by a session scoped to that game:
 //! the owner's read-only probe on 2026-11-03 (kb #1516) had GOG refuse the account session with
 //! the product id in the path (HTTP 403) and answer `{"total_count": N, "items": [...]}` this way,

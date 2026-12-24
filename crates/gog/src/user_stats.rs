@@ -1,6 +1,6 @@
 //! Seeds a game's user stats into the local tables before a launch, so that a local Galaxy
 //! service can answer `GetUserStats` when GOG cannot be reached (comet's `preload`, see
-//! `docs/comet-internals-gap-analysis.md` G15).
+//! `docs/concepts/comet-internals-gap-analysis.md` G15).
 //!
 //! GOG answers a game's stats only to a session scoped to that game, keyed by the build's own
 //! Galaxy client id, the exchange cloud saves already makes: the owner's read-only probe on

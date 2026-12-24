@@ -1,5 +1,5 @@
 //! What an Epic Games title gets before it starts under Proton (stage E6 of
-//! docs/epic-legendary-integration-analysis.md): the offline command line of spec section 8.2,
+//! docs/concepts/epic-legendary-integration-analysis.md): the offline command line of spec section 8.2,
 //! offline by decision D10 for every title, and the umu id the UMU database files its `appName`
 //! under. No exchange code, no ownership token and no EOS overlay (D11), so nothing secret reaches
 //! the game; no achievement hook and no cloud saves either.

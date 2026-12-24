@@ -2,7 +2,7 @@
 //! Nexus Mods with the user's own personal API key: checking the key, which Nexus game a library
 //! game is, a game's latest, trending and updated mods, a mod's files, and for Premium accounts
 //! downloading one into the game's mods folder for decanter-mods' import, which alone extracts it
-//! (docs/mod-platforms-analysis.md, sections 1, 4 and 6).
+//! (docs/concepts/mod-platforms-analysis.md, sections 1, 4 and 6).
 //!
 //! decanter registers no application with Nexus and ships no key of its own (decision #1629): each
 //! user pastes a personal key, kept in the OS keyring. The acceptable use policy, the rate limits

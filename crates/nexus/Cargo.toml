@@ -9,7 +9,7 @@ rust-version.workspace = true
 [lints]
 workspace = true
 
-# Nexus Mods' v1 API with the user's own personal key, as docs/mod-platforms-analysis.md section 1
+# Nexus Mods' v1 API with the user's own personal key, as docs/concepts/mod-platforms-analysis.md section 1
 # describes it; every archive is handed to decanter-mods' import, which alone extracts.
 [dependencies]
 decanter-core.workspace = true

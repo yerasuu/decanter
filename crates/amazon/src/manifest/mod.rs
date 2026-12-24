@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! A game's file manifest (`manifest.proto` next to the download URL), read and verified (kb #1611,
-//! stage S3 of docs/amazon-nile-integration-analysis.md, section 4.2).
+//! stage S3 of docs/concepts/amazon-nile-integration-analysis.md, section 4.2).
 //!
 //! The layout is a big-endian `u32` header length, a `ManifestHeader` protobuf and the body, the
 //! `Manifest` protobuf of package `tv.twitch.fuel.sds`, compressed as the header says. Tag numbers

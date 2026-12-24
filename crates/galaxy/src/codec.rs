@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! The frame both ends write: a big-endian `u16` header length, a protobuf header, then
-//! `header.size` payload bytes (comet `utils.rs:27-45`; docs/comet-internals-gap-analysis.md 1.1).
+//! `header.size` payload bytes (comet `utils.rs:27-45`; docs/concepts/comet-internals-gap-analysis.md 1.1).
 
 use core::time::Duration;
 use std::io;
