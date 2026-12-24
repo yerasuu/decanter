@@ -31,6 +31,10 @@ pub enum Error {
     /// Input refused before anything was sent.
     #[error("invalid {what}")]
     InvalidInput { what: &'static str },
+    /// The stored session could not be read or replaced, a local problem that says nothing about
+    /// whether GOG still takes it.
+    #[error("the stored GOG session is unavailable: {reason}")]
+    Store { reason: String },
     /// The HTTP client itself could not be built.
     #[error("building the GOG HTTP client failed")]
     Setup(#[source] reqwest::Error),

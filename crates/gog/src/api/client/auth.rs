@@ -46,10 +46,8 @@ const ACCOUNT_ID_MAX_LEN: usize = 20;
 
 /// One account's session, both as GOG's token endpoint answers it and as the keyring stores it.
 ///
-/// The keyring holds this struct serialized with `serde_json`, and the session store compares
-/// that text to decide whether to write again: the field order, the names and the absence of any
-/// skipping are therefore a storage format, and changing them would rewrite or drop every stored
-/// session. The two tokens are [`Secret`]s, written as the plain strings they always were; no
+/// The keyring holds this struct serialized with `serde_json`: the names and the absence of any
+/// skipping are therefore a storage format, and changing them would drop every stored session. The two tokens are [`Secret`]s, written as the plain strings they always were; no
 /// `Debug` either, since `session_id` is not one.
 #[derive(Serialize, Deserialize)]
 pub struct Token {
@@ -158,6 +156,10 @@ pub(super) async fn exchange_code(http: &reqwest::Client, code: &str) -> Result<
 /// Spends `refresh_token` on a new session, which replaces the old one whole: the refresh token
 /// it carries is the only one GOG will accept next time.
 pub(super) async fn refresh(http: &reqwest::Client, refresh_token: &Secret) -> Result<Token, Error> {
+    #[cfg(test)]
+    if let Some(answer) = fake::refresh(refresh_token).await {
+        return answer;
+    }
     let query = [
         ("client_id", CLIENT_ID),
         ("client_secret", CLIENT_SECRET),
@@ -185,4 +187,69 @@ fn is_login_code(code: &str) -> bool {
         && code
             .bytes()
             .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.' | b'~'))
+}
+
+/// GOG's side of a renewal for the tests of the session store: only the newest refresh token of
+/// an account is accepted, once.
+#[cfg(test)]
+pub(crate) mod fake {
+    use std::collections::HashMap;
+    use std::sync::{Mutex, PoisonError};
+    use std::time::Duration;
+
+    use super::{Error, Secret, TOKEN_REFRESH, Token, unix_now};
+
+    static NEWEST: Mutex<Option<HashMap<String, u32>>> = Mutex::new(None);
+
+    /// A session of `account_id` as its login gives it, its access token expired or good for an hour.
+    pub(crate) fn log_in(account_id: &str, is_expired: bool) -> Token {
+        NEWEST
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get_or_insert_default()
+            .insert(account_id.to_owned(), 0);
+        let mut token = issued(account_id, 0);
+        if is_expired {
+            token.updated_at = 0;
+        }
+        token
+    }
+
+    fn issued(account_id: &str, number: u32) -> Token {
+        Token {
+            expires_in: 3600,
+            scope: String::new(),
+            token_type: "bearer".to_owned(),
+            access_token: Secret::from(format!("access-{account_id}-{number}")),
+            user_id: account_id.to_owned(),
+            refresh_token: Secret::from(format!("fake-{account_id}-{number}")),
+            session_id: String::new(),
+            updated_at: unix_now(),
+        }
+    }
+
+    /// `None` for a token none of these sessions has.
+    pub(super) async fn refresh(spent: &Secret) -> Option<Result<Token, Error>> {
+        let (account_id, number) = spent.expose().strip_prefix("fake-")?.split_once('-')?;
+        let number: u32 = number.parse().ok()?;
+        let is_newest = {
+            let mut newest = NEWEST.lock().unwrap_or_else(PoisonError::into_inner);
+            let newest = newest.as_mut()?.get_mut(account_id)?;
+            let is_newest = *newest == number;
+            if is_newest {
+                *newest += 1;
+            }
+            is_newest
+        };
+        // The answer is on its way.
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        Some(if is_newest {
+            Ok(issued(account_id, number + 1))
+        } else {
+            Err(Error::Rejected {
+                call: TOKEN_REFRESH.name,
+                reason: "HTTP 400".to_owned(),
+            })
+        })
+    }
 }

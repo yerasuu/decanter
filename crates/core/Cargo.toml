@@ -9,6 +9,10 @@ rust-version.workspace = true
 [lints]
 workspace = true
 
+[features]
+# `secrets::use_memory`, for the tests of the crates that keep sessions.
+memory-secrets = []
+
 [dependencies]
 rusqlite = { workspace = true, features = ["bundled"] }
 serde = { workspace = true, features = ["derive"] }

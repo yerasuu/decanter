@@ -1275,6 +1275,8 @@ mod tests {
 
     /// Product 2 at build A with DLC 3, whose folder holds `files`.
     fn installed_game(name: &str, files: &[(&str, &str)]) -> anyhow::Result<(Library, std::path::PathBuf)> {
+        // An update asks for the account's session, which must not come from the user's own keyring.
+        decanter_core::secrets::use_memory();
         let root = std::env::temp_dir().join(format!("decanter-{name}-{}", std::process::id()));
         let library = Library::new(&root);
         let manifest = library.manifest_path("7", Storefront::Gog, "2").context("ids")?;

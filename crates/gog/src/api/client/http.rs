@@ -13,6 +13,7 @@ use super::Error;
 use decanter_core::secrets::Secret;
 
 use super::auth::{self, Token, duplicate};
+use crate::{session, session_lock};
 
 /// Every host this client talks to, so the redirect policy and the URLs come from one list.
 #[derive(Clone, Copy)]
@@ -79,11 +80,13 @@ pub(super) struct Call {
 
 /// An async GOG client holding one account's session.
 ///
-/// GOG rotates the refresh token on use, so a renewed [`Token`] must be stored again: read it
-/// back with [`Client::token`] after a call and persist it when it changed, failed calls
-/// included, since the refresh may have succeeded before the call that then failed.
+/// GOG rotates the refresh token on use, so a renewed [`Token`] has to replace the stored one at
+/// once: a client of a stored session does that itself, and one fresh from a login leaves it to the
+/// login, which reads the session back with [`Client::token`].
 pub struct Client {
     http: reqwest::Client,
+    /// The account whose stored session this is; `None` until a login stores it.
+    account_id: Option<String>,
     /// Behind one lock so that callers who find the token expired at the same time refresh it
     /// once: a second refresh would spend a refresh token GOG has already rotated, and GOG reads
     /// that as a revoked session.
@@ -91,15 +94,16 @@ pub struct Client {
 }
 
 impl Client {
-    /// A client for a session stored earlier.
+    /// A client for `token`, the session stored for `account_id`.
     ///
     /// # Errors
     ///
     /// [`Error::Setup`] when the HTTP client cannot be built.
     #[inline]
-    pub fn new(token: Token) -> Result<Self, Error> {
+    pub fn new(account_id: &str, token: Token) -> Result<Self, Error> {
         Ok(Self {
             http: http_client()?,
+            account_id: Some(account_id.to_owned()),
             token: RwLock::new(token),
         })
     }
@@ -117,11 +121,12 @@ impl Client {
         let token = auth::exchange_code(&http, code).await?;
         Ok(Self {
             http,
+            account_id: None,
             token: RwLock::new(token),
         })
     }
 
-    /// The session as it is now, to be stored in place of the one this client started with.
+    /// The session as it is now.
     #[inline]
     pub async fn token(&self) -> Token {
         self.token.read().await.clone()
@@ -176,22 +181,54 @@ impl Client {
     }
 
     /// Replaces the session whose access token was `seen`, unless another caller already did
-    /// while this one waited for the lock. Every renewal goes through here, so this is where a
-    /// renewed session is held to the account it replaces: the session store would otherwise
-    /// file another account's tokens under this account's id.
+    /// while this one waited for the lock. Every renewal goes through here.
     async fn renew(&self, seen: &Secret) -> Result<Secret, Error> {
         let mut token = self.token.write().await;
         if token.access_token.expose() == seen.expose() {
-            let renewed = auth::refresh(&self.http, &token.refresh_token).await?;
-            if renewed.user_id != token.user_id {
-                return Err(Error::Rejected {
-                    call: "token refresh",
-                    reason: "renewed session belongs to another account".to_owned(),
-                });
-            }
-            *token = renewed;
+            *token = match &self.account_id {
+                Some(account_id) => self.renew_stored(account_id, seen).await?,
+                None => self.spend(&token).await?,
+            };
         }
         Ok(duplicate(&token.access_token))
+    }
+
+    /// Renews the session stored for `account_id` and stores the outcome, all under the account's
+    /// [`session_lock`]: another client of it, in this process or not, may have renewed it since this
+    /// one read it, and its session is then used rather than spending a refresh token GOG no longer
+    /// takes. A session logged out meanwhile stays so.
+    async fn renew_stored(&self, account_id: &str, seen: &Secret) -> Result<Token, Error> {
+        let _guard = session_lock::hold(account_id).await;
+        let failed = |err: anyhow::Error| Error::Store {
+            reason: format!("{err:#}"),
+        };
+        let Some(stored) = session::stored(account_id).await.map_err(failed)? else {
+            return Err(Error::Rejected {
+                call: "token refresh",
+                reason: "the account was logged out".to_owned(),
+            });
+        };
+        if stored.access_token.expose() != seen.expose() && !stored.expires_within(HANDOUT_MARGIN_SECS) {
+            tracing::debug!(account_id, "another caller renewed the GOG session, using it");
+            return Ok(stored);
+        }
+        let renewed = self.spend(&stored).await?;
+        session::store(account_id, &renewed).await.map_err(failed)?;
+        tracing::info!(account_id, "stored the renewed GOG session");
+        Ok(renewed)
+    }
+
+    /// The session GOG gives for `token`'s refresh token, held to the account it replaces: the
+    /// session store would otherwise file another account's tokens under this account's id.
+    async fn spend(&self, token: &Token) -> Result<Token, Error> {
+        let renewed = auth::refresh(&self.http, &token.refresh_token).await?;
+        if renewed.user_id != token.user_id {
+            return Err(Error::Rejected {
+                call: "token refresh",
+                reason: "renewed session belongs to another account".to_owned(),
+            });
+        }
+        Ok(renewed)
     }
 
     /// Sends an authorized GET and hands the body to `accept`. A rejection with an access token

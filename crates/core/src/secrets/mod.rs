@@ -30,12 +30,16 @@ mod file;
 #[cfg(unix)]
 pub mod handoff;
 mod key;
+#[cfg(feature = "memory-secrets")]
+mod memory;
 mod native;
 mod secret;
 mod store;
 
 pub use file::{FileError, FileOffer, file_path};
 pub use key::{SecretKey, SecretKind, ShadnetSecret};
+#[cfg(feature = "memory-secrets")]
+pub use memory::use_memory;
 pub use secret::Secret;
 pub use store::{BackendKind, Forgotten, Listing, Status, Store, StoreError};
 

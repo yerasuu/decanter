@@ -11,7 +11,6 @@
 //! no notion of a profile at all.
 
 use anyhow::Context as _;
-use decanter_core::secrets::Secret;
 
 use crate::api::client::{CLIENT_ID, Client, REDIRECT_URI};
 
@@ -77,15 +76,12 @@ pub async fn log_in(pasted_code: &str) -> anyhow::Result<Account> {
             .await
             .map_err(|err| crate::session::failed("GOG session check failed", err))
     );
-    // Read the token back out: fetching user data may have refreshed it.
-    let credentials = Secret::from(crate::achv_try!(
-        serde_json::to_string(&client.token().await).context("serializing the GOG session")
-    ));
-    // Under the account's lock so that a call still running on a previous
-    // session finishes first, instead of storing its token over this one.
+    // Under the account's lock so that a renewal of a previous session in
+    // progress finishes first, instead of storing its token over this one.
     {
         let _guard = crate::session_lock::hold(&user.id).await;
-        crate::achv_try!(crate::write_session(&user.id, credentials).await);
+        // Read the token back out: fetching user data may have refreshed it.
+        crate::achv_try!(crate::session::store(&user.id, &client.token().await).await);
     }
     tracing::info!(account_id = %user.id, "GOG login succeeded");
 
@@ -97,8 +93,10 @@ pub async fn log_in(pasted_code: &str) -> anyhow::Result<Account> {
 
 /// Drops the stored session. Who the account belonged to isn't recorded
 /// anywhere else — [`crate::check_session`] answers that by asking GOG — so forgetting
-/// the credentials is the whole of logging out.
+/// the credentials is the whole of logging out. A renewal in progress is
+/// waited for, since it would otherwise store the session again.
 pub async fn log_out(account_id: &str) -> anyhow::Result<()> {
+    let _guard = crate::session_lock::hold(account_id).await;
     crate::clear_session(account_id).await?;
     tracing::info!(account_id, "logged out of GOG account");
     Ok(())

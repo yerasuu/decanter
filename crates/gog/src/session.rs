@@ -11,7 +11,6 @@ use decanter_core::secrets::Secret;
 
 use crate::api::client::{Client, Error, Token};
 use crate::auth::Account;
-use crate::session_lock;
 
 pub enum SessionState {
     Valid(Account),
@@ -80,12 +79,12 @@ fn state_after(account_id: &str, err: Error) -> anyhow::Result<SessionState> {
             tracing::warn!(account_id, reason, "GOG did not answer the session check");
             Ok(SessionState::Unreachable(reason))
         }
-        Error::InvalidInput { .. } | Error::Setup(_) => Err(anyhow::Error::new(err)),
+        Error::InvalidInput { .. } | Error::Store { .. } | Error::Setup(_) => Err(anyhow::Error::new(err)),
     }
 }
 
-/// Runs `call` against a [`Client`] built from this account's stored session
-/// and stores the session it ends with, then hands back what `call` returned.
+/// Runs `call` against a [`Client`] built from this account's stored session, which stores what it
+/// renews, then hands back what `call` returned.
 ///
 /// # Errors
 ///
@@ -122,68 +121,123 @@ pub(crate) async fn live_token(account_id: &str) -> anyhow::Result<Token> {
 /// [`with_client`] for callers that read GOG's answer themselves; `None` when
 /// no session is stored.
 ///
-/// The session is stored again after every call, failed ones included: GOG
-/// rotates the refresh token on use, and a renewal can succeed before the
-/// request that then fails, so skipping the store would leave only a spent
-/// refresh token in the keyring. No two callers may start from the same
-/// stored refresh token, so loading, the renewal due at the start and each
-/// store run under the account's [`session_lock`]; `call` itself runs
-/// without it, since a long pass (the order history, the library listing)
-/// would otherwise keep a game launch waiting for its session. The final store
-/// replaces only the session this call stored at the start: if another caller
-/// stored a newer one meanwhile, that one stays.
+/// GOG rotates the refresh token on use, so no two callers may spend the same
+/// one: the client holds the account's [`session_lock`](crate::session_lock)
+/// for each renewal, from reading the stored session until the renewed one
+/// replaces it. `call` itself runs without it, since a long pass (the order
+/// history, the library listing) would otherwise keep a game launch waiting
+/// for its session.
 async fn locked<T>(account_id: &str, call: impl AsyncFnOnce(&Client) -> T) -> anyhow::Result<Option<T>> {
-    let guard = session_lock::hold(account_id).await;
-
-    let Some(stored) = crate::achv_try!(crate::read_session(account_id).await) else {
+    let Some(token) = crate::achv_try!(stored(account_id).await) else {
         tracing::debug!(account_id, "no GOG session stored for this account");
+        return Ok(None);
+    };
+    let client = crate::achv_try!(Client::new(account_id, token).context("building the GOG HTTP client"));
+
+    match client.fresh_token().await {
+        Ok(_) => {}
+        // The renewed session is lost with it, so `call` could only be refused with the spent one.
+        Err(err @ Error::Store { .. }) => return Err(anyhow::Error::new(err)),
+        // A refusal here is reported by `call`'s own request, which meets the same stored session.
+        Err(err) => {
+            tracing::debug!(account_id, error = %err, "GOG session renewal at the start of a call failed");
+        }
+    }
+    Ok(Some(call(&client).await))
+}
+
+pub(crate) async fn stored(account_id: &str) -> anyhow::Result<Option<Token>> {
+    let Some(stored) = crate::achv_try!(crate::read_session(account_id).await) else {
         return Ok(None);
     };
     // serde_json quotes the offending value in its message, and here that value is part of a
     // stored session: only where it failed is kept.
-    let token: Token = crate::achv_try!(serde_json::from_str(stored.expose()).map_err(|err| anyhow::anyhow!(
-        "stored GOG session is corrupt: {:?} error at line {} column {}",
-        err.classify(),
-        err.line(),
-        err.column()
-    )));
-    let client = crate::achv_try!(Client::new(token).context("building the GOG HTTP client"));
-
-    // A refusal here is reported by `call`'s own request, which meets the same stored session.
-    if let Err(err) = client.fresh_token().await {
-        tracing::debug!(account_id, error = %err, "GOG session renewal at the start of a call failed");
-    }
-    let started = crate::achv_try!(serialize(&client).await);
-    if started.expose() != stored.expose() {
-        crate::achv_try!(crate::write_session(account_id, Secret::from(started.expose().to_owned())).await);
-        tracing::info!(account_id, "stored the renewed GOG session");
-    }
-    drop(guard);
-
-    let answer = call(&client).await;
-
-    let ended = crate::achv_try!(serialize(&client).await);
-    if ended.expose() != started.expose() {
-        let _guard = session_lock::hold(account_id).await;
-        let current = crate::achv_try!(crate::read_session(account_id).await);
-        if current.is_some_and(|stored_now| stored_now.expose() == started.expose()) {
-            crate::achv_try!(crate::write_session(account_id, ended).await);
-            tracing::info!(account_id, "stored the renewed GOG session");
-        } else {
-            tracing::debug!(account_id, "another caller stored a newer GOG session, keeping it");
-        }
-    }
-    Ok(Some(answer))
+    serde_json::from_str(stored.expose()).map(Some).map_err(|err| {
+        anyhow::anyhow!(
+            "stored GOG session is corrupt: {:?} error at line {} column {}",
+            err.classify(),
+            err.line(),
+            err.column()
+        )
+    })
 }
 
-async fn serialize(client: &Client) -> anyhow::Result<Secret> {
-    serde_json::to_string(&client.token().await)
-        .map(Secret::from)
-        .context("serializing the GOG session")
+/// Only with the account's [`session_lock`](crate::session_lock) held.
+pub(crate) async fn store(account_id: &str, token: &Token) -> anyhow::Result<()> {
+    let session = Secret::from(crate::achv_try!(
+        serde_json::to_string(token).context("serializing the GOG session")
+    ));
+    crate::write_session(account_id, session).await
 }
 
 /// One message with the whole cause chain, since callers show only the
 /// outermost one.
 pub(crate) fn failed(what: &str, err: Error) -> anyhow::Error {
     anyhow::anyhow!("{what}: {:#}", anyhow::Error::new(err))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use super::*;
+    use crate::api::client::fake;
+
+    async fn logged_in(account_id: &str, is_expired: bool) -> anyhow::Result<()> {
+        decanter_core::secrets::use_memory();
+        store(account_id, &fake::log_in(account_id, is_expired)).await
+    }
+
+    async fn stored_refresh_token(account_id: &str) -> anyhow::Result<Option<String>> {
+        let token = stored(account_id).await?;
+        Ok(token.map(|token| token.refresh_token.expose().to_owned()))
+    }
+
+    #[tokio::test]
+    async fn two_calls_renewing_midway_are_both_accepted() -> anyhow::Result<()> {
+        logged_in("101", false).await?;
+        let renew = || with_client("101", async |client| Ok(client.refresh().await.map(drop)?));
+        let (first, second) = tokio::join!(renew(), renew());
+        first?;
+        second?;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn a_renewal_midway_is_stored_before_the_call_ends() -> anyhow::Result<()> {
+        logged_in("102", false).await?;
+        let stored = with_client("102", async |client| {
+            client.refresh().await?;
+            stored_refresh_token("102").await
+        })
+        .await?;
+        assert_eq!(stored.as_deref(), Some("fake-102-1"));
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn a_logout_during_a_renewal_is_not_undone_by_it() -> anyhow::Result<()> {
+        logged_in("103", true).await?;
+        let log_out = async {
+            tokio::time::sleep(Duration::from_millis(30)).await;
+            crate::log_out("103").await
+        };
+        let (_, logged_out) = tokio::join!(live_token("103"), log_out);
+        logged_out?;
+        assert_eq!(stored_refresh_token("103").await?, None);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn a_call_outliving_a_logout_cannot_renew() -> anyhow::Result<()> {
+        logged_in("104", false).await?;
+        let renewed = with_client("104", async |client| {
+            crate::log_out("104").await?;
+            Ok(client.refresh().await.map(drop))
+        })
+        .await?;
+        assert!(matches!(renewed, Err(Error::Rejected { .. })));
+        assert_eq!(stored_refresh_token("104").await?, None);
+        Ok(())
+    }
 }

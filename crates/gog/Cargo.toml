@@ -36,6 +36,7 @@ dirs.workspace = true
 
 # The database probe of the local Galaxy service (examples/galaxy_db_probe.rs).
 [dev-dependencies]
+decanter-core = { workspace = true, features = ["memory-secrets"] }
 prost.workspace = true
 rusqlite.workspace = true
 tokio = { workspace = true, features = ["net", "io-util"] }

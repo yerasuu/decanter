@@ -102,7 +102,7 @@ mod tests {
         })
     }
 
-    /// What `session::locked` does at the start of a call, in a process of its own: a second open
+    /// What `Client::renew_stored` does, in a process of its own: a second open
     /// of the lock file conflicts with the first as another process's does.
     async fn process(dir: &Path, gog: &AsyncMutex<u32>, keyring: &AsyncMutex<u32>) -> Option<u32> {
         let _guard = across_processes(dir, "1").await;

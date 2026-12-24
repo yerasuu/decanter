@@ -17,6 +17,8 @@ mod stats;
 mod user;
 
 pub use achievements::Achievement;
+#[cfg(test)]
+pub(crate) use auth::fake;
 pub use auth::{CLIENT_ID, CLIENT_SECRET, REDIRECT_URI, Token};
 pub use catalog::{CatalogMods, CatalogProduct};
 pub use cloud_storage::{Bucket, CloudObject, Downloaded, GameSession};
