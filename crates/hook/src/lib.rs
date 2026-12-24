@@ -37,3 +37,4 @@ mod exports;
 mod ffi;
 mod hook;
 mod log;
+mod once;

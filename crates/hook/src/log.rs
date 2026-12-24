@@ -1,11 +1,17 @@
 //! Recording achievement unlocks (and a debugging breadcrumb trail)
 //! to a JSONL file beside the proxy DLL.
 
+use std::collections::BTreeSet;
 use std::ffi::c_char;
 use std::path::PathBuf;
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use crate::ffi::own_directory;
+use crate::once::once;
+
+/// Games call `SetAchievement` again for what is already earned, some every frame.
+static RECORDED: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
 
 /// Appends one unlock. Best effort in every direction: a missing path, an
 /// unwritable file or a non-UTF-8 achievement id all end with the game
@@ -19,12 +25,14 @@ pub(crate) fn record_unlock(name: *const c_char) {
     let Ok(name) = (unsafe { std::ffi::CStr::from_ptr(name) }).to_str() else {
         return;
     };
-    append(&format!(
-        r#"{{"kind":"unlock","at":{},"product_id":"{}","achievement":"{}"}}"#,
-        now(),
-        escape(&product_id()),
-        escape(name),
-    ));
+    once(&RECORDED, name, || {
+        append(&format!(
+            r#"{{"kind":"unlock","at":{},"product_id":"{}","achievement":"{}"}}"#,
+            now(),
+            escape(&product_id()),
+            escape(name),
+        ))
+    });
 }
 
 /// A hook-installation failure worth carrying home rather than just
@@ -57,10 +65,11 @@ fn now() -> u64 {
         .unwrap_or(0)
 }
 
-fn append(line: &str) {
+/// Whether the line reached the file.
+fn append(line: &str) -> bool {
     use std::io::Write;
     let Some(path) = log_path() else {
-        return;
+        return false;
     };
     // decanter's folder in a library it hasn't used yet may not exist; the
     // first line of a session would otherwise be lost, and every one after.
@@ -68,10 +77,9 @@ fn append(line: &str) {
         let _ = std::fs::create_dir_all(dir);
     }
     let Ok(mut file) = std::fs::OpenOptions::new().create(true).append(true).open(path) else {
-        return;
+        return false;
     };
-    let _ = writeln!(file, "{line}");
-    let _ = file.flush();
+    writeln!(file, "{line}").and_then(|()| file.flush()).is_ok()
 }
 
 /// A breadcrumb, so a run that never unlocks anything still says how far it

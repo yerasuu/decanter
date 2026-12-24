@@ -19,8 +19,8 @@ This sits in between: every export is forwarded to the real DLL
 unchanged, except that `Stats()` patches one vtable slot on the way
 through so `SetAchievement` passes through us first.
 
-**Nothing is sent anywhere yet.** Unlocks are appended to a JSONL file.
-Reporting them to GOG is a separate step.
+**Nothing is sent anywhere yet.** Unlocks are appended to a JSONL file,
+each achievement once per run of the game. Reporting them to GOG is a separate step.
 
 ## Building
 
@@ -51,7 +51,7 @@ To undo, delete the proxy and rename `Galaxy64.orig.dll` back.
 One JSON object per line:
 
 ```json
-{"unlocked_at":1756223400,"achievement":"ACH_FIRST_BLOOD","product_id":"1090734724"}
+{"kind":"unlock","at":1756223400,"product_id":"1090734724","achievement":"ACH_FIRST_BLOOD"}
 ```
 
 | Variable | Meaning |

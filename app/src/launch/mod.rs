@@ -547,10 +547,9 @@ fn show_failure(background: &Entity<Background>, game_id: &str, reason: &str, cx
 /// Polls GOG first, same as decanter's own CLI launch path already does
 /// after every session -- [`decanter_gog::hook::process_log`] can only
 /// attach a local unlock to an achievement this game's cache already
-/// knows the name of, so a game whose achievements were never fetched
-/// yet (never opened past its library card) would otherwise lose that
-/// unlock the moment the log is removed, with no cache row to retry it
-/// against later.
+/// knows the name of, so without it a game whose achievements were never
+/// fetched yet (never opened past its library card) would keep that unlock
+/// in the log until a later session.
 async fn apply_hook_log(account_id: &str, game: &InstalledGame, achievement_log: Option<&std::path::Path>) {
     if game.storefront != decanter_core::Storefront::Gog {
         return;
