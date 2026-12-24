@@ -1030,7 +1030,7 @@ pub async fn uninstall_dlc(
 ) -> anyhow::Result<()> {
     cancel(account_id, product_id).await;
 
-    let Some(mut parent) = library.read_manifest(account_id, Storefront::Gog, parent_id) else {
+    let Some(parent) = library.read_manifest(account_id, Storefront::Gog, parent_id) else {
         return Ok(());
     };
     if !parent.dlcs.contains_key(product_id) {
@@ -1083,14 +1083,7 @@ pub async fn uninstall_dlc(
         }
     }
 
-    parent.dlcs.remove(product_id);
-    parent.size_on_disk = Some(parent.size_on_disk.unwrap_or(0).saturating_sub(removed));
-    crate::achv_try!(
-        library
-            .write_manifest(&parent)
-            .inspect_err(|err| tracing::error!(product_id, parent_id, error = %err, "updating the game after removing its dlc failed"))
-            .context("updating the game after removing its DLC")
-    );
+    crate::achv_try!(forget_dlc(library, &parent, product_id, removed));
     tracing::info!(
         product_id,
         parent_id,
@@ -1098,6 +1091,25 @@ pub async fn uninstall_dlc(
         "dlc uninstall completed"
     );
     Ok(())
+}
+
+fn forget_dlc(library: &Library, parent: &InstalledGame, product_id: &str, removed: u64) -> anyhow::Result<()> {
+    // Read again because asking GOG for its files took a while: a launch, a settings change or another
+    // DLC may have written the manifest since `parent` was read.
+    let Some(mut parent) = library.read_manifest(&parent.account_id, parent.storefront, &parent.game_id) else {
+        tracing::info!(
+            product_id,
+            parent_id = parent.game_id,
+            "the game of the removed dlc was uninstalled meanwhile"
+        );
+        return Ok(());
+    };
+    parent.dlcs.remove(product_id);
+    parent.size_on_disk = Some(parent.size_on_disk.unwrap_or(0).saturating_sub(removed));
+    library
+        .write_manifest(&parent)
+        .inspect_err(|err| tracing::error!(product_id, parent_id = parent.game_id, error = %err, "updating the game after removing its dlc failed"))
+        .context("updating the game after removing its DLC")
 }
 
 /// Already gone is the outcome being asked for.
@@ -1145,11 +1157,8 @@ mod tests {
         }
     }
 
-    #[test]
-    fn a_dlc_keeps_what_its_game_recorded_during_the_download() -> anyhow::Result<()> {
-        let base = std::env::temp_dir().join(format!("decanter-record-dlc-{}", std::process::id()));
-        let library = Library::new(&base);
-        let before = InstalledGame {
+    fn recorded_game() -> InstalledGame {
+        InstalledGame {
             account_id: "1".to_owned(),
             storefront: Storefront::Gog,
             game_id: "2".to_owned(),
@@ -1171,7 +1180,14 @@ mod tests {
             umu_id: None,
             umu_store: None,
             prefix_of: None,
-        };
+        }
+    }
+
+    #[test]
+    fn a_dlc_keeps_what_its_game_recorded_during_the_download() -> anyhow::Result<()> {
+        let base = std::env::temp_dir().join(format!("decanter-record-dlc-{}", std::process::id()));
+        let library = Library::new(&base);
+        let before = recorded_game();
         let mut meanwhile = before.clone();
         meanwhile.last_played = Some(500);
         meanwhile.size_on_disk = Some(150);
@@ -1191,6 +1207,35 @@ mod tests {
         assert_eq!(after.size_on_disk, Some(160));
         assert_eq!(after.dlcs.keys().collect::<Vec<_>>(), ["3", "4"]);
         assert!(uninstalled.is_err());
+        assert!(!is_back);
+        Ok(())
+    }
+
+    #[test]
+    fn removing_a_dlc_keeps_what_its_game_recorded_meanwhile() -> anyhow::Result<()> {
+        let base = std::env::temp_dir().join(format!("decanter-forget-dlc-{}", std::process::id()));
+        let library = Library::new(&base);
+        let mut before = recorded_game();
+        before.dlcs.insert("3".to_owned(), dlc("Removed"));
+        let mut meanwhile = before.clone();
+        meanwhile.last_played = Some(500);
+        meanwhile.size_on_disk = Some(150);
+        meanwhile.dlcs.insert("4".to_owned(), dlc("Other"));
+        library.write_manifest(&meanwhile)?;
+
+        let forgotten = forget_dlc(&library, &before, "3", 30);
+        let after = library.read_manifest("1", Storefront::Gog, "2");
+        library.remove_manifest("1", Storefront::Gog, "2")?;
+        let uninstalled = forget_dlc(&library, &before, "3", 30);
+        let is_back = library.read_manifest("1", Storefront::Gog, "2").is_some();
+        std::fs::remove_dir_all(&base)?;
+
+        forgotten?;
+        uninstalled?;
+        let after = after.context("the manifest is gone")?;
+        assert_eq!(after.last_played, Some(500));
+        assert_eq!(after.size_on_disk, Some(120));
+        assert_eq!(after.dlcs.keys().collect::<Vec<_>>(), ["4"]);
         assert!(!is_back);
         Ok(())
     }
