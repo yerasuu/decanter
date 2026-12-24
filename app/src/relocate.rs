@@ -45,7 +45,12 @@ pub fn move_game(account_id: &str, game_id: &str, to: &Path, progress: &Progress
         crate::running::claim(crate::running::Game::pc(account_id, game_id))
             .map_err(|_busy| Text::new("storage.errors.running"))
     );
-    move_between(&library, game, &from, to, progress)
+    let free = if crate::state::same_disk(&from, to) {
+        None
+    } else {
+        decanter_core::disk_usage(to).map(|(free, _)| free)
+    };
+    move_between(&library, game, &from, to, free, progress)
 }
 
 /// Whose games decanter installed or added itself; a Steam entry's files are Steam's to move.
@@ -65,11 +70,13 @@ fn movable(library: &Library, account_id: &str, game_id: &str) -> Option<Install
 /// A folder of the game and where it goes.
 type Folder = (PathBuf, PathBuf);
 
+/// `free` is the room in `to`, `None` when it is not known or nothing has to be copied.
 fn move_between(
     library: &Library,
     game: InstalledGame,
     from: &Path,
     to: &Path,
+    free: Option<u64>,
     progress: &Progress,
 ) -> Result<(), Text> {
     let (account_id, game_id) = (game.account_id.clone(), game.game_id.clone());
@@ -104,6 +111,7 @@ fn move_between(
     let ready = mods.as_ref().map_or(Ok(()), |(old, _)| old.unlink_play_trees());
     let moved = ready
         .map_err(Text::verbatim)
+        .and_then(|()| free.map_or(Ok(()), |free| check_room(&folders, to, free)))
         .and_then(|()| move_folders(&folders, progress).map_err(|err| err.localized()))
         .and_then(|()| copy_records(&game, from, to).inspect_err(|_| put_back(&folders)));
     if let Some((old, new)) = &mods {
@@ -156,6 +164,26 @@ fn create_parent(path: &Path) -> Result<(), Text> {
             .arg("path", parent.display())
             .arg("error", err)
     })
+}
+
+/// Refuses, before anything is copied, a game that doesn't fit in `to` whole.
+fn check_room(folders: &[Folder], to: &Path, free: u64) -> Result<(), Text> {
+    let mut needed = 0_u64;
+    for (old, _) in folders.iter().filter(|(old, _)| old.is_dir()) {
+        let size = crate::achv_try!(decanter_core::directory_size(old).map_err(|err| {
+            tracing::error!(dir = %old.display(), %err, "could not measure a folder of the game");
+            transfer::Error::Measure { path: old.clone(), err }.localized()
+        }));
+        needed = needed.saturating_add(size);
+    }
+    if needed > free {
+        tracing::warn!(to = %to.display(), needed, free, "refusing to move a game that doesn't fit");
+        return Err(Text::new("storage.queue.errors.full")
+            .arg("path", to.display())
+            .arg("needed", crate::format::bytes(needed))
+            .arg("free", crate::format::bytes(free)));
+    }
+    Ok(())
 }
 
 /// Moves each folder that is there. Half a game in each library folder runs
@@ -450,8 +478,12 @@ mod tests {
         }
 
         fn move_it(&self) -> Result<(), Box<dyn Error>> {
+            self.move_with(None)
+        }
+
+        fn move_with(&self, free: Option<u64>) -> Result<(), Box<dyn Error>> {
             let game = movable(&self.library, "1", "2").ok_or("not movable")?;
-            move_between(&self.library, game, &self.from, &self.to, &Progress::default())
+            move_between(&self.library, game, &self.from, &self.to, free, &Progress::default())
                 .map_err(|err| err.to_string().into())
         }
     }
@@ -614,6 +646,24 @@ mod tests {
         fs::set_permissions(&closed, fs::Permissions::from_mode(0o755))?;
         assert!(failed);
         lab.expect_whole_in(&lab.from)
+    }
+
+    #[test]
+    fn a_game_moves_only_where_its_prefix_mods_and_saves_fit_too() -> Tested {
+        let lab = modded("room")?;
+        let everything = [
+            "common/Game",
+            "compatdata/1/2",
+            "decanter/mods/gog/2",
+            "decanter/kept-saves/gog/2/1-100",
+        ]
+        .iter()
+        .map(|folder| decanter_core::directory_size(&lab.from.join(folder)))
+        .sum::<std::io::Result<u64>>()?;
+        assert!(lab.move_with(Some(everything.saturating_sub(1))).is_err());
+        lab.expect_whole_in(&lab.from)?;
+        lab.move_with(Some(everything))?;
+        lab.expect_whole_in(&lab.to)
     }
 
     #[test]

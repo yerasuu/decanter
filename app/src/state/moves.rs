@@ -108,7 +108,9 @@ pub struct MoveJob {
     pub from: PathBuf,
     pub to: PathBuf,
     /// What has to fit in `to`: nothing for a move within one disk, which
-    /// is a rename.
+    /// is a rename. For a game it is only its recorded size, since its prefix
+    /// and mods take a walk to measure: [`crate::relocate::move_game`] counts
+    /// them before it copies.
     pub needed: u64,
     pub status: MoveStatus,
 }
@@ -449,7 +451,7 @@ fn room_needed(item: &Movable, to: &Path) -> u64 {
 }
 
 #[cfg(unix)]
-fn same_disk(left: &Path, right: &Path) -> bool {
+pub fn same_disk(left: &Path, right: &Path) -> bool {
     use std::os::unix::fs::MetadataExt as _;
     matches!((std::fs::metadata(left), std::fs::metadata(right)), (Ok(left), Ok(right)) if left.dev() == right.dev())
 }
@@ -457,7 +459,7 @@ fn same_disk(left: &Path, right: &Path) -> bool {
 /// Without a device id to compare, every move counts as a copy, so the room
 /// check errs on asking for too much rather than too little.
 #[cfg(not(unix))]
-fn same_disk(_: &Path, _: &Path) -> bool {
+pub fn same_disk(_: &Path, _: &Path) -> bool {
     false
 }
 

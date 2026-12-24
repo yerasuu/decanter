@@ -19,7 +19,7 @@ pub use background::{Background, Download, DownloadKey, DownloadKind, InstallSta
 pub use gog_library::{GogLibrary, LibraryState, ModsState};
 pub use moves::{
     Movable, MoveFinished, MoveJob, MoveKey, MoveQueue, MoveStatus, Step as MoveStep, fraction as move_fraction,
-    moving_text, present_folders,
+    moving_text, present_folders, same_disk,
 };
 pub use ps::{
     Adding as PsAdding, DllOutcome, Fallback, JobKey, Offer as PsOffer, PortState, Ps, Stage, Track,
