@@ -61,25 +61,44 @@ pub async fn deploy(install_root: &Path, relative_paths: &[String]) -> anyhow::R
         tracing::info!(path = %real_dll.display(), "no achievement hook on this system, not deploying it");
         return Ok(false);
     };
+    swap_in(&real_dll, proxy).await?;
+    Ok(true)
+}
+
+/// The proxy loads the real DLL by this name and Galaxy's own never mentions it, so it tells any
+/// version of decanter's proxy from a DLL an update or a repair brought.
+fn is_proxy(dll: &[u8]) -> bool {
+    dll.windows(REAL_DLL_BACKUP.len())
+        .any(|window| window == REAL_DLL_BACKUP.as_bytes())
+}
+
+async fn swap_in(real_dll: &Path, proxy: &[u8]) -> anyhow::Result<()> {
     let backup = real_dll.with_file_name(REAL_DLL_BACKUP);
     if backup.is_file() {
-        // Already deployed -- a reinstall or repair landed the same file
-        // again, and re-renaming now would back up decanter's own proxy
-        // instead of the genuine DLL.
-        tracing::debug!(path = %real_dll.display(), "achievement hook already deployed, leaving it alone");
-        return Ok(true);
+        let current = tokio::fs::read(real_dll)
+            .await
+            .with_context(|| format!("reading {}", real_dll.display()))?;
+        if current == proxy {
+            return Ok(());
+        }
+        if is_proxy(&current) {
+            tokio::fs::write(real_dll, proxy)
+                .await
+                .context("updating decanter's achievement-hook proxy")?;
+            return Ok(());
+        }
     }
-    tokio::fs::rename(&real_dll, &backup)
+    tokio::fs::rename(real_dll, &backup)
         .await
         .with_context(|| format!("renaming the real {} aside", real_dll.display()))?;
-    if let Err(err) = tokio::fs::write(&real_dll, proxy).await {
+    if let Err(err) = tokio::fs::write(real_dll, proxy).await {
         // Best-effort recovery: put the real DLL back rather than leave
         // the game with neither the original nor the proxy in place.
-        let _ = tokio::fs::rename(&backup, &real_dll).await;
+        let _ = tokio::fs::rename(&backup, real_dll).await;
         return Err(err).context("writing decanter's achievement-hook proxy");
     }
     tracing::info!(path = %real_dll.display(), "deployed the achievement hook");
-    Ok(true)
+    Ok(())
 }
 
 /// Where decanter tells a running game's hook to write its own log --
@@ -230,4 +249,36 @@ fn format_unlocked_at(unix_seconds: i64) -> String {
         .to_zoned_datetime(jiff::tz::TimeZone::UTC)
         .strftime("%Y-%m-%dT%H:%M:%S%:z")
         .to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn an_update_gets_the_hook_back() -> anyhow::Result<()> {
+        let dir = std::env::temp_dir().join(format!("decanter-hook-swap-{}", std::process::id()));
+        std::fs::create_dir_all(&dir)?;
+        let (dll, backup) = (dir.join("Galaxy64.dll"), dir.join(REAL_DLL_BACKUP));
+        let proxy = b"proxy forwarding to Galaxy64.orig.dll";
+        let newer = b"newer proxy forwarding to Galaxy64.orig.dll";
+
+        std::fs::write(&dll, b"sdk v1")?;
+        swap_in(&dll, proxy).await?;
+        std::fs::write(&dll, b"sdk v2")?;
+        swap_in(&dll, proxy).await?;
+        let after_update = (std::fs::read(&dll)?, std::fs::read(&backup)?);
+        swap_in(&dll, newer).await?;
+        let after_new_proxy = (std::fs::read(&dll)?, std::fs::read(&backup)?);
+        std::fs::remove_dir_all(&dir)?;
+
+        assert_eq!(after_update, (proxy.to_vec(), b"sdk v2".to_vec()));
+        assert_eq!(after_new_proxy, (newer.to_vec(), b"sdk v2".to_vec()));
+        Ok(())
+    }
+
+    #[test]
+    fn the_built_proxy_is_recognised() {
+        assert!(GALAXY64_DLL.is_none_or(is_proxy));
+    }
 }
