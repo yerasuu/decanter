@@ -4,6 +4,7 @@
 //! thread, which is where `tray::spawn` calls this from.
 
 use std::cell::OnceCell;
+use std::sync::Arc;
 
 use rust_i18n::t;
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
@@ -85,7 +86,7 @@ fn forward_events(commands: UnboundedSender<TrayCommand>) {
             send(&clicks, TrayCommand::Show);
         }
     }));
-    MenuEvent::set_event_handler(Some(move |event: MenuEvent| {
+    MenuEvent::set_event_handler(Some(Arc::new(move |event: MenuEvent| {
         if event.id == SHOW {
             send(&commands, TrayCommand::Show);
         } else if event.id == QUIT {
@@ -93,7 +94,7 @@ fn forward_events(commands: UnboundedSender<TrayCommand>) {
         } else {
             tracing::warn!(id = ?event.id, "click on an unknown tray menu item");
         }
-    }));
+    })));
 }
 
 fn send(commands: &UnboundedSender<TrayCommand>, command: TrayCommand) {
