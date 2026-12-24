@@ -466,10 +466,18 @@ fn quote(value: &str) -> String {
     format!("\"{value}\"")
 }
 
+const MAX_SHORTCUTS: u64 = 16 * 1024 * 1024;
+
 /// Reads `shortcuts.vdf`'s entries as a flat, insertion-ordered map — a
 /// missing file reads as empty (a Steam profile that's never added a
 /// non-Steam game has none yet).
 fn read_shortcuts(path: &Path) -> io::Result<Value> {
+    if fs::metadata(path).is_ok_and(|metadata| metadata.len() > MAX_SHORTCUTS) {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!("{} is too large to be Steam's shortcuts", path.display()),
+        ));
+    }
     let bytes = match fs::read(path) {
         Ok(bytes) => bytes,
         Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(Value::Map(Vec::new())),

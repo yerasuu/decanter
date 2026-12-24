@@ -112,6 +112,8 @@ pub enum Error {
     UnknownType(u8),
     #[error("string value is not valid UTF-8")]
     InvalidUtf8,
+    #[error("nested deeper than {MAX_DEPTH} levels")]
+    TooDeep,
 }
 
 impl fmt::Display for Value {
@@ -122,6 +124,8 @@ impl fmt::Display for Value {
     }
 }
 
+/// Far past what Steam writes; a damaged file of zeros opens a level every two bytes.
+const MAX_DEPTH: u8 = 64;
 const TYPE_MAP: u8 = 0x00;
 const TYPE_STR: u8 = 0x01;
 const TYPE_INT: u8 = 0x02;
@@ -188,7 +192,7 @@ pub fn decode(bytes: &[u8]) -> Result<(String, Value), Error> {
         return Err(Error::UnknownType(type_byte));
     }
     let key = cursor.read_cstr()?;
-    let value = read_value(&mut cursor)?;
+    let value = read_value(&mut cursor, 0)?;
     // The implicit level-0 object's own closing byte — see `encode`'s doc
     // for why this isn't just `value`'s own closing `TYPE_END`.
     let closing = cursor.read_u8()?;
@@ -232,7 +236,10 @@ impl Cursor<'_> {
 
 /// Reads the object body that follows a `0x00` type byte and its key —
 /// i.e. every child entry up to the matching `0x08`.
-fn read_value(cursor: &mut Cursor<'_>) -> Result<Value, Error> {
+fn read_value(cursor: &mut Cursor<'_>, depth: u8) -> Result<Value, Error> {
+    if depth >= MAX_DEPTH {
+        return Err(Error::TooDeep);
+    }
     let mut entries = Vec::new();
     loop {
         let type_byte = cursor.read_u8()?;
@@ -241,11 +248,21 @@ fn read_value(cursor: &mut Cursor<'_>) -> Result<Value, Error> {
         }
         let key = cursor.read_cstr()?;
         let value = match type_byte {
-            TYPE_MAP => read_value(cursor)?,
+            TYPE_MAP => read_value(cursor, depth.saturating_add(1))?,
             TYPE_STR => Value::Str(cursor.read_cstr()?),
             TYPE_INT => Value::Int(cursor.read_i32()?),
             other => return Err(Error::UnknownType(other)),
         };
         entries.push((key, value));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_damaged_file_of_zeros_is_refused_rather_than_overflowing() {
+        assert!(decode(&[0_u8; 200_000]).is_err());
     }
 }

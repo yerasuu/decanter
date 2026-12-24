@@ -167,7 +167,12 @@ pub enum Error {
     UnexpectedClose,
     #[error("unexpected end of input")]
     UnexpectedEnd,
+    #[error("nested deeper than {MAX_DEPTH} blocks")]
+    TooDeep,
 }
+
+/// Far past what Steam's own files nest.
+const MAX_DEPTH: u8 = 64;
 
 /// One lexical token produced by the tokenizer.
 enum Token {
@@ -314,7 +319,7 @@ pub fn from_str(input: &str) -> Result<(String, Value), Error> {
         Some(Token::Open) => return Err(Error::MissingValue(String::new())),
         None => return Err(Error::UnexpectedEnd),
     };
-    let value = match parse_value(&mut tokens, &key) {
+    let value = match parse_value(&mut tokens, &key, 0) {
         Ok(value) => value,
         Err(err) => return Err(err),
     };
@@ -323,14 +328,14 @@ pub fn from_str(input: &str) -> Result<(String, Value), Error> {
 
 /// Parses the value that follows `key`: a leaf string, or `{ ... }`
 /// recursing into a block via [`parse_block`].
-fn parse_value(tokens: &mut Tokenizer<'_>, key: &str) -> Result<Value, Error> {
+fn parse_value(tokens: &mut Tokenizer<'_>, key: &str, depth: u8) -> Result<Value, Error> {
     let token = match tokens.next_token() {
         Ok(token) => token,
         Err(err) => return Err(err),
     };
     match token {
         Some(Token::String(value)) => Ok(Value::String(value)),
-        Some(Token::Open) => parse_block(tokens),
+        Some(Token::Open) => parse_block(tokens, depth.saturating_add(1)),
         Some(Token::Close) => Err(Error::UnexpectedClose),
         None => Err(Error::MissingValue(key.to_owned())),
     }
@@ -338,7 +343,10 @@ fn parse_value(tokens: &mut Tokenizer<'_>, key: &str) -> Result<Value, Error> {
 
 /// Parses `{ ... }` after an `Open` token, collecting key/value pairs
 /// until the matching `Close`.
-fn parse_block(tokens: &mut Tokenizer<'_>) -> Result<Value, Error> {
+fn parse_block(tokens: &mut Tokenizer<'_>, depth: u8) -> Result<Value, Error> {
+    if depth > MAX_DEPTH {
+        return Err(Error::TooDeep);
+    }
     let mut block = BTreeMap::new();
     loop {
         let token = match tokens.next_token() {
@@ -348,7 +356,7 @@ fn parse_block(tokens: &mut Tokenizer<'_>) -> Result<Value, Error> {
         match token {
             Some(Token::Close) => return Ok(Value::Block(block)),
             Some(Token::String(key)) => {
-                let value = match parse_value(tokens, &key) {
+                let value = match parse_value(tokens, &key, depth) {
                     Ok(value) => value,
                     Err(err) => return Err(err),
                 };
@@ -357,5 +365,15 @@ fn parse_block(tokens: &mut Tokenizer<'_>) -> Result<Value, Error> {
             Some(Token::Open) => return Err(Error::MissingValue(String::new())),
             None => return Err(Error::UnexpectedEnd),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn endless_nesting_is_refused_rather_than_overflowing() {
+        assert!(from_str(&"a{".repeat(100_000)).is_err());
     }
 }
