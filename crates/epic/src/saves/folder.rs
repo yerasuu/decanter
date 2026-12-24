@@ -6,8 +6,9 @@
 //! The template comes from Epic's catalog, so it is untrusted: it must start with one of spec 9's
 //! variables, the rest must be a plain relative path, and the folder it lands on, followed through
 //! whatever links already exist, must stay inside the variable's own folder (inside `drive_c` for
-//! a Proton prefix). Within the folder no link is followed: a scan skips them, and a restore joins
-//! every path through [`files::inside`] and replaces files by rename.
+//! a Proton prefix). Within the folder no link is followed: a scan skips them, but for a modded game's
+//! to its own saves ([`SaveFolder::played_in`]), and a restore joins every path through
+//! [`files::inside`] and replaces files by rename.
 
 use core::time::Duration;
 use std::fs::{self, File, OpenOptions};
@@ -142,6 +143,9 @@ pub enum FolderFault {
 #[derive(Debug, Clone)]
 pub struct SaveFolder {
     path: PathBuf,
+    /// The game's own save folder while `path` is a modded game's view of it, whose links into it are
+    /// saves.
+    linked: Option<PathBuf>,
     include: Vec<String>,
     exclude: Vec<String>,
 }
@@ -151,6 +155,21 @@ impl SaveFolder {
     #[must_use]
     pub fn path(&self) -> &Path {
         &self.path
+    }
+
+    /// The same saves at `played`, where a game that starts from another folder than its install writes
+    /// them: `played` holds what it wrote and links to the ones in this folder it has not touched.
+    #[inline]
+    #[must_use]
+    pub fn played_in(self, played: PathBuf) -> Self {
+        if played == self.path {
+            return self;
+        }
+        Self {
+            linked: Some(self.path),
+            path: played,
+            ..self
+        }
     }
 
     fn is_included(&self, relative: &ManifestPath) -> bool {
@@ -200,6 +219,7 @@ fn resolve(spec: &SaveSpec, roots: &SaveRoots) -> Result<SaveFolder, FolderFault
     confined(&path, &root, confine)?;
     Ok(SaveFolder {
         path,
+        linked: None,
         include: filters(&spec.include),
         exclude: filters(&spec.exclude),
     })
@@ -365,6 +385,8 @@ fn glob(pattern: &[u8], text: &[u8]) -> bool {
 /// One regular file of the folder.
 pub(super) struct LocalFile {
     pub(super) path: PathBuf,
+    /// What to read, another file than `path` when that is a link.
+    pub(super) source: PathBuf,
     pub(super) relative: ManifestPath,
     pub(super) size: u64,
     /// In Unix seconds.
@@ -407,26 +429,32 @@ pub(super) fn scan(folder: &SaveFolder) -> Result<Scan, SaveError> {
         Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(scan),
         Err(err) => return Err(local(err)),
     }
+    let linked = folder.linked.as_ref().and_then(|own| fs::canonicalize(own).ok());
     let mut pending = vec![folder.path.clone()];
     while let Some(dir) = pending.pop() {
         for listed in fs::read_dir(&dir).map_err(local)? {
             let entry = listed.map_err(local)?;
             let kind = entry.file_type().map_err(local)?;
             let path = entry.path();
-            if kind.is_symlink() {
-                links = links.saturating_add(1);
-                continue;
-            }
             if kind.is_dir() {
                 pending.push(path);
                 continue;
             }
-            if !kind.is_file() {
+            if !kind.is_file() && !kind.is_symlink() {
                 continue;
             }
             let Some(relative) = relative_name(&folder.path, &path) else {
                 unnamed = unnamed.saturating_add(1);
                 continue;
+            };
+            let source = if kind.is_symlink() {
+                let Some(own) = linked.as_ref().and_then(|own| own_save(own, &path, &relative)) else {
+                    links = links.saturating_add(1);
+                    continue;
+                };
+                own
+            } else {
+                path.clone()
             };
             if relative.as_str().ends_with(PARTIAL_SUFFIX) {
                 continue;
@@ -437,7 +465,7 @@ pub(super) fn scan(folder: &SaveFolder) -> Result<Scan, SaveError> {
                     limit: u64::try_from(MAX_SAVE_FILES).unwrap_or(u64::MAX),
                 });
             }
-            let meta = entry.metadata().map_err(local)?;
+            let meta = fs::symlink_metadata(&source).map_err(local)?;
             let modified = unix_seconds(meta.modified().map_err(local)?);
             let is_included = folder.is_included(&relative);
             if is_included {
@@ -455,6 +483,7 @@ pub(super) fn scan(folder: &SaveFolder) -> Result<Scan, SaveError> {
             }
             scan.files.push(LocalFile {
                 path,
+                source,
                 relative,
                 size: meta.len(),
                 modified,
@@ -472,6 +501,16 @@ pub(super) fn scan(folder: &SaveFolder) -> Result<Scan, SaveError> {
         );
     }
     Ok(scan)
+}
+
+/// The save a link at `link` stands for in `own`, the game's save folder: the one it leads to, or for a
+/// link anywhere else (a mod's file over a save) the one of that name, since a snapshot without it would
+/// take it from the cloud's newest.
+fn own_save(own: &Path, link: &Path, relative: &ManifestPath) -> Option<PathBuf> {
+    [link.to_path_buf(), own.join(relative.as_path())]
+        .into_iter()
+        .filter_map(|path| fs::canonicalize(path).ok())
+        .find(|real| real.starts_with(own) && real.is_file())
 }
 
 fn relative_name(root: &Path, path: &Path) -> Option<ManifestPath> {
@@ -597,6 +636,7 @@ pub(super) mod tests {
     pub(in crate::saves) fn folder(path: &Path) -> SaveFolder {
         SaveFolder {
             path: path.to_path_buf(),
+            linked: None,
             include: Vec::new(),
             exclude: Vec::new(),
         }
@@ -609,6 +649,7 @@ pub(super) mod tests {
             .filter_map(|&(name, modified)| {
                 Some(LocalFile {
                     path: PathBuf::from(name),
+                    source: PathBuf::from(name),
                     relative: ManifestPath::parse(name).ok()?,
                     size: 0,
                     modified,
@@ -622,5 +663,65 @@ pub(super) mod tests {
             newest: files.iter().map(|file| file.modified).max(),
             files,
         }
+    }
+}
+
+#[cfg(all(test, unix))]
+mod played {
+    use std::os::unix::fs::symlink;
+
+    use super::super::{is_alike, pack};
+    use super::*;
+    use crate::manifest::parse_manifest;
+
+    #[tokio::test]
+    async fn a_modded_games_folder_holds_every_save_of_its_own() -> anyhow::Result<()> {
+        let base = std::env::temp_dir().join(format!("decanter-epic-played-{}", std::process::id()));
+        let (own, played, elsewhere) = (base.join("own"), base.join("played"), base.join("elsewhere"));
+        for dir in [&own, &played, &elsewhere] {
+            fs::create_dir_all(dir)?;
+        }
+        fs::write(own.join("untouched.sav"), b"own")?;
+        fs::write(own.join("modded.sav"), b"own too")?;
+        fs::write(own.join("rewritten.sav"), b"old")?;
+        fs::write(elsewhere.join("mod.sav"), b"a mod's")?;
+        symlink("../own/untouched.sav", played.join("untouched.sav"))?;
+        symlink("../elsewhere/mod.sav", played.join("modded.sav"))?;
+        symlink("../elsewhere/mod.sav", played.join("added-by-a-mod.sav"))?;
+        fs::write(played.join("rewritten.sav"), b"new")?;
+        fs::write(played.join("new.sav"), b"new")?;
+        let unmodded = tests::folder(&own);
+        let modded = unmodded.clone().played_in(played.clone());
+
+        let scanned = scan(&modded)?;
+        let packed = pack::pack("App", &scanned.files)?;
+        let manifest = parse_manifest(&packed.manifest)?;
+        let mut names: Vec<_> = manifest.files().iter().map(|file| file.path().as_str()).collect();
+        names.sort_unstable();
+        let is_whole = is_alike(&manifest, &scanned).await?;
+        let modded_sav = read(
+            &scanned
+                .files
+                .iter()
+                .find(|file| file.relative.as_str() == "modded.sav")
+                .ok_or_else(|| anyhow::anyhow!("not scanned"))?
+                .source,
+        )?;
+        // A restore puts the cloud's save in the played folder and leaves the own one as it is.
+        let write = Write {
+            relative: ManifestPath::parse("untouched.sav").map_err(|fault| anyhow::anyhow!("{fault}"))?,
+            existing: Some(played.join("untouched.sav")),
+            body: b"cloud".to_vec(),
+        };
+        write_all(&modded, vec![write], 100)?;
+        let restored = [&played, &own].map(|dir| fs::read(dir.join("untouched.sav")).ok());
+        fs::remove_dir_all(&base)?;
+
+        assert_eq!(names, ["modded.sav", "new.sav", "rewritten.sav", "untouched.sav"]);
+        assert!(is_whole);
+        assert_eq!(modded_sav, b"own too");
+        assert_eq!(restored, [Some(b"cloud".to_vec()), Some(b"own".to_vec())]);
+        assert_eq!(unmodded.clone().played_in(own).linked, None);
+        Ok(())
     }
 }

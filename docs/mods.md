@@ -391,7 +391,8 @@ Under the library root that holds the install (`<root>/common/<InstallDir>`):
     has twice differing only in case, and one no link can be made for. Those saves stay in the play tree, where the cloud
     saves sync reads them, at a launch and by *Sincronizar ahora* alike; the run's log says why (`saves`). Saves synced
     there are never taken as deleted when the install's folder is synced later (`Base::read` in
-    `crates/gog/src/cloud_saves.rs`).
+    `crates/gog/src/cloud_saves.rs` and `crates/epic/src/saves/base.rs`). An Epic snapshot is the whole folder, so
+    the ones in the install the game has not touched go in it too (`SaveFolder::played_in`).
 - The game starts from the play tree once an account has turned a mod on, and keeps starting from it with every mod
   off, since it may hold the game's files. With no mod ever on there is no play tree and nothing changes.
 - Verify, repair and update read and write only `common/<InstallDir>`: a mod never writes into the install. This holds

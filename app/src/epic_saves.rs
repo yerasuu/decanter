@@ -3,6 +3,8 @@
 //! happens around a launch. The rules for what may move are `decanter_epic`'s (`saves`): here a
 //! launch only ever lets through a transfer that replaces nothing newer, and logs the rest.
 
+use std::path::PathBuf;
+
 use decanter_core::{GameSystem, InstalledGame};
 use decanter_epic::{Approval, FolderFault, SaveError, SaveFolder, SaveOutcome, SaveRoots, SaveSpec, SaveTarget};
 
@@ -70,7 +72,7 @@ pub fn set_mode(account_id: &str, app_name: &str, mode: SaveMode) -> Result<(), 
     Ok(())
 }
 
-/// The game's save folder: the cached catalog's template, resolved inside its prefix under
+/// The game's own save folder, whatever it starts from: the cached catalog's template, resolved inside its prefix under
 /// Proton, else against the Windows user's folders.
 pub async fn folder(account_id: &str, game: &InstalledGame) -> Result<SaveFolder, Text> {
     let app_name = game.game_id.as_str();
@@ -117,6 +119,25 @@ pub async fn folder(account_id: &str, game: &InstalledGame) -> Result<SaveFolder
     })
 }
 
+/// The folder a game that starts as `game` says writes its saves in: a modded one's view names it in
+/// `cloud_save_path`, which an Epic game's own record never has.
+async fn folder_of(account_id: &str, game: &InstalledGame) -> Result<SaveFolder, Text> {
+    let own = folder(account_id, game).await?;
+    Ok(match &game.cloud_save_path {
+        Some(played) => own.played_in(PathBuf::from(played)),
+        None => own,
+    })
+}
+
+/// The folder the game writes its saves in, for a sync asked for outside a launch, with the saves only
+/// its play tree had moved into its own when they can be.
+pub async fn played_folder(account_id: &str, game: &InstalledGame) -> Result<SaveFolder, Text> {
+    let view = crate::mods::saves_view(account_id, game)
+        .await
+        .map_err(Text::verbatim)?;
+    folder_of(account_id, view.as_ref().unwrap_or(game)).await
+}
+
 fn fault_text(fault: &FolderFault) -> Text {
     match fault {
         FolderFault::NotDeclared => Text::new("epic_saves.errors.not_declared"),
@@ -155,7 +176,7 @@ pub async fn before_launch(account_id: &str, game: &InstalledGame) -> Option<i64
     if mode(account_id, app_name) == SaveMode::Off {
         return game.cloud_save_last_sync;
     }
-    let folder = match folder(account_id, game).await {
+    let folder = match folder_of(account_id, game).await {
         Ok(folder) => folder,
         Err(reason) => {
             tracing::info!(account_id, app_name, %reason, "epic cloud saves skipped before launch");
@@ -184,7 +205,7 @@ pub async fn after_exit(account_id: &str, game: &InstalledGame, checkpoint: Opti
     if mode(account_id, app_name) != SaveMode::Sync {
         return;
     }
-    let folder = match folder(account_id, game).await {
+    let folder = match folder_of(account_id, game).await {
         Ok(folder) => folder,
         Err(reason) => {
             tracing::info!(account_id, app_name, %reason, "epic cloud saves skipped after exit");

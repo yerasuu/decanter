@@ -41,7 +41,7 @@ pub(super) fn pack(app_name: &str, local: &[LocalFile]) -> Result<Packed, SaveEr
     let mut new_files = Vec::with_capacity(local.len());
     let mut bytes = 0_u64;
     for file in local {
-        let body = folder::read(&file.path)?;
+        let body = folder::read(&file.source)?;
         bytes = bytes.saturating_add(u64::try_from(body.len()).unwrap_or(u64::MAX));
         let mut parts = Vec::with_capacity(body.len().div_ceil(window));
         for piece in body.chunks(window) {

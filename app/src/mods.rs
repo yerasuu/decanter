@@ -237,6 +237,8 @@ impl Located {
 /// A launch from a play tree instead of the install.
 pub struct Play {
     install: PathBuf,
+    /// The game's own save folder, when it is known.
+    saves: Option<PathBuf>,
     prepared: Prepared,
 }
 
@@ -250,11 +252,16 @@ pub async fn prepare(account_id: &str, game: &InstalledGame) -> Result<Option<Pl
     let located = Located::of(account_id, game).await;
     let (account, game) = (account_id.to_owned(), game.clone());
     let install = mods.install().to_path_buf();
+    let saves = located.saves.clone();
     let prepared = tokio::task::spawn_blocking(move || mods.prepare(&account, located.installed(&game)))
         .await
         .map_err(|err| format!("the play tree's preparation stopped: {err}"))?
         .map_err(|err| format!("the game's mods could not be applied: {err}"))?;
-    Ok(prepared.map(|prepared| Play { install, prepared }))
+    Ok(prepared.map(|prepared| Play {
+        install,
+        saves,
+        prepared,
+    }))
 }
 
 /// `path`, inside `install`, at the same place in the play tree at `root`.
@@ -262,10 +269,16 @@ fn rebased(install: &Path, root: &Path, path: &Path) -> Option<PathBuf> {
     path.strip_prefix(install).ok().map(|relative| root.join(relative))
 }
 
-/// `game` with its cloud save folder where the game started from `root` keeps its saves: `linked` when
-/// the play tree links to it, else in the play tree itself. `None` when that is the folder it names.
-fn with_saves_in(install: &Path, root: &Path, linked: Option<&Path>, game: &InstalledGame) -> Option<InstalledGame> {
-    let folder = Path::new(game.cloud_save_path.as_deref()?);
+/// `game`, whose own save folder is `folder`, with its cloud save folder where the game started from
+/// `root` keeps its saves: `linked` when the play tree links to it, else in the play tree itself. `None`
+/// when that is `folder`.
+fn with_saves_in(
+    install: &Path,
+    root: &Path,
+    linked: Option<&Path>,
+    folder: &Path,
+    game: &InstalledGame,
+) -> Option<InstalledGame> {
     let played = match linked {
         // The install may spell it in another case.
         Some(real) => (real != folder).then(|| real.to_path_buf())?,
@@ -277,7 +290,7 @@ fn with_saves_in(install: &Path, root: &Path, linked: Option<&Path>, game: &Inst
 }
 
 /// [`Play::saves_view`] for a sync asked for outside a launch: `None` when the game keeps its saves in
-/// the folder it names, as one with no play tree does. The tree is brought up to date first, since a
+/// its own folder, as one with no play tree does. The tree is brought up to date first, since a
 /// save only it has would read as deleted, unless the game is running from it.
 pub async fn saves_view(account_id: &str, game: &InstalledGame) -> Result<Option<InstalledGame>, String> {
     let Some(mods) = for_game(game).filter(|mods| mods.dir().exists()) else {
@@ -316,7 +329,7 @@ fn saves_view_of(
         mods.prepare(account, located.installed(game))?;
     }
     let linked = mods.linked_saves(account, saves)?;
-    Ok(with_saves_in(mods.install(), &root, linked.as_deref(), game))
+    Ok(with_saves_in(mods.install(), &root, linked.as_deref(), saves, game))
 }
 
 /// What the Mods tab says and asks about the game's saves.
@@ -445,13 +458,13 @@ impl Play {
     }
 
     /// `game` with its cloud save folder where this launch keeps the saves: in the play tree, when it
-    /// is inside the install and could not be linked. `None` when it is the folder `game` names.
+    /// is inside the install and could not be linked. `None` when it is the game's own.
     pub fn saves_view(&self, game: &InstalledGame) -> Option<InstalledGame> {
         let linked = match &self.prepared.saves {
             SaveFolder::Linked(folder) => Some(folder.as_path()),
             _ => None,
         };
-        with_saves_in(&self.install, &self.prepared.root, linked, game)
+        with_saves_in(&self.install, &self.prepared.root, linked, self.saves.as_deref()?, game)
     }
 
     /// Shares the library with pressure-vessel's container when it is outside the folders shared
@@ -479,6 +492,51 @@ impl Play {
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_epic_games_saves_beside_its_program_are_synced_in_the_play_tree() -> Result<(), Box<dyn std::error::Error>> {
+        let base = std::env::temp_dir().join(format!("decanter-epic-view-{}", std::process::id()));
+        let (install, added) = (base.join("common/Game"), base.join("added"));
+        std::fs::create_dir_all(install.join("bin"))?;
+        std::fs::create_dir_all(install.join("Saves"))?;
+        std::fs::create_dir_all(&added)?;
+        std::fs::write(install.join("bin/game.exe"), b"game")?;
+        std::fs::write(added.join("mod.txt"), b"mod")?;
+        let library = decanter_core::Library::new(&base);
+        let manifest = library.manifest_path("1", Storefront::EpicGames, "App").ok_or("ids")?;
+        std::fs::create_dir_all(manifest.parent().ok_or("parent")?)?;
+        std::fs::write(
+            &manifest,
+            r#""AppState" { "storefront" "STOREFRONT_EPIC_GAMES" "accountid" "1" "gameid" "App" "installdir" "Game" }"#,
+        )?;
+        let game = library
+            .read_manifest("1", Storefront::EpicGames, "App")
+            .ok_or("manifest")?;
+        let mods = GameMods::new(&install, Store::Epic, "App")?;
+        mods.import_folder(&added, "1", true)?;
+        let folder = |saves: &str| {
+            let located = Located {
+                saves: Some(install.join(saves)),
+                program: Some(install.join("bin/game.exe")),
+            };
+            let play = mods.prepare("1", located.installed(&game))?.map(|prepared| Play {
+                install: install.clone(),
+                saves: located.saves.clone(),
+                prepared,
+            });
+            let launched = play.and_then(|play| play.saves_view(&game));
+            let asked_for = saves_view_of(&mods, "1", &game, &located, Tree::Idle)?;
+            Ok::<_, decanter_mods::Error>([launched, asked_for].map(|view| view.and_then(|view| view.cloud_save_path)))
+        };
+        let (beside, linked) = (folder("bin")?, folder("Saves")?);
+        let play = mods.play_root("1")?.ok_or("no play tree")?.join("bin");
+        std::fs::remove_dir_all(&base)?;
+
+        let expected = play.display().to_string();
+        assert_eq!(beside, [Some(expected.clone()), Some(expected)]);
+        assert_eq!(linked, [None, None]);
+        Ok(())
+    }
 
     #[test]
     fn saves_are_synced_where_the_modded_game_keeps_them() -> Result<(), Box<dyn std::error::Error>> {

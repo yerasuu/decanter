@@ -623,7 +623,7 @@ async fn plan_restore<'manifest>(
         if let Some(found) = existing
             && found.size == file.size()
         {
-            let path = found.path.clone();
+            let path = found.source.clone();
             let sha1 = spawn_blocking(move || folder::sha1_of(&path))
                 .await
                 .map_err(|_| SaveError::Local("the save hashing task panicked".to_owned()))??;

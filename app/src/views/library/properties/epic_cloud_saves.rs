@@ -92,23 +92,25 @@ impl EpicCloudSavesTab {
         cx.notify();
     }
 
-    fn ready_folder(&self) -> Option<SaveFolder> {
-        self.folder.as_ref()?.as_ref().ok().cloned()
+    fn is_folder_ready(&self) -> bool {
+        matches!(self.folder, Some(Ok(_)))
     }
 
     fn run_check(&mut self, cx: &mut Context<Self>) {
-        let Some(folder) = self.ready_folder() else {
+        let Some(installed) = self.installed.clone().filter(|_| self.is_folder_ready()) else {
             return;
         };
-        let last_sync = self
-            .installed
-            .as_ref()
-            .and_then(|installed| installed.cloud_save_last_sync);
+        let last_sync = installed.cloud_save_last_sync;
         let target = Rc::clone(&self.target);
         self.start(Busy::Checking, cx);
-        let installed = self.installed.clone();
         cx.spawn(async move |this, cx| {
-            bring_saves_in(&target.account_id, installed.as_ref()).await;
+            let folder = match crate::epic_saves::played_folder(&target.account_id, &installed).await {
+                Ok(folder) => folder,
+                Err(reason) => {
+                    let _ = this.update(cx, |this, cx| this.stopped(reason, cx));
+                    return;
+                }
+            };
             let checked = match SaveTarget::new(&target.account_id, &target.product_id, &folder) {
                 Ok(save_target) => decanter_epic::check_saves(save_target, last_sync).await,
                 Err(err) => Err(err),
@@ -126,13 +128,10 @@ impl EpicCloudSavesTab {
     }
 
     fn transfer(&mut self, direction: Direction, approval: Approval, cx: &mut Context<Self>) {
-        let Some(folder) = self.ready_folder() else {
+        let Some(installed) = self.installed.clone().filter(|_| self.is_folder_ready()) else {
             return;
         };
-        let last_sync = self
-            .installed
-            .as_ref()
-            .and_then(|installed| installed.cloud_save_last_sync);
+        let last_sync = installed.cloud_save_last_sync;
         let target = Rc::clone(&self.target);
         self.start(Busy::Transferring(direction), cx);
         tracing::info!(
@@ -142,9 +141,14 @@ impl EpicCloudSavesTab {
             ?approval,
             "epic cloud saves transfer asked from the properties"
         );
-        let installed = self.installed.clone();
         cx.spawn(async move |this, cx| {
-            bring_saves_in(&target.account_id, installed.as_ref()).await;
+            let folder = match crate::epic_saves::played_folder(&target.account_id, &installed).await {
+                Ok(folder) => folder,
+                Err(reason) => {
+                    let _ = this.update(cx, |this, cx| this.stopped(reason, cx));
+                    return;
+                }
+            };
             let moved = match SaveTarget::new(&target.account_id, &target.product_id, &folder) {
                 Ok(save_target) => match direction {
                     Direction::Download => decanter_epic::download_saves(save_target, last_sync, approval).await,
@@ -159,6 +163,19 @@ impl EpicCloudSavesTab {
             });
         })
         .detach();
+    }
+
+    /// The folder to sync could not be told, so nothing was asked of the cloud.
+    fn stopped(&mut self, reason: Text, cx: &mut Context<Self>) {
+        tracing::warn!(
+            account_id = self.target.account_id,
+            app_name = self.target.product_id,
+            %reason,
+            "epic cloud saves not synced, their folder is unusable"
+        );
+        self.error = Some(reason);
+        self.busy = None;
+        cx.notify();
     }
 
     fn start(&mut self, busy: Busy, cx: &mut Context<Self>) {
@@ -263,7 +280,7 @@ impl EpicCloudSavesTab {
     }
 
     fn actions_row(&self, cx: &Context<Self>) -> impl IntoElement + use<> {
-        let disabled = self.busy.is_some() || self.ready_folder().is_none();
+        let disabled = self.busy.is_some() || !self.is_folder_ready();
         let label = |busy: Busy, idle: &'static str, working: &'static str| {
             if self.busy == Some(busy) { t!(working) } else { t!(idle) }
         };
@@ -372,14 +389,4 @@ fn check_lines(check: &SaveCheck) -> impl IntoElement {
         .child(theme::muted(verdict))
         .child(theme::muted(remote))
         .child(theme::muted(local))
-}
-
-/// Epic's sync reads the install's save folder, so saves only the play tree of a modded game has go
-/// there first.
-async fn bring_saves_in(account_id: &str, installed: Option<&InstalledGame>) {
-    if let Some(game) = installed
-        && let Err(err) = crate::mods::saves_view(account_id, game).await
-    {
-        tracing::warn!(account_id, app_name = %game.game_id, %err, "the play tree's saves were not looked at before the epic cloud saves");
-    }
 }
