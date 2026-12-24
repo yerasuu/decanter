@@ -25,8 +25,7 @@ pub(crate) unsafe extern "C" fn hooked_set_achievement(this: *mut c_void, name: 
     // slot before it was overwritten, so it is the real `SetAchievement`
     // and matches this signature per the MSVC member-function ABI note
     // above.
-    let original: unsafe extern "C" fn(*mut c_void, *const c_char) =
-        unsafe { std::mem::transmute(original) };
+    let original: unsafe extern "C" fn(*mut c_void, *const c_char) = unsafe { std::mem::transmute(original) };
     // Forwarded even though nothing is listening on the other side under
     // Wine: whatever the real implementation does with its own state
     // (caching the unlock for a later `StoreStatsAndAchievements`) is not
@@ -69,10 +68,7 @@ fn install_vtable_patch(stats: *mut c_void) {
     let vtable = unsafe { std::ptr::read_unaligned(stats as *const *mut usize) };
     if vtable.is_null() {
         trace("IStats has a null vtable pointer; running unhooked");
-        report_diagnostic(
-            "null_vtable",
-            &format!("real dll module bounds: {lo:#x}..{hi:#x}"),
-        );
+        report_diagnostic("null_vtable", &format!("real dll module bounds: {lo:#x}..{hi:#x}"));
         return;
     }
 

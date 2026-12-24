@@ -103,10 +103,7 @@ pub extern "C" fn stats() -> *mut c_void {
 
 accessor!(apps, "?Apps@api@galaxy@@YAPEAVIApps@12@XZ");
 accessor!(chat, "?Chat@api@galaxy@@YAPEAVIChat@12@XZ");
-accessor!(
-    cloud_storage,
-    "?CloudStorage@api@galaxy@@YAPEAVICloudStorage@12@XZ"
-);
+accessor!(cloud_storage, "?CloudStorage@api@galaxy@@YAPEAVICloudStorage@12@XZ");
 accessor!(
     custom_networking,
     "?CustomNetworking@api@galaxy@@YAPEAVICustomNetworking@12@XZ"
@@ -116,10 +113,7 @@ accessor!(
     game_server_listener_registrar,
     "?GameServerListenerRegistrar@api@galaxy@@YAPEAVIListenerRegistrar@12@XZ"
 );
-accessor!(
-    game_server_logger,
-    "?GameServerLogger@api@galaxy@@YAPEAVILogger@12@XZ"
-);
+accessor!(game_server_logger, "?GameServerLogger@api@galaxy@@YAPEAVILogger@12@XZ");
 accessor!(
     game_server_matchmaking,
     "?GameServerMatchmaking@api@galaxy@@YAPEAVIMatchmaking@12@XZ"
@@ -132,24 +126,15 @@ accessor!(
     game_server_telemetry,
     "?GameServerTelemetry@api@galaxy@@YAPEAVITelemetry@12@XZ"
 );
-accessor!(
-    game_server_user,
-    "?GameServerUser@api@galaxy@@YAPEAVIUser@12@XZ"
-);
-accessor!(
-    game_server_utils,
-    "?GameServerUtils@api@galaxy@@YAPEAVIUtils@12@XZ"
-);
+accessor!(game_server_user, "?GameServerUser@api@galaxy@@YAPEAVIUser@12@XZ");
+accessor!(game_server_utils, "?GameServerUtils@api@galaxy@@YAPEAVIUtils@12@XZ");
 accessor!(get_error, "?GetError@api@galaxy@@YAPEBVIError@12@XZ");
 accessor!(
     listener_registrar,
     "?ListenerRegistrar@api@galaxy@@YAPEAVIListenerRegistrar@12@XZ"
 );
 accessor!(logger, "?Logger@api@galaxy@@YAPEAVILogger@12@XZ");
-accessor!(
-    matchmaking,
-    "?Matchmaking@api@galaxy@@YAPEAVIMatchmaking@12@XZ"
-);
+accessor!(matchmaking, "?Matchmaking@api@galaxy@@YAPEAVIMatchmaking@12@XZ");
 accessor!(networking, "?Networking@api@galaxy@@YAPEAVINetworking@12@XZ");
 accessor!(storage, "?Storage@api@galaxy@@YAPEAVIStorage@12@XZ");
 accessor!(telemetry, "?Telemetry@api@galaxy@@YAPEAVITelemetry@12@XZ");
@@ -157,24 +142,15 @@ accessor!(user, "?User@api@galaxy@@YAPEAVIUser@12@XZ");
 accessor!(utils, "?Utils@api@galaxy@@YAPEAVIUtils@12@XZ");
 
 procedure!(process_data, "?ProcessData@api@galaxy@@YAXXZ");
-procedure!(
-    process_game_server_data,
-    "?ProcessGameServerData@api@galaxy@@YAXXZ"
-);
+procedure!(process_game_server_data, "?ProcessGameServerData@api@galaxy@@YAXXZ");
 procedure!(shutdown, "?Shutdown@api@galaxy@@YAXXZ");
 procedure!(shutdown_game_server, "?ShutdownGameServer@api@galaxy@@YAXXZ");
 // The real one is a bare `ret` -- kept only so the export table matches.
 procedure!(load, "load");
 
 with_options!(init, "?Init@api@galaxy@@YAXAEBUInitOptions@12@@Z");
-with_options!(
-    init_game_server,
-    "?InitGameServer@api@galaxy@@YAXAEBUInitOptions@12@@Z"
-);
-with_options!(
-    shutdown_ex,
-    "?ShutdownEx@api@galaxy@@YAXAEBUShutdownOptions@12@@Z"
-);
+with_options!(init_game_server, "?InitGameServer@api@galaxy@@YAXAEBUInitOptions@12@@Z");
+with_options!(shutdown_ex, "?ShutdownEx@api@galaxy@@YAXAEBUShutdownOptions@12@@Z");
 with_options!(
     shutdown_game_server_ex,
     "?ShutdownGameServerEx@api@galaxy@@YAXAEBUShutdownOptions@12@@Z"

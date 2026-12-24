@@ -59,6 +59,21 @@ jobs:
       - name: Check
         if: matrix.rust != 'stable'
         run: nix-shell --run 'cargo check --workspace --all-targets'
+      - name: Test
+        if: matrix.rust == 'stable'
+        run: nix-shell --run 'cargo test --workspace'
+      # Workspaces of their own, which `--workspace` above never reaches.
+      - name: Reports server
+        if: matrix.rust == 'stable'
+        run: nix-shell --run 'cd crates/reports-server && cargo fmt --check && cargo clippy --all-targets && cargo test'
+      # Windows binaries: linted for their target; nothing here can run their tests.
+      - name: Hook and Galaxy service
+        if: matrix.rust == 'stable'
+        run: |
+          for crate in hook galaxy-service; do
+            nix-shell --run "cargo fmt --manifest-path crates/$crate/Cargo.toml --check &&
+              cargo clippy --manifest-path crates/$crate/Cargo.toml --all-targets --target x86_64-pc-windows-gnu"
+          done
 
   # Windows and macOS builds of the tree (decision #439): they start and
   # browse the library; both launch games natively (macOS its macOS builds).
