@@ -121,7 +121,7 @@ fn move_between(
             tracing::warn!(account_id, game_id, %err, "could not link the game's save folder after the move");
         }
     }
-    let records = crate::achv_try!(moved);
+    crate::achv_try!(moved);
 
     // External games, and the games their launchers installed, record an
     // absolute executable path; one inside the prefix moved with it.
@@ -130,7 +130,7 @@ fn move_between(
         .into_values()
         .filter(|other| other.prefix_of.as_deref() == Some(game_id.as_str()))
         .collect();
-    for record in std::iter::once(game).chain(hosted) {
+    for record in std::iter::once(game.clone()).chain(hosted) {
         let mut record = record;
         for (old, new) in &folders {
             record.rebase_paths(old, new);
@@ -146,11 +146,7 @@ fn move_between(
                     .arg("error", err))
         );
     }
-    for record in records {
-        if let Err(err) = std::fs::remove_file(&record) {
-            tracing::warn!(path = %record.display(), %err, "could not remove a store's record of the moved game");
-        }
-    }
+    forget_records(&game, from);
     tracing::info!(account_id, game_id, to = %to.display(), "game moved to another library folder");
     Ok(())
 }
@@ -211,19 +207,14 @@ fn put_back(folders: &[Folder]) {
 }
 
 /// Copies the manifests a store's install is verified, updated and uninstalled by, which are beside
-/// neither its files nor its prefix. The ones in `from` come back, to go once the game is recorded in `to`.
-fn copy_records(game: &InstalledGame, from: &Path, to: &Path) -> Result<Vec<PathBuf>, Text> {
+/// neither its files nor its prefix. The ones in `from` stay until the game is recorded in `to`.
+fn copy_records(game: &InstalledGame, from: &Path, to: &Path) -> Result<(), Text> {
     let records = match game.storefront {
-        Storefront::AmazonGames => decanter_amazon::saved_manifests(from, game),
-        Storefront::EpicGames => decanter_epic::saved_manifests(from, game),
+        Storefront::AmazonGames => decanter_amazon::saved_manifests(from, to, game),
+        Storefront::EpicGames => decanter_epic::saved_manifests(from, to, game),
         _ => Vec::new(),
     };
-    let mut copied = Vec::with_capacity(records.len());
-    for record in records.into_iter().filter(|record| record.is_file()) {
-        let Ok(relative) = record.strip_prefix(from) else {
-            continue;
-        };
-        let target = to.join(relative);
+    for (record, target) in records {
         crate::achv_try!(create_parent(&target));
         crate::achv_try!(
             std::fs::copy(&record, &target)
@@ -234,9 +225,19 @@ fn copy_records(game: &InstalledGame, from: &Path, to: &Path) -> Result<Vec<Path
                     .arg("game", &game.name)
                     .arg("error", err))
         );
-        copied.push(record);
     }
-    Ok(copied)
+    Ok(())
+}
+
+fn forget_records(game: &InstalledGame, from: &Path) {
+    let forgotten = match game.storefront {
+        Storefront::AmazonGames => decanter_amazon::forget_saved_manifests(from, game),
+        Storefront::EpicGames => decanter_epic::forget_saved_manifests(from, game),
+        _ => Ok(()),
+    };
+    if let Err(err) = forgotten {
+        tracing::warn!(from = %from.display(), game_id = game.game_id, %err, "could not remove a store's record of the moved game");
+    }
 }
 
 /// Moves the PS dump in `dir` into `library_root`'s games folder, keeping
@@ -502,29 +503,58 @@ mod tests {
     fn every_stores_game_moves_with_its_own_records() -> Tested {
         for (storefront, records) in [
             (Storefront::Gog, &[][..]),
-            (Storefront::AmazonGames, &["decanter/amazon/manifests/2.raw"]),
+            (
+                Storefront::AmazonGames,
+                &[("decanter/amazon/manifests/2.raw", "decanter/amazon/manifests/1/2.raw")],
+            ),
             (
                 Storefront::EpicGames,
                 &[
-                    "decanter/epic/manifests/2.manifest",
-                    "decanter/epic/manifests/3.manifest",
+                    (
+                        "decanter/epic/manifests/1/2.manifest",
+                        "decanter/epic/manifests/1/2.manifest",
+                    ),
+                    (
+                        "decanter/epic/manifests/3.manifest",
+                        "decanter/epic/manifests/1/3.manifest",
+                    ),
                 ],
             ),
         ] {
             let extra = r#""InstalledDLC" { "3" { "title" "DLC" "buildid" "A" } }"#;
             let lab = Lab::new(&format!("{storefront:?}"), storefront, extra)?;
-            for record in records {
+            for (record, _) in records {
                 put(&lab.from.join(record), record)?;
             }
             lab.move_it()?;
             assert_eq!(lab.library.root_of("1", "2").as_ref(), Some(&lab.to), "{storefront:?}");
             assert!(lab.to.join("common/Game/game.exe").is_file());
             assert!(lab.to.join("compatdata/1/2/system.reg").is_file());
-            for record in records {
-                assert_eq!(read(&lab.to.join(record)).as_deref(), Some(*record));
+            for (record, moved) in records {
+                assert_eq!(read(&lab.to.join(moved)).as_deref(), Some(*record));
                 assert!(!lab.from.join(record).exists(), "{record}");
             }
         }
+        Ok(())
+    }
+
+    #[test]
+    fn a_record_another_account_still_reads_stays() -> Tested {
+        let lab = Lab::new("shared-record", Storefront::AmazonGames, "")?;
+        let older = "decanter/amazon/manifests/2.raw";
+        put(&lab.from.join(older), older)?;
+        put(
+            &lab.library
+                .manifest_path("9", Storefront::AmazonGames, "2")
+                .ok_or("ids")?,
+            r#""AppState" { "storefront" "STOREFRONT_AMAZON_GAMES" "accountid" "9" "gameid" "2" "installdir" "Other" }"#,
+        )?;
+        lab.move_it()?;
+        assert_eq!(read(&lab.from.join(older)).as_deref(), Some(older));
+        assert_eq!(
+            read(&lab.to.join("decanter/amazon/manifests/1/2.raw")).as_deref(),
+            Some(older)
+        );
         Ok(())
     }
 

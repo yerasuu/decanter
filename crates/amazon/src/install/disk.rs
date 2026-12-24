@@ -5,10 +5,11 @@
 use std::io::{self, Read as _};
 use std::path::{Path, PathBuf};
 
-use decanter_runtime::install::files::component;
+use decanter_core::Storefront;
 pub(super) use decanter_runtime::install::files::{
     has_size, inside, install_dir_name, move_into_place, prune_dirs, remove_files,
 };
+use decanter_runtime::install::saved::SavedManifests;
 use sha2::{Digest as _, Sha256};
 
 use crate::manifest::{Manifest, ManifestFile};
@@ -46,14 +47,13 @@ pub(super) fn sdk_marker(root: &Path) -> PathBuf {
     amazon_dir(root).join("sdk.version")
 }
 
-/// The manifest an install was made from, kept raw as nile keeps it, to plan the next update and
+/// The manifests installs were made from, kept raw as nile keeps them, to plan the next update and
 /// to verify and uninstall without asking Amazon.
-pub(super) fn saved_manifest(root: &Path, product_id: &str) -> io::Result<PathBuf> {
-    let name = component(product_id, "product id")?;
-    let mut file = name.into_os_string();
-    file.push(".raw");
-    Ok(amazon_dir(root).join("manifests").join(file))
-}
+pub(super) static SAVED: SavedManifests = SavedManifests {
+    storefront: Storefront::AmazonGames,
+    folder: |root| amazon_dir(root).join("manifests"),
+    extension: ".raw",
+};
 
 /// Whether `path` is a regular file (not a link) of `file`'s size and hash. Reads the whole file.
 pub(super) fn matches(path: &Path, file: &ManifestFile) -> io::Result<bool> {

@@ -43,7 +43,7 @@ pub(super) async fn check_shape(
     root: &Path,
     game: &InstalledGame,
 ) -> Result<(), DlcError> {
-    let game_manifest = match disk::saved_manifest(root, &game.game_id) {
+    let game_manifest = match disk::SAVED.existing(root, &game.account_id, &game.game_id) {
         Ok(path) => read_saved(&path).await.ok(),
         Err(_) => None,
     };
@@ -127,7 +127,7 @@ async fn other_paths(root: &Path, game: &InstalledGame, skip: &str) -> Option<Ha
         .chain(game.dlcs.keys().map(String::as_str))
         .filter(|name| *name != skip);
     for name in names {
-        let read = match disk::saved_manifest(root, name) {
+        let read = match disk::SAVED.existing(root, &game.account_id, name) {
             Ok(path) => read_saved(&path).await,
             Err(err) => Err(err.into()),
         };
@@ -156,7 +156,7 @@ pub(super) async fn manifests(root: &Path, game: &InstalledGame) -> DlcManifests
         unusable: 0,
     };
     for name in game.dlcs.keys() {
-        let read = match disk::saved_manifest(root, name) {
+        let read = match disk::SAVED.existing(root, &game.account_id, name) {
             Ok(path) => read_saved(&path).await,
             Err(err) => Err(err.into()),
         };
@@ -195,7 +195,7 @@ pub(super) async fn record(
     let mut game = library
         .read_manifest(target.account_id, Storefront::EpicGames, parent)
         .ok_or(DlcError::GameNotInstalled)?;
-    keep_manifest(root, target.app_name, raw).await?;
+    keep_manifest(root, target.account_id, target.app_name, raw).await?;
     game.dlcs.insert(
         target.app_name.to_owned(),
         InstalledDlc {
@@ -223,15 +223,14 @@ pub(super) async fn record(
     Ok(())
 }
 
-/// Deletes a saved manifest nothing records any more.
-pub(super) async fn forget_manifest(root: &Path, app_name: &str) {
-    let Ok(path) = disk::saved_manifest(root, app_name) else {
-        return;
-    };
-    if let Err(err) = tokio::fs::remove_file(&path).await
-        && err.kind() != io::ErrorKind::NotFound
-    {
-        tracing::warn!(path = %path.display(), error = %err, "couldn't delete the saved epic manifest");
+/// Deletes the manifest `account_id` saved of a game or DLC it has no record of any more.
+pub(super) async fn forget_manifest(root: &Path, account_id: &str, app_name: &str) {
+    let (folder, account, name) = (root.to_path_buf(), account_id.to_owned(), app_name.to_owned());
+    let forgotten = tokio::task::spawn_blocking(move || disk::SAVED.forget(&folder, &account, &name))
+        .await
+        .unwrap_or_else(|err| Err(io::Error::other(err)));
+    if let Err(err) = forgotten {
+        tracing::warn!(account_id, app_name, error = %err, "couldn't delete the saved epic manifest");
     }
 }
 
@@ -276,7 +275,7 @@ pub async fn uninstall_dlc(
     if library.install_dir_is_shared(&game.install_dir, account_id, parent_app_name) {
         tracing::info!(account_id, app_name, dest = %dest.display(), "epic game folder shared with another install, dlc files kept");
     } else {
-        let saved = disk::saved_manifest(&root, app_name)?;
+        let saved = disk::SAVED.existing(&root, account_id, app_name)?;
         match (read_saved(&saved).await, other_paths(&root, &game, app_name).await) {
             (Ok(manifest), Some(kept)) => {
                 let own: Vec<ManifestPath> = manifest
@@ -334,7 +333,7 @@ pub async fn uninstall_dlc(
         .targeting(&root)
         .write_manifest(&game)
         .context("updating the game after removing its DLC")?;
-    forget_manifest(&root, app_name).await;
+    forget_manifest(&root, account_id, app_name).await;
     tracing::info!(account_id, app_name, parent_app_name, dlc_size, "epic dlc uninstalled");
     Ok(())
 }

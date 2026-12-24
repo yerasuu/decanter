@@ -6,10 +6,11 @@
 use std::io::{self, Read as _};
 use std::path::{Path, PathBuf};
 
-use decanter_runtime::install::files::component;
+use decanter_core::Storefront;
 pub(super) use decanter_runtime::install::files::{
     has_size, inside, install_dir_name, move_into_place, prune_dirs, remove_files,
 };
+use decanter_runtime::install::saved::SavedManifests;
 
 use crate::manifest::{ManifestFile, Sha1Digest};
 
@@ -27,13 +28,13 @@ pub(super) fn staging_dir(root: &Path, account_id: &str, app_name: &str) -> io::
     super::LAYOUT.staging_dir(root, account_id, app_name)
 }
 
-/// The manifest an install was made from, kept as downloaded, to plan the next update and to
-/// verify and uninstall without asking Epic.
-pub(super) fn saved_manifest(root: &Path, app_name: &str) -> io::Result<PathBuf> {
-    let mut file = component(app_name, "app name")?.into_os_string();
-    file.push(".manifest");
-    Ok(epic_dir(root).join("manifests").join(file))
-}
+/// The manifests installs were made from, a DLC's under its own `appName`, kept as downloaded, to
+/// plan the next update and to verify and uninstall without asking Epic.
+pub(super) static SAVED: SavedManifests = SavedManifests {
+    storefront: Storefront::EpicGames,
+    folder: |root| epic_dir(root).join("manifests"),
+    extension: ".manifest",
+};
 
 /// Whether `path` is a regular file (not a link) of `file`'s size and SHA-1. Reads the whole file.
 pub(super) fn matches(path: &Path, file: &ManifestFile) -> io::Result<bool> {

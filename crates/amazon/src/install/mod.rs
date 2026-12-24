@@ -14,7 +14,7 @@
 //!   download.json   title, kind, size and how it stopped, to list it after a restart
 //!   progress.log    one record per finished file
 //!   files/<path>    a finished file; `<path>.part` one in flight
-//! <root>/decanter/amazon/manifests/<product>.raw
+//! <root>/decanter/amazon/manifests/<account>/<product>.raw
 //! ```
 
 mod disk;
@@ -211,7 +211,7 @@ async fn run(
         };
         let (download, raw) = locate(flag, target, &staging, &root).await?;
         let manifest = Arc::new(parse_signed_manifest(&raw).context("Amazon's manifest for this game was refused")?);
-        let saved = saved_manifest(&root, product_id, installed.is_some()).await;
+        let saved = saved_manifest(&root, account_id, product_id, installed.is_some()).await;
         let (log, done) = open_log(&staging).await?;
         let files_dir = staging.join(FILES);
         let checked = check(
@@ -466,7 +466,7 @@ async fn launch_program(dest: &Path, previous: Option<&str>) -> Option<String> {
 /// Saves the raw manifest, then the install record: a record never names a manifest that is not
 /// there to uninstall by.
 async fn save_record(library: &Library, root: &Path, record: &InstalledGame, raw: &[u8]) -> anyhow::Result<()> {
-    let saved_path = disk::saved_manifest(root, &record.game_id)?;
+    let saved_path = disk::SAVED.path(root, &record.account_id, &record.game_id)?;
     if let Some(parent) = saved_path.parent() {
         tokio::fs::create_dir_all(parent)
             .await
@@ -523,11 +523,11 @@ async fn lock_staging(staging: &Path) -> anyhow::Result<StagingLock> {
 }
 
 /// The manifest saved at the last install, when there is one that still reads.
-async fn saved_manifest(root: &Path, product_id: &str, is_installed: bool) -> Option<Arc<Manifest>> {
+async fn saved_manifest(root: &Path, account_id: &str, product_id: &str, is_installed: bool) -> Option<Arc<Manifest>> {
     if !is_installed {
         return None;
     }
-    let path = disk::saved_manifest(root, product_id).ok()?;
+    let path = disk::SAVED.existing(root, account_id, product_id).ok()?;
     match read_saved(&path).await {
         Ok(manifest) => Some(Arc::new(manifest)),
         Err(err) => {
@@ -537,12 +537,29 @@ async fn saved_manifest(root: &Path, product_id: &str, is_installed: bool) -> Op
     }
 }
 
-/// Where in the library folder `root` the manifest `game` was installed from is kept, whether it is
-/// there or not: what has to follow the game to another folder.
+/// The manifests `game` was installed from that are kept in the library folder `from`, each with where it
+/// belongs in `to`: what has to follow the game there.
 #[inline]
 #[must_use]
-pub fn saved_manifests(root: &Path, game: &InstalledGame) -> Vec<PathBuf> {
-    disk::saved_manifest(root, &game.game_id).into_iter().collect()
+pub fn saved_manifests(from: &Path, to: &Path, game: &InstalledGame) -> Vec<(PathBuf, PathBuf)> {
+    let (account, product) = (&game.account_id, &game.game_id);
+    disk::SAVED
+        .existing(from, account, product)
+        .and_then(|source| Ok((source, disk::SAVED.path(to, account, product)?)))
+        .into_iter()
+        .filter(|(source, _)| source.is_file())
+        .collect()
+}
+
+/// Deletes the manifests of `game` from the library folder `root` it has left, keeping one that
+/// another account's install there still reads.
+///
+/// # Errors
+///
+/// A file that can't be deleted.
+#[inline]
+pub fn forget_saved_manifests(root: &Path, game: &InstalledGame) -> std::io::Result<()> {
+    disk::SAVED.forget(root, &game.account_id, &game.game_id)
 }
 
 async fn read_saved(path: &Path) -> anyhow::Result<Manifest> {
@@ -781,7 +798,7 @@ pub async fn discard(library: &Library, account_id: &str, product_id: &str) -> a
     Ok(())
 }
 
-/// The installed game's folder and its saved manifest.
+/// The installed game's folder and its library root.
 fn installed_files(
     library: &Library,
     account_id: &str,
@@ -796,8 +813,7 @@ fn installed_files(
     let root = library
         .root_of(account_id, product_id)
         .context("the install record's library folder is gone")?;
-    let saved = disk::saved_manifest(&root, product_id)?;
-    Ok(Some((game, dest, saved)))
+    Ok(Some((game, dest, root)))
 }
 
 /// Hashes every file of `manifest` under `dest`.
@@ -829,9 +845,9 @@ fn hash_files(manifest: &Manifest, dest: &Path) -> VerifyReport {
 /// When the game is not installed, or its saved manifest is missing or refused.
 #[inline]
 pub async fn verify(library: &Library, account_id: &str, product_id: &str) -> anyhow::Result<VerifyReport> {
-    let (_, dest, saved) =
+    let (_, dest, root) =
         installed_files(library, account_id, product_id)?.context("the Amazon game is not installed")?;
-    let manifest = read_saved(&saved).await?;
+    let manifest = read_saved(&disk::SAVED.existing(&root, account_id, product_id)?).await?;
     let report = tokio::task::spawn_blocking(move || hash_files(&manifest, &dest))
         .await
         .context("verifying the files stopped")?;
@@ -857,7 +873,7 @@ pub async fn verify(library: &Library, account_id: &str, product_id: &str) -> an
 #[inline]
 pub async fn uninstall(library: &Library, account_id: &str, product_id: &str) -> anyhow::Result<()> {
     discard(library, account_id, product_id).await?;
-    let Some((game, dest, saved)) = installed_files(library, account_id, product_id)? else {
+    let Some((game, dest, root)) = installed_files(library, account_id, product_id)? else {
         tracing::info!(
             account_id,
             product_id,
@@ -868,7 +884,7 @@ pub async fn uninstall(library: &Library, account_id: &str, product_id: &str) ->
     if library.install_dir_is_shared(&game.install_dir, account_id, product_id) {
         tracing::info!(account_id, product_id, dest = %dest.display(), "amazon game folder shared with another install, files kept");
     } else {
-        match read_saved(&saved).await {
+        match read_saved(&disk::SAVED.existing(&root, account_id, product_id)?).await {
             Ok(manifest) => {
                 let folder = dest.clone();
                 let removal = tokio::task::spawn_blocking(move || {
@@ -910,10 +926,12 @@ pub async fn uninstall(library: &Library, account_id: &str, product_id: &str) ->
     library
         .remove_manifest(account_id, Storefront::AmazonGames, product_id)
         .context("removing the install record")?;
-    if let Err(err) = tokio::fs::remove_file(&saved).await
-        && err.kind() != io::ErrorKind::NotFound
-    {
-        tracing::warn!(path = %saved.display(), error = %err, "couldn't delete the saved amazon manifest");
+    let (account, product) = (account_id.to_owned(), product_id.to_owned());
+    let forgotten = tokio::task::spawn_blocking(move || disk::SAVED.forget(&root, &account, &product))
+        .await
+        .unwrap_or_else(|err| Err(io::Error::other(err)));
+    if let Err(err) = forgotten {
+        tracing::warn!(account_id, product_id, error = %err, "couldn't delete the saved amazon manifest");
     }
     tracing::info!(account_id, product_id, "amazon game uninstalled");
     Ok(())

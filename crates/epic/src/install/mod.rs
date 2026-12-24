@@ -12,7 +12,7 @@
 //!   download.json   title, kind, size and how it stopped, to list it after a restart
 //!   progress.log    the build's manifest, the chunks written and the files finished
 //!   files/<path>    a finished file; `<path>.part` one being assembled
-//! <root>/decanter/epic/manifests/<app name>.manifest
+//! <root>/decanter/epic/manifests/<account>/<app name>.manifest
 //! ```
 //!
 //! A DLC goes into its game's folder and onto its game's record ([`dlc`]). Install tags, delta
@@ -302,7 +302,7 @@ async fn run(
                 "epic manifest names the game otherwise"
             );
         }
-        let saved = saved_manifest(&root, app_name, owner.is_installed()).await;
+        let saved = saved_manifest(&root, account_id, app_name, owner.is_installed()).await;
         let journal = open_log(&staging, &manifest_id).await?;
         let files_dir = staging.join(FILES);
         let checked = check(
@@ -584,7 +584,7 @@ async fn launch_program(dest: &Path, previous: Option<&str>, launch_exe: &str) -
 /// Saves the manifest, then the install record: a record never names a manifest that is not there
 /// to uninstall by.
 async fn save_record(library: &Library, root: &Path, record: &InstalledGame, raw: &[u8]) -> anyhow::Result<()> {
-    keep_manifest(root, &record.game_id, raw).await?;
+    keep_manifest(root, &record.account_id, &record.game_id, raw).await?;
     library
         .clone()
         .targeting(root)
@@ -592,8 +592,8 @@ async fn save_record(library: &Library, root: &Path, record: &InstalledGame, raw
         .context("writing the install record")
 }
 
-async fn keep_manifest(root: &Path, app_name: &str, raw: &[u8]) -> anyhow::Result<()> {
-    let saved_path = disk::saved_manifest(root, app_name)?;
+async fn keep_manifest(root: &Path, account_id: &str, app_name: &str, raw: &[u8]) -> anyhow::Result<()> {
+    let saved_path = disk::SAVED.path(root, account_id, app_name)?;
     if let Some(parent) = saved_path.parent() {
         tokio::fs::create_dir_all(parent)
             .await
@@ -644,11 +644,11 @@ async fn lock_staging(staging: &Path) -> anyhow::Result<StagingLock> {
 }
 
 /// The manifest saved at the last install, when there is one that still reads.
-async fn saved_manifest(root: &Path, app_name: &str, is_installed: bool) -> Option<Arc<Manifest>> {
+async fn saved_manifest(root: &Path, account_id: &str, app_name: &str, is_installed: bool) -> Option<Arc<Manifest>> {
     if !is_installed {
         return None;
     }
-    let path = disk::saved_manifest(root, app_name).ok()?;
+    let path = disk::SAVED.existing(root, account_id, app_name).ok()?;
     match read_saved(&path).await {
         Ok(manifest) => Some(Arc::new(manifest)),
         Err(err) => {
@@ -673,18 +673,38 @@ pub async fn installed_manifest(
     let Some((_, _, root)) = installed_files(library, account_id, app_name)? else {
         return Ok(None);
     };
-    read_saved(&disk::saved_manifest(&root, app_name)?).await.map(Some)
+    read_saved(&disk::SAVED.existing(&root, account_id, app_name)?)
+        .await
+        .map(Some)
 }
 
-/// Where in the library folder `root` the manifests `game` and its DLC were installed from are kept,
-/// whether they are there or not: what has to follow the game to another folder.
+/// The manifests `game` and its DLC were installed from that are kept in the library folder `from`, each with where it
+/// belongs in `to`: what has to follow the game there.
 #[inline]
 #[must_use]
-pub fn saved_manifests(root: &Path, game: &InstalledGame) -> Vec<PathBuf> {
+pub fn saved_manifests(from: &Path, to: &Path, game: &InstalledGame) -> Vec<(PathBuf, PathBuf)> {
+    let account = &game.account_id;
     core::iter::once(&game.game_id)
         .chain(game.dlcs.keys())
-        .filter_map(|name| disk::saved_manifest(root, name).ok())
+        .filter_map(|name| {
+            let source = disk::SAVED.existing(from, account, name).ok()?;
+            Some((source, disk::SAVED.path(to, account, name).ok()?))
+        })
+        .filter(|(source, _)| source.is_file())
         .collect()
+}
+
+/// Deletes the manifests of `game` and its DLC from the library folder `root` they have left, keeping
+/// those another account's install there still reads.
+///
+/// # Errors
+///
+/// A file that can't be deleted.
+#[inline]
+pub fn forget_saved_manifests(root: &Path, game: &InstalledGame) -> std::io::Result<()> {
+    core::iter::once(&game.game_id)
+        .chain(game.dlcs.keys())
+        .try_for_each(|name| disk::SAVED.forget(root, &game.account_id, name))
 }
 
 async fn read_saved(path: &Path) -> anyhow::Result<Manifest> {
@@ -1014,7 +1034,7 @@ fn hash_files<'manifest>(manifests: impl IntoIterator<Item = &'manifest Manifest
 pub async fn verify(library: &Library, account_id: &str, app_name: &str) -> anyhow::Result<VerifyReport> {
     let (game, dest, root) =
         installed_files(library, account_id, app_name)?.context("the Epic game is not installed")?;
-    let mut manifests = vec![read_saved(&disk::saved_manifest(&root, app_name)?).await?];
+    let mut manifests = vec![read_saved(&disk::SAVED.existing(&root, account_id, app_name)?).await?];
     let dlcs = dlc::manifests(&root, &game).await;
     let dlc_unusable = dlcs.unusable;
     manifests.extend(dlcs.read.into_iter().map(|(_, manifest)| manifest));
@@ -1053,7 +1073,7 @@ pub async fn uninstall(library: &Library, account_id: &str, app_name: &str) -> a
     for dlc in game.dlcs.keys() {
         discard(library, account_id, dlc).await?;
     }
-    let saved = disk::saved_manifest(&root, app_name)?;
+    let saved = disk::SAVED.existing(&root, account_id, app_name)?;
     if library.install_dir_is_shared(&game.install_dir, account_id, app_name) {
         tracing::info!(account_id, app_name, dest = %dest.display(), "epic game folder shared with another install, files kept");
     } else {
@@ -1108,7 +1128,7 @@ pub async fn uninstall(library: &Library, account_id: &str, app_name: &str) -> a
         .remove_manifest(account_id, Storefront::EpicGames, app_name)
         .context("removing the install record")?;
     for name in core::iter::once(app_name).chain(game.dlcs.keys().map(String::as_str)) {
-        dlc::forget_manifest(&root, name).await;
+        dlc::forget_manifest(&root, account_id, name).await;
     }
     tracing::info!(account_id, app_name, dlcs = game.dlcs.len(), "epic game uninstalled");
     Ok(())
