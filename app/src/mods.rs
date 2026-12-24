@@ -368,8 +368,13 @@ pub async fn choose_saves(account_id: &str, game: &InstalledGame, keep: KeepSave
     let (account, game) = (account_id.to_owned(), game.clone());
     tokio::task::spawn_blocking(move || {
         let _claims = claim_sharing(&library, &game).map_err(|busy| busy.localized())?;
-        mods.choose_saves(&account, located.installed(&game), keep)
-            .map_err(Text::verbatim)
+        let installed = located.installed(&game);
+        let state = mods.save_state(&account, installed).map_err(Text::verbatim)?;
+        // Before any save moves, so that a choice cut short is not synced unasked either.
+        if !state.differs.is_empty() {
+            forget_syncs(&library, &game).map_err(Text::verbatim)?;
+        }
+        mods.choose_saves(&account, installed, keep).map_err(Text::verbatim)
     })
     .await
     .map_err(Text::verbatim)?
@@ -400,12 +405,12 @@ pub async fn copy_saves(account_id: &str, game: &InstalledGame) -> Result<Option
 /// Makes the next cloud saves sync of every account sharing `game`'s files compare as a first one,
 /// which deletes nothing on either side and asks before replacing a save. Otherwise the mods' saves
 /// in a folder a reinstall left empty would make the saves missing there read as deleted by the
-/// player, and a mod's save would go up over the player's.
+/// player, and a mod's save, or the one another account chose, would go up over the player's.
 fn forget_syncs(library: &Library, game: &InstalledGame) -> std::io::Result<()> {
     for mut other in sharing(library, game) {
         if other.cloud_save_last_sync.take().is_some() {
             library.write_manifest(&other)?;
-            tracing::info!(account_id = %other.account_id, game_id = %other.game_id, "last cloud saves sync forgotten, mods' saves are copied into the folder");
+            tracing::info!(account_id = %other.account_id, game_id = %other.game_id, "last cloud saves sync forgotten, the save folder is about to change");
         }
     }
     Ok(())
@@ -738,6 +743,61 @@ mod tests {
             drop(session);
         }
         assert_eq!(choose_saves("1", &game, KeepSaves::Install).await, Ok(None));
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn choosing_saves_makes_every_account_with_the_install_ask_before_syncing()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let name = "mods::tests::choosing_saves_makes_every_account_with_the_install_ask_before_syncing";
+        let Some(base) = crate::own_library::enter(name)? else {
+            return Ok(());
+        };
+        let library = Library::new(&base);
+        let (saves, added) = (library.common().join("Game/Saves"), base.join("added"));
+        let extra = format!(r#""CloudSavePath" "{}" "CloudSaveLastSync" "100""#, saves.display());
+        for account in ["1", "9"] {
+            crate::own_library::install(&library, Storefront::Gog, account, "2", &extra)?;
+        }
+        std::fs::create_dir_all(&saves)?;
+        std::fs::create_dir_all(&added)?;
+        std::fs::write(saves.join("slot.sav"), b"install")?;
+        std::fs::write(added.join("mod.txt"), b"mod")?;
+        let game = library.read_manifest("1", Storefront::Gog, "2").ok_or("manifest")?;
+        let mods = for_game(&game).ok_or("no mods folder")?;
+        mods.import_folder(&added, "1", true)?;
+        // As a decanter that did not link the save folder left it.
+        let unknown = Located {
+            saves: None,
+            program: None,
+        };
+        let play = mods.prepare("1", unknown.installed(&game))?.ok_or("no play tree")?.root;
+        let played = play.join("Saves/slot.sav");
+        // A link to the install's until the game replaces it.
+        std::fs::remove_file(&played)?;
+        std::fs::write(&played, b"played")?;
+        let syncs = || {
+            ["1", "9"].map(|account| {
+                library
+                    .read_manifest(account, Storefront::Gog, "2")
+                    .and_then(|game| game.cloud_save_last_sync)
+            })
+        };
+
+        assert_eq!(syncs(), [Some(100); 2]);
+        let kept = choose_saves("1", &game, KeepSaves::Played)
+            .await
+            .map_err(|err| err.to_string())?;
+        assert!(kept.is_some());
+        assert_eq!(std::fs::read(saves.join("slot.sav"))?, b"played");
+        assert_eq!(syncs(), [None; 2]);
+
+        // With nothing left to choose, a sync since then still counts.
+        for account in ["1", "9"] {
+            crate::core::record_cloud_save_sync(account, "2", 200)?;
+        }
+        assert_eq!(choose_saves("1", &game, KeepSaves::Played).await, Ok(None));
+        assert_eq!(syncs(), [Some(200); 2]);
         Ok(())
     }
 
