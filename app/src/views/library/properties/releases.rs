@@ -105,6 +105,9 @@ impl BetasTab {
                 kind: DownloadKind::BranchSwitch,
             };
             let outcome = install::track(&state, job, progress, switch, cx).await;
+            if matches!(outcome, Ended::Done(())) {
+                install::update_dlcs(account_id, product_id, &state, cx).await;
+            }
             let _ = this.update(cx, |this, cx| {
                 this.switching = None;
                 match outcome {
@@ -264,6 +267,9 @@ impl VersionsTab {
                 kind: DownloadKind::Rollback,
             };
             let outcome = install::track(&state, job, progress, rollback, cx).await;
+            if matches!(outcome, Ended::Done(())) {
+                install::update_dlcs(account_id, product_id, &state, cx).await;
+            }
             let _ = this.update(cx, |this, cx| {
                 this.installing = None;
                 match outcome {

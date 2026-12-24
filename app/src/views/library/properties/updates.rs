@@ -19,8 +19,9 @@ pub(super) struct UpdatesTab {
     /// inside for "already up to date".
     result: Option<Option<String>>,
     updating: bool,
-    /// The installed Epic DLC the last check found a newer build of.
-    dlc_updates: Vec<decanter_epic::DlcUpdate>,
+    /// The installed DLC the last check found behind, as `(product id, title)`: with a newer build of
+    /// their own on Epic, at another build than their game's on GOG.
+    dlc_updates: Vec<(String, String)>,
     error: Option<Text>,
     /// Said once, after an update changed game files that enabled mods replace.
     mods_notice: Option<Text>,
@@ -76,17 +77,19 @@ impl UpdatesTab {
             let _ = this.update(cx, |this, cx| {
                 match outcome {
                     Ok((update, dlc_updates)) => {
-                        state.background.update(cx, |background, cx| {
-                            for dlc in installed.dlcs.keys() {
-                                let key = DownloadKey::new(&account_id, dlc);
-                                if dlc_updates.iter().any(|update| update.app_name == *dlc) {
-                                    background.outdated_epic_dlcs.insert(key);
-                                } else {
-                                    background.outdated_epic_dlcs.remove(&key);
+                        if installed.storefront == Storefront::EpicGames {
+                            state.background.update(cx, |background, cx| {
+                                for dlc in installed.dlcs.keys() {
+                                    let key = DownloadKey::new(&account_id, dlc);
+                                    if dlc_updates.iter().any(|(app_name, _)| app_name == dlc) {
+                                        background.outdated_epic_dlcs.insert(key);
+                                    } else {
+                                        background.outdated_epic_dlcs.remove(&key);
+                                    }
                                 }
-                            }
-                            cx.notify();
-                        });
+                                cx.notify();
+                            });
+                        }
                         this.result = Some(update);
                         this.dlc_updates = dlc_updates;
                     }
@@ -153,10 +156,11 @@ impl UpdatesTab {
                     if is_game_current {
                         let pending = std::mem::take(&mut remaining);
                         for dlc in pending {
-                            let key = DownloadKey::new(account_id, &dlc.app_name);
+                            let (app_name, title) = &dlc;
+                            let key = DownloadKey::new(account_id, app_name);
                             let is_done = crate::views::library::epic_install::download(
                                 key,
-                                dlc.title.clone(),
+                                title.clone(),
                                 DownloadKind::Dlc,
                                 None,
                                 &state,
@@ -191,25 +195,35 @@ impl UpdatesTab {
                 });
                 return;
             }
-            let (on_progress, progress) = install::progress_channel();
-            let update = decanter_gog::install(
-                &core_library,
-                account_id,
-                product_id,
-                None,
-                &target.title,
-                None,
-                None,
-                None,
-                on_progress,
-            );
-            let job = DownloadJob {
-                key: DownloadKey::new(account_id, product_id),
-                title: target.title.clone(),
-                kind: DownloadKind::Update,
+            let outcome = if latest.is_some() {
+                let (on_progress, progress) = install::progress_channel();
+                let update = decanter_gog::install(
+                    &core_library,
+                    account_id,
+                    product_id,
+                    None,
+                    &target.title,
+                    None,
+                    None,
+                    None,
+                    on_progress,
+                );
+                let job = DownloadJob {
+                    key: DownloadKey::new(account_id, product_id),
+                    title: target.title.clone(),
+                    kind: DownloadKind::Update,
+                };
+                install::track(&state, job, progress, update, cx).await
+            } else {
+                Ended::Done(())
             };
-            let outcome = install::track(&state, job, progress, update, cx).await;
+            let remaining = if matches!(outcome, Ended::Done(())) {
+                install::update_dlcs(account_id, product_id, &state, cx).await
+            } else {
+                dlc_updates
+            };
             let _ = this.update(cx, |this, cx| {
+                this.dlc_updates = remaining;
                 match outcome {
                     Ended::Done(()) => {
                         tracing::info!(account_id, product_id, "update install finished");
@@ -254,7 +268,7 @@ impl Render for UpdatesTab {
         let dlc_titles = self
             .dlc_updates
             .iter()
-            .map(|dlc| dlc.title.as_str())
+            .map(|(_, title)| title.as_str())
             .collect::<Vec<_>>()
             .join(", ");
         match &self.result {
@@ -310,18 +324,21 @@ impl Render for UpdatesTab {
     }
 }
 
-/// The newer build's id for `installed`, from its own store, and the Epic DLC with a newer build.
+/// The newer build's id for `installed`, from its own store, and its DLC left behind, as
+/// `(product id, title)`.
 async fn check_build(
     account_id: &str,
     installed: &InstalledGame,
-) -> anyhow::Result<(Option<String>, Vec<decanter_epic::DlcUpdate>)> {
+) -> anyhow::Result<(Option<String>, Vec<(String, String)>)> {
     #[cfg(target_os = "linux")]
     if installed.storefront == Storefront::AmazonGames {
         return Ok((decanter_amazon::check_update(account_id, installed).await?, Vec::new()));
     }
     if installed.storefront == Storefront::EpicGames {
         let updates = decanter_epic::check_updates(account_id, installed).await?;
-        return Ok((updates.game, updates.dlcs));
+        let dlcs = updates.dlcs.into_iter().map(|dlc| (dlc.app_name, dlc.title)).collect();
+        return Ok((updates.game, dlcs));
     }
-    Ok((decanter_gog::check_update(account_id, installed).await?, Vec::new()))
+    let update = decanter_gog::check_update(account_id, installed).await?;
+    Ok((update, decanter_gog::outdated_dlcs(installed)))
 }

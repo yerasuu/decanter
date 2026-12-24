@@ -111,10 +111,38 @@ pub async fn install(target: Target<'_>, no_wait: bool) -> anyhow::Result<()> {
         Ok(()) => {
             tracing::info!(account_id, product_id, "install finished");
             sync_steam_shortcut_after_install(&library, account_id, product_id).await;
+            crate::achv_try!(update_dlcs(&library, account_id, product_id).await);
         }
         Err(err) => tracing::error!(account_id, product_id, %err, "install failed"),
     }
     result
+}
+
+/// The installed DLC of a game that changed build, brought to that build; the first to fail ends it.
+async fn update_dlcs(library: &decanter_core::Library, account_id: &str, product_id: &str) -> anyhow::Result<()> {
+    let Some(game) = library.read_manifest(account_id, decanter_core::Storefront::Gog, product_id) else {
+        return Ok(());
+    };
+    for (dlc_id, title) in decanter_gog::outdated_dlcs(&game) {
+        tracing::info!(account_id, product_id, dlc_id, title, "dlc update started");
+        crate::achv_try!(
+            decanter_gog::install(
+                library,
+                account_id,
+                &dlc_id,
+                Some(product_id),
+                &title,
+                None,
+                None,
+                None,
+                |_| {}
+            )
+            .await
+            .inspect_err(|err| tracing::error!(account_id, product_id, dlc_id, %err, "dlc update failed"))
+            .with_context(|| format!("updating the DLC {title}"))
+        );
+    }
+    Ok(())
 }
 
 /// Best-effort, same rule as the GUI install path's own hook in

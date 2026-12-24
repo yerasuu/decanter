@@ -92,7 +92,9 @@ const MIN_MARGIN: u64 = 1024 * 1024 * 1024;
 /// `build_id` pins one exact historical build within that branch instead
 /// of always taking the newest one — a manual rollback. Also ignored for
 /// a DLC install, for the same reason `branch` is: there is no "this DLC
-/// on an older build" to ask for, only the base game's.
+/// on an older build" to ask for, only the base game's. That is where a DLC
+/// already installed goes, so installing each of [`crate::outdated_dlcs`]
+/// after its game changed build brings them along.
 ///
 /// `languages` (GOG tags, best first) picks the one language whose depots
 /// are installed, beside those every language needs; a game that offers
@@ -352,27 +354,24 @@ async fn plan_install(
 
     // A DLC's content lives in the base game's build, so that is whose
     // build gets read; which depots come out of it is the DLC's own id.
-    // Its branch is inherited from that same manifest, not from the
+    // Its branch and build come from that same manifest, not from the
     // caller — see `install`'s own doc for why.
-    let (build_owner, effective_branch) = match parent_id {
+    let (build_owner, effective_branch, effective_build_id) = match parent_id {
         Some(parent_id) => {
             let owner: i64 = crate::achv_try!(parent_id.parse().context("GOG parent product id must be numeric"));
-            let parent_branch = library
-                .read_manifest(account_id, Storefront::Gog, parent_id)
-                .and_then(|parent| parent.branch);
-            (owner, parent_branch)
+            let parent = library.read_manifest(account_id, Storefront::Gog, parent_id);
+            let (branch, build_id) = parent.map_or((None, None), |parent| dlc_source(parent, product_id));
+            (owner, branch, build_id)
         }
-        None => (game_id, branch.map(str::to_string)),
+        None => (game_id, branch.map(str::to_owned), build_id.map(str::to_owned)),
     };
-    // A DLC has no build of its own to pin -- see `install`'s own doc.
-    let effective_build_id = parent_id.is_none().then_some(build_id).flatten();
     let plan = crate::achv_try!(
         plan::plan(
             access_token.expose(),
             build_owner,
             game_id,
             effective_branch.as_deref(),
-            effective_build_id,
+            effective_build_id.as_deref(),
             platform::game_system(),
             languages,
         )
@@ -382,6 +381,14 @@ async fn plan_install(
         )
     );
     Ok((plan, effective_branch))
+}
+
+/// The branch and the build a DLC of `parent` is planned from. One already installed goes to the build
+/// its game is on, read once its turn is in: verify checks it there, and after a rollback the branch's
+/// newest build is another. A new one takes the newest, since the game's may be from before the DLC.
+fn dlc_source(parent: InstalledGame, product_id: &str) -> (Option<String>, Option<String>) {
+    let is_installed = parent.dlcs.contains_key(product_id);
+    (parent.branch, is_installed.then_some(parent.build_id))
 }
 
 /// The session refresh runs on its own task: a stop that drops the plan
@@ -1450,6 +1457,47 @@ mod tests {
         outcome?;
         assert_eq!(record.and_then(|game| game.size_on_disk), Some(4 + 18));
         Ok(())
+    }
+
+    #[tokio::test]
+    async fn the_dlc_of_an_updated_game_follow_it_to_its_build() -> anyhow::Result<()> {
+        const B: &[(&str, &str)] = &[("a", "of B"), ("dlc.pak", "of the dlc in B")];
+        let on_disk = [("a", "of A"), ("dlc.pak", "of the dlc in A"), ("dlc.old", "gone in B")];
+        let (library, game) = installed_game("update-then-dlc", &on_disk)?;
+        let (port, _) = serve(B).await?;
+        let game_files = planned(port, &[("a", "of B")])?;
+        update_to_b(&library, request("2", None), build_b(game_files), None).await?;
+
+        let record = library.read_manifest("7", Storefront::Gog, "2").context("record")?;
+        let outdated = crate::outdated_dlcs(&record);
+        let sources: Vec<_> = outdated
+            .iter()
+            .map(|(dlc_id, _)| dlc_source(record.clone(), dlc_id))
+            .collect();
+        let shipped = [("dlc.pak", "of the dlc in A"), ("dlc.old", "gone in B")];
+        for (dlc_id, _) in &outdated {
+            let installed = update::tests::installed("B", &shipped, B);
+            let plan = build_b(planned(port, &[("dlc.pak", "of the dlc in B")])?);
+            update_to_b(&library, request(dlc_id, Some("2")), plan, Some(installed)).await?;
+        }
+        let record = library.read_manifest("7", Storefront::Gog, "2").context("record")?;
+        let pak = std::fs::read_to_string(game.join("dlc.pak"))?;
+        let is_old_gone = !game.join("dlc.old").exists();
+        std::fs::remove_dir_all(library.root())?;
+
+        assert_eq!(outdated, [("3".to_owned(), "DLC".to_owned())]);
+        assert_eq!(sources, [(None, Some("B".to_owned()))]);
+        assert_eq!(record.dlcs.get("3").map(|dlc| dlc.build_id.as_str()), Some("B"));
+        assert_eq!(pak, "of the dlc in B");
+        assert!(is_old_gone && crate::outdated_dlcs(&record).is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn a_dlc_not_installed_yet_follows_its_games_branch() {
+        let mut parent = recorded_game();
+        parent.branch = Some("beta".to_owned());
+        assert_eq!(dlc_source(parent, "3"), (Some("beta".to_owned()), None));
     }
 
     #[tokio::test]

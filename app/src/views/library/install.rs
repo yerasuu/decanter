@@ -568,9 +568,45 @@ pub async fn resume(key: DownloadKey, state: AppState, cx: &mut AsyncApp) {
     if is_done && kind == DownloadKind::Install {
         landed(&state, &key.account_id, &key.product_id, cx).await;
         resume_dlcs_of(&state, &key.account_id, &key.product_id, cx);
-    } else {
-        refresh_install_state(&state, &key.account_id, &key.product_id, cx);
+        return;
     }
+    if is_done
+        && matches!(
+            kind,
+            DownloadKind::Update | DownloadKind::BranchSwitch | DownloadKind::Rollback
+        )
+    {
+        update_dlcs(&key.account_id, &key.product_id, &state, cx).await;
+    }
+    refresh_install_state(&state, &key.account_id, &key.product_id, cx);
+}
+
+/// Brings the installed DLC of a game that changed build to that build, each on its own row, and
+/// returns those still behind: one that failed, or was paused or cancelled.
+pub(super) async fn update_dlcs(
+    account_id: &str,
+    product_id: &str,
+    state: &AppState,
+    cx: &mut AsyncApp,
+) -> Vec<(String, String)> {
+    let outdated = || {
+        crate::core::installed_game(account_id, product_id)
+            .map(|game| decanter_gog::outdated_dlcs(&game))
+            .unwrap_or_default()
+    };
+    let dlcs = outdated();
+    if dlcs.is_empty() {
+        return dlcs;
+    }
+    let library = match crate::core::library_for_account(account_id) {
+        Ok(library) => library,
+        Err(err) => {
+            tracing::error!(account_id, product_id, %err, "could not resolve the library, dlc left at the previous build");
+            return dlcs;
+        }
+    };
+    install_dlcs(&library, account_id, product_id, dlcs, state, cx).await;
+    outdated()
 }
 
 fn fail_row(state: &AppState, key: &DownloadKey, text: Text, cx: &mut AsyncApp) {

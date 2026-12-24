@@ -69,6 +69,18 @@ pub async fn check_update(account_id: &str, game: &InstalledGame) -> anyhow::Res
     Ok(outdated)
 }
 
+/// The installed DLC of `game`, as `(product id, title)`, still at another build than the game's:
+/// they ship inside its build, so an update, a branch switch or a rollback of the game leaves them
+/// behind until each is installed again.
+#[must_use]
+pub fn outdated_dlcs(game: &InstalledGame) -> Vec<(String, String)> {
+    game.dlcs
+        .iter()
+        .filter(|(_, dlc)| dlc.build_id != game.build_id)
+        .map(|(id, dlc)| (id.clone(), dlc.title.clone()))
+        .collect()
+}
+
 async fn fetch_builds(account_id: &str, game_id: i64) -> anyhow::Result<Vec<Build>> {
     let access_token = crate::achv_try!(
         crate::session::live_token(account_id)

@@ -164,6 +164,12 @@ integrated. Phase 4 is built as described below (#1310), and phase 4b on top of 
   The app doesn't resume such a DLC at startup, *Reanudar* on it carries the game on instead, and
   once the game lands from a resume its paused DLC rows resume. A cancelled game drops its queued
   DLC; a paused one lists them paused for the same reason.
+- DLC after an update (#1851). A game that changes build (update, branch switch, rollback, or a
+  resume of one) brings its installed DLC with it: the app installs each of `outdated_dlcs`, those
+  recorded at another build than the game's, one by one on their own rows. A DLC already installed
+  is planned from the build its game is on, read once its turn is in; a new one from the newest build
+  of the game's branch. One left behind (failed, paused, cancelled) shows in the Updates tab, which
+  offers it again.
 - Uninstall (#1316). The confirmation names every paused download of the game and of its DLC with
   its size (*Se borrará también la descarga en pausa de <título> (tamaño)*), and confirming
   discards each before the uninstall.
