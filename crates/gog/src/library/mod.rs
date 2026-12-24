@@ -83,6 +83,16 @@ pub struct LibraryEntry {
     /// Whether GOG lists this product among its mods. Set by the app from
     /// [`crate::gog_mods`] when it merges the library, never by a fetch.
     pub is_mod: bool,
+    /// The profile's other accounts that own this product, for a library that shows one copy of
+    /// it. Set by the app when it merges the accounts, never by a fetch.
+    pub other_owners: Vec<String>,
+}
+
+impl LibraryEntry {
+    #[must_use]
+    pub fn is_owned_by(&self, account_id: &str) -> bool {
+        self.game.account_id == account_id || self.other_owners.iter().any(|owner| owner == account_id)
+    }
 }
 
 /// A group of entries ready to show. Emitted as they resolve rather than

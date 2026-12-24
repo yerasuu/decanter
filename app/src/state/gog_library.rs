@@ -578,7 +578,8 @@ async fn watch_mods(this: WeakEntity<GogLibrary>, cx: &mut AsyncApp) {
 ///
 /// The copy kept is the first installed one, else the first: the rest of the app acts on the
 /// account of the entry it finds by product id, so an installed game has to be there under the
-/// account that has it. A DLC follows its game's account when that account owns it, because it
+/// account that has it. The accounts whose copies were left out are kept in its `other_owners`, so
+/// that narrowing to one of them still lists the product. A DLC follows its game's account when that account owns it, because it
 /// installs into that account's copy.
 fn one_copy_each(order: &[String], by_account: &HashMap<String, Vec<LibraryEntry>>) -> Vec<LibraryEntry> {
     let entries = || {
@@ -589,7 +590,9 @@ fn one_copy_each(order: &[String], by_account: &HashMap<String, Vec<LibraryEntry
     };
     let is_installed = |entry: &LibraryEntry| entry.game.install_state.as_ref().is_some_and(|state| state.installed);
     let mut kept: HashMap<&str, &LibraryEntry> = HashMap::new();
+    let mut owners: HashMap<&str, Vec<&str>> = HashMap::new();
     for entry in entries() {
+        owners.entry(&entry.game.id).or_default().push(&entry.game.account_id);
         kept.entry(&entry.game.id)
             .and_modify(|copy| {
                 if is_installed(entry) && !is_installed(copy) {
@@ -606,7 +609,14 @@ fn one_copy_each(order: &[String], by_account: &HashMap<String, Vec<LibraryEntry
     }
     entries()
         .filter_map(|entry| kept.remove(entry.game.id.as_str()))
-        .cloned()
+        .map(|copy| {
+            let mut copy = copy.clone();
+            let mut others = owners.remove(copy.game.id.as_str()).unwrap_or_default();
+            others.retain(|owner| *owner != copy.game.account_id);
+            others.dedup();
+            copy.other_owners = others.into_iter().map(str::to_owned).collect();
+            copy
+        })
         .collect()
 }
 
@@ -1029,6 +1039,7 @@ mod tests {
             installable: true,
             parent_id: parent_id.map(str::to_owned),
             is_mod: false,
+            other_owners: Vec::new(),
         }
     }
 
@@ -1064,6 +1075,25 @@ mod tests {
         assert_eq!(both(true, true), first);
         assert_eq!(both(true, false), first);
         assert_eq!(both(false, false), first);
+    }
+
+    #[test]
+    fn the_copy_shown_remembers_the_other_accounts_that_own_it() {
+        let order = ["first".to_owned(), "second".to_owned()];
+        let accounts = [
+            vec![
+                entry("first", "game", None, false),
+                entry("first", "alone", None, false),
+            ],
+            vec![entry("second", "game", None, true)],
+        ];
+        let by_account = order.iter().cloned().zip(accounts).collect();
+        let merged = merge(&by_account, &order, &[], &[], &[], &HashSet::new());
+        let others: Vec<(&str, &[String])> = merged
+            .iter()
+            .map(|entry| (entry.game.id.as_str(), entry.other_owners.as_slice()))
+            .collect();
+        assert_eq!(others, [("game", &order[..1]), ("alone", &[][..])]);
     }
 
     #[test]

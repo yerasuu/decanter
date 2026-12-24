@@ -95,6 +95,8 @@ struct LibraryModel {
     /// that cover once they show again.
     pub(crate) opened_from: Option<FocusHandle>,
     poll: Option<Task<()>>,
+    /// Whose achievements [`Self::achievements`] holds.
+    achievements_of: Option<AchievementOwner>,
     /// When each `(account, app name)`'s Epic achievements were last read, since Epic's unlocks
     /// come only from a game's own online session and two store queries per opening would be
     /// spent mostly on answers that did not change.
@@ -117,7 +119,16 @@ impl LibraryModel {
                 this.poll = None;
                 this.poll_status = PollStatus::Idle;
                 this.achievements = None;
+                this.achievements_of = None;
                 cx.notify();
+            }
+        })
+        .detach();
+        // Uninstalling a game two accounts own puts the other account's copy on the open page.
+        let library = AppState::get(cx).library.clone();
+        cx.observe(&library, |this, _, cx| {
+            if this.selected.is_some() && this.achievement_owner(cx) != this.achievements_of {
+                this.select(this.selected.clone(), cx);
             }
         })
         .detach();
@@ -134,6 +145,7 @@ impl LibraryModel {
             uninstall: None,
             opened_from: None,
             poll: None,
+            achievements_of: None,
             epic_polled: HashMap::new(),
         }
     }
@@ -177,8 +189,13 @@ impl LibraryModel {
         if self.selected.is_some() {
             self.mods_open = false;
         }
-        match self.achievement_owner(cx) {
-            Some((account_id, storefront, game_id)) => {
+        self.achievements_of = self.achievement_owner(cx);
+        match self.achievements_of.clone() {
+            Some(AchievementOwner {
+                account_id,
+                storefront,
+                product_id: game_id,
+            }) => {
                 let is_fresh = storefront == decanter_core::Storefront::EpicGames
                     && self
                         .epic_polled
@@ -204,26 +221,19 @@ impl LibraryModel {
 
     /// Polls the selected game's achievements now, whenever they were last polled.
     pub fn refresh_achievements(&mut self, cx: &mut Context<Self>) {
-        if let Some((account_id, storefront, product_id)) = self.achievement_owner(cx) {
+        if let Some(AchievementOwner {
+            account_id,
+            storefront,
+            product_id,
+        }) = self.achievement_owner(cx)
+        {
             self.poll_achievements(account_id, storefront, product_id, cx);
             cx.notify();
         }
     }
 
-    /// The selected game's account, store and id, when its store has achievements for it; an
-    /// external game has none anywhere to poll.
-    fn achievement_owner(&self, cx: &Context<Self>) -> Option<(String, decanter_core::Storefront, String)> {
-        let product_id = self.selected.as_deref()?;
-        AppState::get(cx)
-            .library
-            .read(cx)
-            .games
-            .iter()
-            .find(|entry| entry.game.id == product_id)
-            .and_then(|entry| {
-                let storefront = data::achievement_source(entry)?;
-                Some((entry.game.account_id.clone(), storefront, product_id.to_owned()))
-            })
+    fn achievement_owner(&self, cx: &Context<Self>) -> Option<AchievementOwner> {
+        AchievementOwner::of(&AppState::get(cx).library.read(cx).games, self.selected.as_deref()?)
     }
 
     fn poll_achievements(
@@ -255,6 +265,26 @@ impl LibraryModel {
                 cx.notify();
             });
         }));
+    }
+}
+
+#[derive(Clone, PartialEq, Eq, Debug)]
+struct AchievementOwner {
+    account_id: String,
+    storefront: decanter_core::Storefront,
+    product_id: String,
+}
+
+impl AchievementOwner {
+    /// The account of the copy shown of `product_id`, when its store has achievements for it; an
+    /// external game has none anywhere to poll.
+    fn of(games: &[decanter_gog::LibraryEntry], product_id: &str) -> Option<Self> {
+        let entry = games.iter().find(|entry| entry.game.id == product_id)?;
+        Some(Self {
+            account_id: entry.game.account_id.clone(),
+            storefront: data::achievement_source(entry)?,
+            product_id: product_id.to_owned(),
+        })
     }
 }
 
@@ -487,4 +517,35 @@ fn loading(count: usize, enriching: Option<(usize, usize)>) -> impl IntoElement 
             )
             .child(theme::muted(text)),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use decanter_core::{Game, Storefront};
+    use decanter_gog::{GameKind, LibraryEntry};
+
+    use super::AchievementOwner;
+
+    #[test]
+    fn the_achievements_shown_belong_to_the_account_of_the_copy_shown() {
+        let copy = |account_id: &str| LibraryEntry {
+            game: Game {
+                id: "game".to_owned(),
+                account_id: account_id.to_owned(),
+                storefront: Storefront::Gog,
+                ..Default::default()
+            },
+            kind: GameKind::Game,
+            purchased_at: None,
+            library_rank: None,
+            installable: true,
+            parent_id: None,
+            is_mod: false,
+            other_owners: Vec::new(),
+        };
+        let of = |account_id| AchievementOwner::of(&[copy(account_id)], "game");
+        assert_ne!(of("first"), of("second"));
+        assert_eq!(of("first").map(|owner| owner.account_id).as_deref(), Some("first"));
+        assert_eq!(AchievementOwner::of(&[], "game"), None);
+    }
 }

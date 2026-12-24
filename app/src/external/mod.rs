@@ -91,6 +91,7 @@ pub fn entry(game: &InstalledGame) -> LibraryEntry {
         installable: true,
         parent_id: None,
         is_mod: false,
+        other_owners: Vec::new(),
     }
 }
 

@@ -345,6 +345,7 @@ fn entry(library: Option<&decanter_core::Library>, account_id: &str, game: &Epic
         installable: game.is_installable,
         parent_id: game.parent_app_name.clone(),
         is_mod: false,
+        other_owners: Vec::new(),
     }
 }
 

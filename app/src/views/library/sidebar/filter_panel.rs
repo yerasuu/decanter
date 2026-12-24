@@ -69,7 +69,9 @@ fn count_options(
             }
         }
         *tallies.storefronts.entry(entry.game.storefront).or_default() += 1;
-        *tallies.accounts.entry(entry.game.account_id.clone()).or_default() += 1;
+        for account_id in std::iter::once(&entry.game.account_id).chain(&entry.other_owners) {
+            *tallies.accounts.entry(account_id.clone()).or_default() += 1;
+        }
     }
     tallies
 }

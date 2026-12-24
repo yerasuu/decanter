@@ -196,6 +196,7 @@ fn base_entry(id: i64, product: Option<&ProductDetails>) -> LibraryEntry {
         installable: true,
         parent_id: None,
         is_mod: false,
+        other_owners: Vec::new(),
     }
 }
 

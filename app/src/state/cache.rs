@@ -66,6 +66,7 @@ fn to_entry(library: Option<&decanter_core::Library>, account_id: &str, cached: 
         parent_id: cached.parent_id,
         installable: cached.installable,
         is_mod: false,
+        other_owners: Vec::new(),
         game: Game {
             account_id: account_id.to_owned(),
             install_state: matches!(

@@ -229,7 +229,7 @@ impl Filters {
         if !self.storefronts.is_empty() && !self.storefronts.contains(&entry.game.storefront) {
             return false;
         }
-        if !self.accounts.is_empty() && !self.accounts.contains(&entry.game.account_id) {
+        if !self.accounts.is_empty() && !self.accounts.iter().any(|account_id| entry.is_owned_by(account_id)) {
             return false;
         }
         // Buckets are alternatives, so they widen the result the way
@@ -408,5 +408,43 @@ pub(super) fn sort_entries(entries: &mut [LibraryEntry], sort: Sort, stats: &Lib
                     .then_with(|| by_title(a, b)),
             },
         ),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn filtering_by_an_account_lists_what_it_owns() {
+        let entry = LibraryEntry {
+            game: Game {
+                account_id: "second".to_owned(),
+                ..Default::default()
+            },
+            kind: GameKind::Game,
+            purchased_at: None,
+            library_rank: None,
+            installable: true,
+            parent_id: None,
+            is_mod: false,
+            other_owners: vec!["first".to_owned()],
+        };
+        let accepts = |account_id: &str| {
+            let filters = Filters {
+                accounts: HashSet::from([account_id.to_owned()]),
+                ..Default::default()
+            };
+            filters.accepts(
+                &entry,
+                &HashSet::new(),
+                &LibraryStats::default(),
+                &Collections::default(),
+                &HashSet::new(),
+            )
+        };
+        assert!(accepts("first"));
+        assert!(accepts("second"));
+        assert!(!accepts("third"));
     }
 }

@@ -209,6 +209,7 @@ fn entry(library: Option<&decanter_core::Library>, account_id: &str, game: &Amaz
         installable: true,
         parent_id: None,
         is_mod: false,
+        other_owners: Vec::new(),
     }
 }
 
