@@ -5,6 +5,10 @@
 //! drops a lock with its process ([`File::try_lock`]), so a holder that crashed never reads as
 //! running, and a second start of the same game finds the lock taken and refuses.
 //!
+//! A session lasts until its cloud saves are synced, past the game's own exit: whatever changes the
+//! save folder claims the game first, since a sync that found it half changed would take the saves
+//! missing from it for ones the player deleted, and delete them in the cloud.
+//!
 //! The lock files are left in place once released: removing one would let a process that opened
 //! it just before lock the removed file while a third one creates and locks a new one.
 //!
@@ -13,15 +17,18 @@
 use std::collections::HashSet;
 use std::fs::{File, OpenOptions, TryLockError};
 use std::path::{Path, PathBuf};
-use std::time::{Duration, SystemTime};
+use std::time::{Duration, Instant, SystemTime};
 
 use gpui::{AsyncApp, WeakEntity};
 use serde::{Deserialize, Serialize};
 
+use crate::i18n::Text;
 use crate::state::Background;
 
 /// How often the window looks for games another decanter process started or ended.
 const TICK: Duration = Duration::from_secs(2);
+/// How often [`claim_when_free`] tries again.
+const RETRY: Duration = Duration::from_millis(500);
 
 /// The game a session is of, as each section finds it again.
 #[derive(Clone, Serialize, Deserialize)]
@@ -97,6 +104,16 @@ pub struct Busy {
     pub pid: Option<u32>,
 }
 
+impl Busy {
+    pub fn localized(&self) -> Text {
+        if self.pid == Some(std::process::id()) {
+            Text::new("common.game_busy")
+        } else {
+            Text::new("common.running_elsewhere")
+        }
+    }
+}
+
 fn dir() -> Option<PathBuf> {
     decanter_core::bootstrap::active_db_path()?
         .parent()
@@ -165,6 +182,20 @@ pub fn claim(game: Game) -> Result<Option<Claim>, Busy> {
         _lock: file,
         holder: holder_path,
     }))
+}
+
+/// [`claim`], waiting up to `limit` for a session that is ending to sync its saves.
+///
+/// # Errors
+/// [`Busy`] when the game's session is still held after `limit`.
+pub async fn claim_when_free(game: Game, limit: Duration) -> Result<Option<Claim>, Busy> {
+    let asked = Instant::now();
+    loop {
+        match claim(game.clone()) {
+            Err(_) if asked.elapsed() < limit => tokio::time::sleep(RETRY).await,
+            outcome => return outcome,
+        }
+    }
 }
 
 fn read_holder(path: &Path) -> Option<Holder> {

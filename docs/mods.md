@@ -388,9 +388,10 @@ Under the library root that holds the install (`<root>/common/<InstallDir>`):
     to `<root>/decanter/kept-saves/<store>/<game id>/<account>-<unix time>/`, which nothing deletes.
   - Files of mods that go in the save folder are left out, and the Mods tab lists them. *Copiar estas partidas al juego*
     copies them there (`GameMods::stage_saves` and `StagedSaves::place` in `crates/mods/src/saves/copy.rs`), only when
-    the player asks and with the game closed. Of several mods with one file the last in the load order wins, and one the
-    folder already has the same is skipped. All are written beside their places before the first one is put there; a
-    save about to be replaced goes to a `kept-saves/` folder as above, and stays in place until the new one is renamed
+    the player asks and with the game closed for every account that shares the install, each until the cloud saves
+    sync that follows its exit ends (`claim_sharing` in `app/src/mods.rs`). Of several mods with one file the last in
+    the load order wins, and one the folder already has the same is skipped. All are written beside their places before
+    the first one is put there; a save about to be replaced goes to a `kept-saves/` folder as above, and stays in place until the new one is renamed
     over it. A file is left out and named in the tab when a folder, a link or a file has its place or that of one of its
     folders: links below the save folder are never followed, and nothing is moved out of the way.
   - Before that copy, the last cloud saves sync of every account that shares the install is forgotten

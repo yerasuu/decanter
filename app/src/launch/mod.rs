@@ -315,7 +315,7 @@ pub async fn start(
         Ok(claim) => claim,
         Err(busy) => {
             tracing::info!(game_id = %game.game_id, pid = busy.pid, "not launched, the game is already running");
-            show_failure(&background, &game.game_id, &t!("common.running_elsewhere"), cx);
+            show_failure(&background, &game.game_id, &busy.localized().to_string(), cx);
             return None;
         }
     };
@@ -382,9 +382,7 @@ pub async fn start(
     };
     crate::run_log::finish(log, exit, &game.game_id).await;
     drop(galaxy);
-    drop(claim);
     cx.update(|cx| crate::closing::ended(&target, cx));
-    set_running(&background, &game.game_id, false, cx);
     let elapsed = started.elapsed();
     tracing::info!(
         game_id = %game.game_id,
@@ -393,10 +391,22 @@ pub async fn start(
         "game session ended"
     );
 
-    sync_cloud_saves_after_exit(&account_id, saves_game, linked_saves, cloud_save_checkpoint).await;
-    record_last_played(&account_id, &game);
+    end_session(claim, async {
+        sync_cloud_saves_after_exit(&account_id, saves_game, linked_saves, cloud_save_checkpoint).await;
+        record_last_played(&account_id, &game);
+    })
+    .await;
+    set_running(&background, &game.game_id, false, cx);
     apply_hook_log(&account_id, &game, achievement_log.as_deref()).await;
     Some(elapsed)
+}
+
+/// Runs what a session leaves to do once its game exits, and only then lets go of the game: `end`
+/// syncs its saves against what they were when it started, so mods' saves copied in meanwhile, or a
+/// move, a prefix reset or an uninstall half done, would read as saves the player deleted.
+async fn end_session(claim: Option<crate::running::Claim>, end: impl Future<Output = ()>) {
+    end.await;
+    drop(claim);
 }
 
 /// What a game under Proton gets from its store before it starts, whichever way it is started; what
@@ -800,5 +810,32 @@ pub(crate) fn record_last_played(account_id: &str, game: &InstalledGame) {
     current.last_played = Some(now);
     if let Err(err) = library.write_manifest(&current) {
         tracing::warn!(game_id = %game.game_id, %err, "could not record last played");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::Cell;
+
+    use super::*;
+    use crate::running::{Game, claim};
+
+    #[tokio::test]
+    async fn a_closed_game_is_claimed_until_its_saves_are_synced() -> Result<(), Box<dyn std::error::Error>> {
+        let name = "launch::tests::a_closed_game_is_claimed_until_its_saves_are_synced";
+        if crate::own_library::enter(name)?.is_none() {
+            return Ok(());
+        }
+        let session = claim(Game::pc("1", "2"))?;
+        assert!(session.is_some());
+        let is_claimed = Cell::new(false);
+        end_session(session, async {
+            tokio::task::yield_now().await;
+            is_claimed.set(claim(Game::pc("1", "2")).is_err());
+        })
+        .await;
+        assert!(is_claimed.get());
+        assert!(claim(Game::pc("1", "2"))?.is_some());
+        Ok(())
     }
 }

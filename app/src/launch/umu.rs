@@ -21,6 +21,10 @@ pub(super) const EPIC_STORE: &str = "egs";
 /// for a while is never blamed on it.
 const MODE_FAILURE_WINDOW: Duration = Duration::from_secs(30);
 
+/// How long a prefix reset waits for the session it stopped to sync its saves: two of the GOG client's
+/// 30 s requests, past which the reset is refused.
+const SYNC_WAIT: Duration = Duration::from_secs(60);
+
 const WAYLAND_MODE_HINT: &str = "# hint: the game asked for a screen mode that the Wayland window driver \
                                  (winewayland.drv) does not offer and ended within seconds; \
                                  a Proton that uses X11 offers the mode";
@@ -202,6 +206,12 @@ pub async fn reset_prefix(account_id: String, game_id: String) -> Result<(), Tex
             )
             .map_err(Text::verbatim)
     );
+    // The session just stopped still has the saves in this prefix to sync.
+    let _claim = crate::achv_try!(
+        crate::running::claim_when_free(crate::running::Game::pc(&account_id, &game_id), SYNC_WAIT)
+            .await
+            .map_err(|busy| busy.localized())
+    );
     match tokio::fs::remove_dir_all(prefix.path()).await {
         Ok(()) => {
             tracing::info!(account_id, game_id, "prefix reset");
@@ -268,4 +278,30 @@ fn refused_by_wayland_driver<'line>(lines: impl Iterator<Item = &'line str>) -> 
         }
     }
     false
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn a_prefix_is_not_reset_until_its_saves_are_synced() -> Result<(), Box<dyn std::error::Error>> {
+        let name = "launch::umu::tests::a_prefix_is_not_reset_until_its_saves_are_synced";
+        let Some(_root) = crate::own_library::enter(name)? else {
+            return Ok(());
+        };
+        let prefix = crate::core::prefix_for("1", "2").ok_or("prefix")?;
+        std::fs::create_dir_all(prefix.path())?;
+        let session = crate::running::claim(crate::running::Game::pc("1", "2"))?;
+        let mut reset = std::pin::pin!(reset_prefix("1".to_owned(), "2".to_owned()));
+
+        let early = tokio::time::timeout(Duration::from_millis(700), &mut reset).await;
+        assert!(early.is_err());
+        assert!(prefix.path().is_dir());
+
+        drop(session);
+        reset.await.map_err(|err| err.to_string())?;
+        assert!(!prefix.path().exists());
+        Ok(())
+    }
 }

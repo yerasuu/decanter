@@ -1,6 +1,7 @@
 //! decanter's side of third-party mods (`decanter_mods`): which folder a game's mods are in, and
 //! the play tree a launch starts the game from.
 
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 use decanter_core::{InstalledGame, Library, Storefront};
@@ -8,6 +9,7 @@ use decanter_mods::{CopiedSaves, GameMods, Installed, KeepSaves, Prepared, SaveF
 use rust_i18n::t;
 
 use crate::i18n::Text;
+use crate::running::{Busy, Claim, Game};
 
 /// Where pressure-vessel shares the host's files with the game by default, per Valve's
 /// [Steam Linux Runtime known issues](https://github.com/ValveSoftware/steam-runtime/blob/master/doc/steamlinuxruntime-known-issues.md).
@@ -368,7 +370,7 @@ pub async fn choose_saves(account_id: &str, game: &InstalledGame, keep: KeepSave
     let (account, game) = (account_id.to_owned(), game.clone());
     tokio::task::spawn_blocking(move || {
         let _claim = crate::running::claim(crate::running::Game::pc(&account, &game.game_id))
-            .map_err(|_busy| Text::new("common.running_elsewhere"))?;
+            .map_err(|busy| busy.localized())?;
         mods.choose_saves(&account, located.installed(&game), keep)
             .map_err(Text::verbatim)
     })
@@ -385,8 +387,7 @@ pub async fn copy_saves(account_id: &str, game: &InstalledGame) -> Result<Option
     let located = Located::of(account_id, game).await;
     let (account, game) = (account_id.to_owned(), game.clone());
     tokio::task::spawn_blocking(move || {
-        let _claim = crate::running::claim(crate::running::Game::pc(&account, &game.game_id))
-            .map_err(|_busy| Text::new("common.running_elsewhere"))?;
+        let _claims = claim_sharing(&library, &game).map_err(|busy| busy.localized())?;
         let staged = mods
             .stage_saves(&account, located.installed(&game))
             .map_err(Text::verbatim)?;
@@ -404,20 +405,43 @@ pub async fn copy_saves(account_id: &str, game: &InstalledGame) -> Result<Option
 /// in a folder a reinstall left empty would make the saves missing there read as deleted by the
 /// player, and a mod's save would go up over the player's.
 fn forget_syncs(library: &Library, game: &InstalledGame) -> std::io::Result<()> {
-    let Some(files) = library.install_dir(&game.install_dir) else {
-        return Ok(());
-    };
-    for mut other in library.scan_all() {
-        let is_sharing = other.install_dir == game.install_dir
-            && library
-                .root_of(&other.account_id, &other.game_id)
-                .is_some_and(|root| files.starts_with(root));
-        if is_sharing && other.cloud_save_last_sync.take().is_some() {
+    for mut other in sharing(library, game) {
+        if other.cloud_save_last_sync.take().is_some() {
             library.write_manifest(&other)?;
             tracing::info!(account_id = %other.account_id, game_id = %other.game_id, "last cloud saves sync forgotten, mods' saves are copied into the folder");
         }
     }
     Ok(())
+}
+
+/// The records of every account with `game`'s files, its own included.
+fn sharing(library: &Library, game: &InstalledGame) -> Vec<InstalledGame> {
+    let Some(files) = library.install_dir(&game.install_dir) else {
+        return Vec::new();
+    };
+    let mut games = library.scan_all();
+    games.retain(|other| {
+        other.install_dir == game.install_dir
+            && library
+                .root_of(&other.account_id, &other.game_id)
+                .is_some_and(|root| files.starts_with(root))
+    });
+    games
+}
+
+/// Claims `game` for every account with its files, since a session of any of them syncs the save folder
+/// they share against what it was when that session started, whatever [`forget_syncs`] wrote since.
+fn claim_sharing(library: &Library, game: &InstalledGame) -> Result<Vec<Claim>, Busy> {
+    let own = (game.account_id.clone(), game.game_id.clone());
+    let mut owners: BTreeSet<_> = sharing(library, game)
+        .into_iter()
+        .map(|other| (other.account_id, other.game_id))
+        .collect();
+    owners.insert(own);
+    owners
+        .iter()
+        .filter_map(|(account, id)| crate::running::claim(Game::pc(account, id)).transpose())
+        .collect()
 }
 
 impl Play {
@@ -632,6 +656,37 @@ mod tests {
                 .flatten()
                 .all(|game| game.cloud_save_path.as_deref() == Some("/saves"))
         );
+        Ok(())
+    }
+
+    #[test]
+    fn copying_saves_waits_for_every_account_with_the_install() -> Result<(), Box<dyn std::error::Error>> {
+        let name = "mods::tests::copying_saves_waits_for_every_account_with_the_install";
+        let Some(base) = crate::own_library::enter(name)? else {
+            return Ok(());
+        };
+        let library = Library::new(&base);
+        for (account, id, folder) in [("1", "2", "Game"), ("9", "2", "Game"), ("1", "3", "Other")] {
+            std::fs::create_dir_all(library.common().join(folder))?;
+            let manifest = library.manifest_path(account, Storefront::Gog, id).ok_or("ids")?;
+            std::fs::create_dir_all(manifest.parent().ok_or("parent")?)?;
+            std::fs::write(
+                &manifest,
+                format!(
+                    r#""AppState" {{ "storefront" "STOREFRONT_GOG" "accountid" "{account}" "gameid" "{id}"
+                        "installdir" "{folder}" "buildid" "A" }}"#
+                ),
+            )?;
+        }
+        let game = library.read_manifest("1", Storefront::Gog, "2").ok_or("manifest")?;
+        let unrelated = crate::running::claim(Game::pc("1", "3"))?;
+        for account in ["1", "9"] {
+            let session = crate::running::claim(Game::pc(account, "2"))?;
+            assert!(claim_sharing(&library, &game).is_err());
+            drop(session);
+        }
+        assert_eq!(claim_sharing(&library, &game)?.len(), 2);
+        drop(unrelated);
         Ok(())
     }
 

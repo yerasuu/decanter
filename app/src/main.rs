@@ -123,6 +123,8 @@ mod memory;
 mod modio;
 mod mods;
 mod nexus;
+#[cfg(test)]
+mod own_library;
 mod platform;
 mod ps_play;
 mod ps_steam;
