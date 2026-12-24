@@ -34,6 +34,8 @@ library.collections.rename: "名前を変更"
 library.collections.move_up: "上へ移動"
 library.collections.move_down: "下へ移動"
 library.collections.delete: "コレクションを削除"
+library.collections.delete_title: 'コレクション「%{name}」を削除しますか？'
+library.collections.delete_note: 'コレクション内のゲームはライブラリに残ります。'
 library.filters.heading: "ライブラリのフィルター"
 library.filters.clear: "フィルターをクリア"
 library.filters.save_dynamic: "ダイナミックコレクションとして保存"

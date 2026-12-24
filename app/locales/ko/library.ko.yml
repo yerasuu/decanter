@@ -34,6 +34,8 @@ library.collections.rename: 이름 바꾸기
 library.collections.move_up: 위로 이동
 library.collections.move_down: 아래로 이동
 library.collections.delete: 컬렉션 삭제
+library.collections.delete_title: '컬렉션 "%{name}"을(를) 삭제할까요?'
+library.collections.delete_note: '컬렉션의 게임은 라이브러리에 남습니다.'
 library.filters.heading: 라이브러리 필터
 library.filters.clear: 필터 지우기
 library.filters.save_dynamic: 동적 컬렉션으로 저장

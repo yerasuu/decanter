@@ -56,6 +56,8 @@ settings.account.intro: 'Учётные записи этого профиля. 
 settings.account.empty: 'В этом профиле пока нет учётных записей.'
 settings.account.no_store: 'Нет магазина'
 settings.account.log_out: 'Выйти'
+settings.account.log_out_title: 'Выйти из %{store}?'
+settings.account.log_out_note: 'Игры %{name} исчезнут из библиотеки, пока вы не войдёте снова. Установленные игры и сохранения останутся на этом компьютере.'
 settings.account.session.checking: 'Проверка сеанса…'
 settings.account.session.revoked: 'Сеанс был закрыт в GOG'
 settings.account.session.unreachable: 'GOG не отвечает; сеанс проверить не удалось'

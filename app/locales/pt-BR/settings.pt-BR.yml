@@ -56,6 +56,8 @@ settings.account.intro: 'As contas deste perfil. Todas alimentam a Biblioteca ao
 settings.account.empty: Este perfil ainda não tem contas.
 settings.account.no_store: Sem loja
 settings.account.log_out: Sair da conta
+settings.account.log_out_title: 'Sair da conta %{store}?'
+settings.account.log_out_note: 'Os jogos de %{name} saem da sua biblioteca até você entrar de novo. O que está instalado e seus saves ficam neste computador.'
 settings.account.session.checking: Verificando a sessão…
 settings.account.session.revoked: A sessão foi encerrada na GOG
 settings.account.session.unreachable: 'A GOG não está respondendo; não foi possível verificar a sessão'

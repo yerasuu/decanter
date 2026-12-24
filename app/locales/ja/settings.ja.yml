@@ -56,6 +56,8 @@ settings.account.intro: "このプロファイルのアカウントです。す�
 settings.account.empty: "このプロファイルにはまだアカウントがありません。"
 settings.account.no_store: "ストアなし"
 settings.account.log_out: "ログアウト"
+settings.account.log_out_title: '%{store} からログアウトしますか？'
+settings.account.log_out_note: 'もう一度ログインするまで、%{name} のゲームはライブラリに表示されなくなります。インストール済みのゲームとセーブデータはこのコンピューターに残ります。'
 settings.account.session.checking: "セッションを確認中…"
 settings.account.session.revoked: "セッションは GOG 側で終了しました"
 settings.account.session.unreachable: "GOG から応答がなく、セッションを確認できませんでした"

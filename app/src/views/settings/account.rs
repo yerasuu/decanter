@@ -29,7 +29,7 @@ use crate::views::gog_login::{Cancelled, GogLogin, LoggedIn};
 use crate::views::profile_form::{self, ProfileForm};
 use crate::views::{session_renewal, shell};
 use crate::widgets::reveal::reveal;
-use crate::widgets::{ButtonKind, Select, SettingRow, button, menu, nav};
+use crate::widgets::{ButtonKind, Select, SettingRow, button, confirm_panel, menu, nav};
 
 #[cfg(target_os = "linux")]
 mod amazon;
@@ -68,6 +68,8 @@ pub struct AccountTab {
     switch_error: Option<Text>,
     new_profile: Option<(Entity<ProfileForm>, Subscription)>,
     rows: Vec<AccountRow>,
+    /// The account whose "Cerrar sesión" waits for the user's answer.
+    confirm_log_out: Option<(String, Storefront)>,
     steam_installed: bool,
     steam_shown: bool,
     adding: bool,
@@ -131,6 +133,7 @@ impl AccountTab {
             switch_error: None,
             new_profile: None,
             rows: Vec::new(),
+            confirm_log_out: None,
             steam_installed: decanter_core::steam::steam_root().is_some(),
             steam_shown: true,
             adding: false,
@@ -349,7 +352,30 @@ impl AccountTab {
         });
     }
 
+    fn log_out_question(&self, account: &Account, cx: &Context<Self>) -> Option<gpui::Div> {
+        let is_asked = self
+            .confirm_log_out
+            .as_ref()
+            .is_some_and(|(id, storefront)| *id == account.id && *storefront == account.storefront);
+        if !is_asked {
+            return None;
+        }
+        let (account_id, storefront) = (account.id.clone(), account.storefront);
+        Some(confirm_panel(
+            "log-out-confirm",
+            t!("settings.account.log_out_title", store = storefront_label(storefront)),
+            t!("settings.account.log_out_note", name = account.name),
+            t!("settings.account.log_out"),
+            cx.listener(move |this, _, _, cx| this.log_out(account_id.clone(), storefront, cx)),
+            cx.listener(|this, _, _, cx| {
+                this.confirm_log_out = None;
+                cx.notify();
+            }),
+        ))
+    }
+
     fn log_out(&mut self, account_id: String, storefront: Storefront, cx: &mut Context<Self>) {
+        self.confirm_log_out = None;
         #[cfg(target_os = "linux")]
         if storefront == Storefront::AmazonGames {
             return self.log_out_amazon(account_id, cx);
@@ -639,7 +665,8 @@ impl AccountTab {
                             )
                             .when(!working, |b| {
                                 b.on_click(cx.listener(move |this, _, _, cx| {
-                                    this.log_out(account_id.clone(), storefront, cx);
+                                    this.confirm_log_out = Some((account_id.clone(), storefront));
+                                    cx.notify();
                                 }))
                             }),
                         ),
@@ -648,6 +675,10 @@ impl AccountTab {
                 std::iter::once(line)
                     .chain(library_line)
                     .chain(failed.map(|message| theme::error(message).into_any_element()))
+                    .chain(
+                        self.log_out_question(&row.account, cx)
+                            .map(IntoElement::into_any_element),
+                    )
             }))
             .child(self.add_account_row(cx))
     }

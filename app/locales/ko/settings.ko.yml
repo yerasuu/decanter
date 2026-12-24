@@ -56,6 +56,8 @@ settings.account.intro: 이 프로필의 계정입니다. 모든 계정이 라�
 settings.account.empty: 이 프로필에는 아직 계정이 없습니다.
 settings.account.no_store: 스토어 없음
 settings.account.log_out: 로그아웃
+settings.account.log_out_title: '%{store}에서 로그아웃할까요?'
+settings.account.log_out_note: '다시 로그인할 때까지 %{name}의 게임이 라이브러리에 표시되지 않습니다. 설치된 게임과 저장 데이터는 이 컴퓨터에 남습니다.'
 settings.account.session.checking: 세션 확인 중…
 settings.account.session.revoked: GOG에서 세션이 종료되었습니다
 settings.account.session.unreachable: GOG가 응답하지 않아 세션을 확인할 수 없습니다

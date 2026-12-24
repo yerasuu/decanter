@@ -56,6 +56,8 @@ settings.account.intro: "Gli account di questo profilo. Alimentano tutti insieme
 settings.account.empty: Questo profilo non ha ancora account.
 settings.account.no_store: Nessun negozio
 settings.account.log_out: Esci
+settings.account.log_out_title: 'Uscire da %{store}?'
+settings.account.log_out_note: 'I giochi di %{name} non saranno più visibili nella libreria finché non accederai di nuovo. I giochi installati e i tuoi salvataggi restano su questo computer.'
 settings.account.session.checking: Verifica della sessione…
 settings.account.session.revoked: La sessione è stata chiusa su GOG
 settings.account.session.unreachable: "GOG non risponde; non è stato possibile verificare la sessione"

@@ -56,6 +56,8 @@ settings.account.intro: Die Konten dieses Profils. Alle speisen die Bibliothek g
 settings.account.empty: Dieses Profil hat noch keine Konten.
 settings.account.no_store: Kein Shop
 settings.account.log_out: Abmelden
+settings.account.log_out_title: 'Von %{store} abmelden?'
+settings.account.log_out_note: 'Die Spiele von %{name} verschwinden aus deiner Bibliothek, bis du dich wieder anmeldest. Installierte Spiele und deine Spielstände bleiben auf diesem Computer.'
 settings.account.session.checking: Sitzung wird geprüft…
 settings.account.session.revoked: Die Sitzung wurde bei GOG beendet
 settings.account.session.unreachable: GOG antwortet nicht; die Sitzung konnte nicht geprüft werden

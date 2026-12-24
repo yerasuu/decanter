@@ -13,7 +13,7 @@ use crate::capabilities::Caps;
 use crate::i18n::Text;
 use crate::state::online_error;
 use crate::theme;
-use crate::widgets::{ButtonKind, TextInput, button};
+use crate::widgets::{ButtonKind, TextInput, button, confirm_panel};
 
 /// The text fields' settings keys, in the order they are shown.
 const FIELDS: [(&str, &str); 4] = [
@@ -39,6 +39,8 @@ pub struct OnlineView {
     stored: Result<Stored, String>,
     /// Also while the first read is under way, since saving needs [`Self::saved_npid`].
     is_busy: bool,
+    /// Forgetting the saved secrets waits for the user's answer.
+    is_confirming_forget: bool,
     is_tls: bool,
     message: Option<(Text, bool)>,
     probes: Option<[Probe; 3]>,
@@ -59,6 +61,7 @@ impl OnlineView {
             saved_npid: None,
             stored: Ok(Stored::default()),
             is_busy: true,
+            is_confirming_forget: false,
             is_tls: false,
             message: None,
             probes: None,
@@ -147,6 +150,8 @@ impl OnlineView {
             .clone()
             .filter(|previous| npid.as_ref() != Some(previous));
         self.is_busy = true;
+        // The question names the NPID this save may give up.
+        self.is_confirming_forget = false;
         cx.notify();
         cx.spawn(async move |this, cx| {
             // The secrets first: a settings file naming an NPID whose secrets didn't make it to the
@@ -216,6 +221,7 @@ impl OnlineView {
             return;
         };
         self.is_busy = true;
+        self.is_confirming_forget = false;
         cx.notify();
         cx.spawn(async move |this, cx| {
             let forgotten = tokio::task::spawn_blocking(move || forget(&npid))
@@ -230,6 +236,29 @@ impl OnlineView {
             });
         })
         .detach();
+    }
+
+    fn forget_question(&self, cx: &Context<Self>) -> Option<gpui::Div> {
+        let npid = self.saved_npid.as_ref().filter(|_| self.is_confirming_forget)?;
+        let stored = self.stored.as_ref().ok()?;
+        let password = stored
+            .password
+            .then(|| t!("settings.credentials.confirm.shadnet_password", subject = npid));
+        let token = stored
+            .token
+            .then(|| t!("settings.credentials.confirm.shadnet_token", subject = npid));
+        let body = password.into_iter().chain(token).collect::<Vec<_>>().join("\n");
+        Some(confirm_panel(
+            "ps-online-forget-confirm",
+            t!("settings.credentials.confirm.title"),
+            body,
+            t!("ps.online.forget"),
+            cx.listener(|this, _, _, cx| this.forget_secrets(cx)),
+            cx.listener(|this, _, _, cx| {
+                this.is_confirming_forget = false;
+                cx.notify();
+            }),
+        ))
     }
 
     /// Only ever from the button: nothing connects on its own (decision #601).
@@ -320,8 +349,12 @@ impl Render for OnlineView {
             )
             .when(has_saved, |actions| {
                 actions.child(
-                    button("ps-online-forget", ButtonKind::Secondary, t!("ps.online.forget"), busy)
-                        .on_click(cx.listener(|this, _, _, cx| this.forget_secrets(cx))),
+                    button("ps-online-forget", ButtonKind::Secondary, t!("ps.online.forget"), busy).on_click(
+                        cx.listener(|this, _, _, cx| {
+                            this.is_confirming_forget = true;
+                            cx.notify();
+                        }),
+                    ),
                 )
             });
         let probes = self.probes.as_ref().map(|probes| {
@@ -352,6 +385,7 @@ impl Render for OnlineView {
                     })
                     .children(keyring_error.map(|err| theme::error(t!("ps.online.keyring_unavailable", error = err))))
                     .child(actions)
+                    .children(self.forget_question(cx))
                     .children(self.message.as_ref().map(|(text, is_error)| {
                         if *is_error {
                             theme::error(text)

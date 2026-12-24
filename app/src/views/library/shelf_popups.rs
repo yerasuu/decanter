@@ -12,8 +12,9 @@ use rust_i18n::t;
 use super::actions::bump_organisation;
 use super::context_menu::PopupState;
 use super::data;
+use super::install_dialog::dialog_frame;
 use super::{LibraryModel, LibraryView};
-use crate::widgets::menu;
+use crate::widgets::{confirm_panel, menu};
 
 #[derive(Clone)]
 pub struct ShelfMenuTarget {
@@ -58,7 +59,8 @@ pub fn shelf_menu(
     let rename_model = model.clone();
     let rename_target = (target.collection_id.clone(), target.title.clone());
     let rename_close = Rc::clone(close);
-    let delete_id = target.collection_id.clone();
+    let delete_model = model.clone();
+    let delete_target = (target.collection_id.clone(), target.title.clone());
     let delete_close = Rc::clone(close);
     menu::panel()
         .child(menu::title(target.title.clone()))
@@ -90,13 +92,48 @@ pub fn shelf_menu(
         .child(
             menu::danger_item("shelf-delete")
                 .on_click(move |_, window, cx| {
-                    data::delete_collection(&delete_id);
-                    bump_organisation(cx);
                     delete_close(window, cx);
+                    let delete_target = delete_target.clone();
+                    delete_model.update(cx, |model, cx| {
+                        model.deleting = Some(delete_target);
+                        cx.notify();
+                    });
                 })
                 .child(t!("library.collections.delete")),
         )
         .into_any_element()
+}
+
+/// The question before a collection goes, over the library since the menu it came from has closed.
+pub fn delete_modal(
+    model: &Entity<LibraryModel>,
+    window: &Window,
+    cx: &mut Context<LibraryView>,
+) -> Option<AnyElement> {
+    let (collection_id, name) = model.read(cx).deleting.clone()?;
+    let close: menu::Dismiss = {
+        let model = model.clone();
+        Rc::new(move |_, cx| {
+            model.update(cx, |model, cx| {
+                model.deleting = None;
+                cx.notify();
+            });
+        })
+    };
+    let (delete_close, keep_close) = (Rc::clone(&close), Rc::clone(&close));
+    let question = confirm_panel(
+        "collection-delete",
+        t!("library.collections.delete_title", name = name),
+        t!("library.collections.delete_note"),
+        t!("library.collections.delete"),
+        move |_, window, cx| {
+            data::delete_collection(&collection_id);
+            bump_organisation(cx);
+            delete_close(window, cx);
+        },
+        move |_, window, cx| keep_close(window, cx),
+    );
+    Some(menu::modal(dialog_frame(window).child(question), window, close))
 }
 
 /// An empty collection by name — the other way to make one, next to "save

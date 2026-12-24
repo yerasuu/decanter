@@ -34,6 +34,8 @@ library.collections.rename: "重命名"
 library.collections.move_up: "上移"
 library.collections.move_down: "下移"
 library.collections.delete: "删除合集"
+library.collections.delete_title: '删除合集“%{name}”？'
+library.collections.delete_note: '其中的游戏仍保留在你的库中。'
 library.filters.heading: "游戏库筛选"
 library.filters.clear: "清除筛选"
 library.filters.save_dynamic: "保存为动态合集"

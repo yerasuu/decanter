@@ -56,6 +56,8 @@ settings.account.intro: This profile's accounts. They all feed the Library at on
 settings.account.empty: This profile has no accounts yet.
 settings.account.no_store: No store
 settings.account.log_out: Log out
+settings.account.log_out_title: 'Log out of %{store}?'
+settings.account.log_out_note: 'The games of %{name} leave your library until you log in again. What is installed and your saves stay on this computer.'
 settings.account.session.checking: Checking session…
 settings.account.session.revoked: The session was closed on GOG
 settings.account.session.unreachable: GOG isn't answering; the session couldn't be checked

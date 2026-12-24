@@ -56,6 +56,8 @@ settings.account.intro: Las cuentas de este perfil. Todas aportan a la Bibliotec
 settings.account.empty: Todavía no hay ninguna cuenta en este perfil.
 settings.account.no_store: Sin tienda
 settings.account.log_out: Cerrar sesión
+settings.account.log_out_title: '¿Cerrar la sesión de %{store}?'
+settings.account.log_out_note: 'Los juegos de %{name} dejarán de verse en tu biblioteca hasta que vuelvas a iniciar sesión. Lo que está instalado y tus partidas se quedan en este equipo.'
 settings.account.session.checking: Comprobando sesión…
 settings.account.session.revoked: La sesión se cerró en GOG
 settings.account.session.unreachable: GOG no responde; no se ha podido comprobar la sesión

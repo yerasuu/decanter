@@ -77,6 +77,8 @@ struct LibraryModel {
     /// A collection whose name is being edited inline in the sidebar, as
     /// `(id, current name)` — started from the shelf menu's "Renombrar".
     pub(crate) renaming: Option<(String, String)>,
+    /// A collection whose "Eliminar" waits for the user's answer, as `(id, name)`.
+    pub(crate) deleting: Option<(String, String)>,
     pub(crate) poll_status: PollStatus,
     /// The GOG mods list stands in for the shelf browser while nothing is
     /// selected.
@@ -124,6 +126,7 @@ impl LibraryModel {
             popup: None,
             filters: filters::Filters::default(),
             renaming: None,
+            deleting: None,
             poll_status: PollStatus::Idle,
             mods_open: false,
             achievements: None,
@@ -379,6 +382,7 @@ impl Render for LibraryView {
         let filter_panel = self.sidebar.update(cx, |sidebar, cx| sidebar.filter_panel(window, cx));
         let popup = context_menu::render_popup(&self.model, window, cx);
         let uninstall = bulk::uninstall_modal(&self.model, window, cx);
+        let deleting = shelf_popups::delete_modal(&self.model, window, cx);
 
         div()
             .size_full()
@@ -403,6 +407,7 @@ impl Render for LibraryView {
             .children(filter_panel)
             .children(popup)
             .children(uninstall)
+            .children(deleting)
             .children(
                 self.dialog
                     .as_ref()

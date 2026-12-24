@@ -34,6 +34,8 @@ library.collections.rename: Rinomina
 library.collections.move_up: Sposta su
 library.collections.move_down: Sposta giù
 library.collections.delete: Elimina collezione
+library.collections.delete_title: 'Eliminare la collezione "%{name}"?'
+library.collections.delete_note: 'I suoi giochi restano nella tua libreria.'
 library.filters.heading: FILTRI DELLA LIBRERIA
 library.filters.clear: Cancella filtri
 library.filters.save_dynamic: Salva come collezione dinamica

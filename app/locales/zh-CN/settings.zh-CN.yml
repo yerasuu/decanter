@@ -56,6 +56,8 @@ settings.account.intro: "此配置文件的账户。它们会同时汇入游戏�
 settings.account.empty: "此配置文件还没有账户。"
 settings.account.no_store: "无商店"
 settings.account.log_out: "退出登录"
+settings.account.log_out_title: '退出 %{store}？'
+settings.account.log_out_note: '在你重新登录之前，%{name} 的游戏将不再显示在库中。已安装的游戏和存档会保留在这台电脑上。'
 settings.account.session.checking: "正在检查会话…"
 settings.account.session.revoked: "会话已在 GOG 上关闭"
 settings.account.session.unreachable: "GOG 没有响应，无法检查会话"
