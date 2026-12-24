@@ -25,10 +25,25 @@ use gpui::{
     App, Asset, Global, ImageAssetLoader, ImageCacheError, ImageSource, RenderImage, Resource, SharedString, Size,
     Window,
 };
-use image::{DynamicImage, ImageFormat, imageops::FilterType};
+use image::{DynamicImage, ImageFormat, ImageReader, Limits, imageops::FilterType};
+use tokio::io::AsyncReadExt as _;
 
 static TOKIO: OnceLock<tokio::runtime::Handle> = OnceLock::new();
-static CLIENT: LazyLock<reqwest::Client> = LazyLock::new(reqwest::Client::new);
+static CLIENT: LazyLock<reqwest::Client> = LazyLock::new(|| {
+    reqwest::Client::builder()
+        .connect_timeout(Duration::from_secs(15))
+        .read_timeout(Duration::from_secs(30))
+        .build()
+        .unwrap_or_else(|err| {
+            tracing::error!(%err, "could not build the artwork client, using one without timeouts");
+            reqwest::Client::default()
+        })
+});
+
+/// Caps on art, far above any cover or hero, so that a wrong or hostile file can't exhaust memory.
+const MAX_ART_BYTES: usize = 32 << 20;
+const MAX_ART_SIDE: u32 = 8192;
+const MAX_DECODE_ALLOC: u64 = 256 << 20;
 
 /// Decoded bytes kept across every window before the least recently drawn
 /// image is dropped. A full screen of shelves plus a detail hero is well
@@ -91,24 +106,40 @@ async fn get(url: &str) -> anyhow::Result<Vec<u8>> {
         Ok(response) => response,
         Err(err) => return Err(anyhow::anyhow!("requesting {url}: {err}")),
     };
-    let response = match response.error_for_status() {
+    let mut response = match response.error_for_status() {
         Ok(response) => response,
         Err(err) => return Err(anyhow::anyhow!("fetching {url}: {err}")),
     };
-    match response.bytes().await {
-        Ok(bytes) => Ok(Vec::from(bytes)),
-        Err(err) => Err(anyhow::anyhow!("reading {url}: {err}")),
+    let mut bytes = Vec::new();
+    loop {
+        match response.chunk().await {
+            Ok(Some(chunk)) if bytes.len().saturating_add(chunk.len()) <= MAX_ART_BYTES => {
+                bytes.extend_from_slice(&chunk);
+            }
+            Ok(Some(_)) => return Err(anyhow::anyhow!("{url} is larger than {MAX_ART_BYTES} bytes")),
+            Ok(None) => return Ok(bytes),
+            Err(err) => return Err(anyhow::anyhow!("reading {url}: {err}")),
+        }
     }
+}
+
+fn decode(bytes: &[u8]) -> anyhow::Result<DynamicImage> {
+    let mut reader = ImageReader::new(Cursor::new(bytes))
+        .with_guessed_format()
+        .map_err(|err| anyhow::anyhow!("decoding: {err}"))?;
+    let mut limits = Limits::default();
+    limits.max_image_width = Some(MAX_ART_SIDE);
+    limits.max_image_height = Some(MAX_ART_SIDE);
+    limits.max_alloc = Some(MAX_DECODE_ALLOC);
+    reader.limits(limits);
+    reader.decode().map_err(|err| anyhow::anyhow!("decoding: {err}"))
 }
 
 /// Scales `bytes` down until it just covers `width`×`height` — GPUI draws
 /// art with `ObjectFit::Cover`, so the shorter side is the one that has to
 /// fill the box. Art that's already no bigger is kept byte for byte.
 fn fit(bytes: Vec<u8>, width: u32, height: u32) -> anyhow::Result<Vec<u8>> {
-    let image = match image::load_from_memory(&bytes) {
-        Ok(image) => image,
-        Err(err) => return Err(anyhow::anyhow!("decoding: {err}")),
-    };
+    let image = crate::achv_try!(decode(&bytes));
     let scale = f64::max(
         f64::from(width) / f64::from(image.width()),
         f64::from(height) / f64::from(image.height()),
@@ -147,11 +178,25 @@ pub fn file_url(path: &Path) -> String {
 
 async fn read(url: &str) -> anyhow::Result<Vec<u8>> {
     match url.strip_prefix("file://") {
-        Some(local) => tokio::fs::read(local)
+        Some(local) => read_file(local)
             .await
             .map_err(|err| anyhow::anyhow!("reading {local}: {err}")),
         None => fetch(url).await,
     }
+}
+
+async fn read_file(path: &str) -> std::io::Result<Vec<u8>> {
+    let cap = u64::try_from(MAX_ART_BYTES).unwrap_or(u64::MAX);
+    let mut bytes = Vec::new();
+    tokio::fs::File::open(path)
+        .await?
+        .take(cap.saturating_add(1))
+        .read_to_end(&mut bytes)
+        .await?;
+    if bytes.len() > MAX_ART_BYTES {
+        return Err(std::io::Error::other(format!("larger than {MAX_ART_BYTES} bytes")));
+    }
+    Ok(bytes)
 }
 
 /// Square side a game's task bar icon is stored at, at most: what a
@@ -164,7 +209,7 @@ const DESKTOP_ICON: u32 = 256;
 pub async fn save_png(url: &str, dest: &Path) -> anyhow::Result<()> {
     let bytes = crate::achv_try!(read(url).await);
     let png = tokio::task::spawn_blocking(move || {
-        let image = image::load_from_memory(&bytes).map_err(|err| anyhow::anyhow!("decoding: {err}"))?;
+        let image = decode(&bytes)?;
         let image = if image.width() > DESKTOP_ICON || image.height() > DESKTOP_ICON {
             image.thumbnail(DESKTOP_ICON, DESKTOP_ICON)
         } else {
@@ -355,4 +400,45 @@ pub fn source(url: &str, size: Size<f32>) -> ImageSource {
             Err(err) => Some(Err(ImageCacheError::Other(err))),
         }
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::io::{Read as _, Write as _};
+
+    use super::*;
+
+    #[test]
+    fn art_wider_than_the_cap_is_not_decoded() -> anyhow::Result<()> {
+        let mut png = Cursor::new(Vec::new());
+        DynamicImage::new_luma8(MAX_ART_SIDE + 1, 1).write_to(&mut png, ImageFormat::Png)?;
+        assert!(fit(png.into_inner(), 1, 1).is_err());
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn an_oversized_local_file_is_refused() -> anyhow::Result<()> {
+        let path = std::env::temp_dir().join(format!("decanter-art-{}", std::process::id()));
+        std::fs::File::create(&path)?.set_len(u64::try_from(MAX_ART_BYTES)? + 1)?;
+        let read = read(&file_url(&path)).await;
+        std::fs::remove_file(&path)?;
+        assert!(read.is_err());
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn an_oversized_download_is_cut_off() -> anyhow::Result<()> {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0")?;
+        let url = format!("http://{}/art", listener.local_addr()?);
+        let server = std::thread::spawn(move || -> std::io::Result<()> {
+            let (mut stream, _) = listener.accept()?;
+            let _ = stream.read(&mut [0; 1024])?;
+            stream.write_all(b"HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n")?;
+            stream.write_all(&vec![0; MAX_ART_BYTES + 1])
+        });
+        assert!(get(&url).await.is_err());
+        // The client may hang up before the last byte, which the server sees as a failed write.
+        drop(server.join());
+        Ok(())
+    }
 }
