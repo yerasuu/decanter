@@ -224,12 +224,64 @@ pub async fn prepare(account_id: &str, game: &InstalledGame) -> Result<Option<Pl
     Ok(prepared.map(|prepared| Play { install, prepared }))
 }
 
+/// `path`, inside `install`, at the same place in the play tree at `root`.
+fn rebased(install: &Path, root: &Path, path: &Path) -> Option<PathBuf> {
+    path.strip_prefix(install).ok().map(|relative| root.join(relative))
+}
+
+fn with_saves_in(install: &Path, root: &Path, game: &InstalledGame) -> Option<InstalledGame> {
+    let folder = game.cloud_save_path.as_deref()?;
+    let moved = rebased(install, root, Path::new(folder))?;
+    let mut view = game.clone();
+    view.cloud_save_path = Some(moved.display().to_string());
+    Some(view)
+}
+
+/// [`Play::saves_view`] for a sync asked for outside a launch: `None` when the game keeps its saves in
+/// the folder it names, as one with no play tree does. The tree is brought up to date first, since a
+/// save not linked in it yet would read as deleted, unless the game is running from it.
+pub async fn saves_view(account_id: &str, game: &InstalledGame) -> Result<Option<InstalledGame>, String> {
+    let Some(mods) = for_game(game) else {
+        return Ok(None);
+    };
+    let (account, game) = (account_id.to_owned(), game.clone());
+    tokio::task::spawn_blocking(move || {
+        let claim = crate::running::claim(crate::running::Game::pc(&account, &game.game_id));
+        let tree = if claim.is_ok() { Tree::Idle } else { Tree::InUse };
+        saves_view_of(&mods, &account, &game, tree)
+    })
+    .await
+    .map_err(|err| format!("the play tree's preparation stopped: {err}"))?
+    .map_err(|err| format!("the game's mods could not be applied: {err}"))
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Tree {
+    Idle,
+    /// Its links may be open, so they stay as the launch left them.
+    InUse,
+}
+
+fn saves_view_of(
+    mods: &GameMods,
+    account: &str,
+    game: &InstalledGame,
+    tree: Tree,
+) -> decanter_mods::Result<Option<InstalledGame>> {
+    let Some(root) = mods.play_root(account)? else {
+        return Ok(None);
+    };
+    let view = with_saves_in(mods.install(), &root, game);
+    if view.is_some() && tree == Tree::Idle {
+        mods.prepare(account, &game.build_id)?;
+    }
+    Ok(view)
+}
+
 impl Play {
     /// `path` inside the install, at the same place in the play tree.
     pub fn rebase(&self, path: &Path) -> Option<PathBuf> {
-        path.strip_prefix(&self.install)
-            .ok()
-            .map(|relative| self.prepared.root.join(relative))
+        rebased(&self.install, &self.prepared.root, path)
     }
 
     pub fn facts(&self) -> [(&'static str, String); 5] {
@@ -295,11 +347,7 @@ impl Play {
     /// `game` with its cloud save folder moved into the play tree when it was inside the install,
     /// since the game now writes its saves there; `None` when nothing moves.
     pub fn saves_view(&self, game: &InstalledGame) -> Option<InstalledGame> {
-        let folder = game.cloud_save_path.as_deref()?;
-        let moved = self.rebase(Path::new(folder))?;
-        let mut view = game.clone();
-        view.cloud_save_path = Some(moved.display().to_string());
-        Some(view)
+        with_saves_in(&self.install, &self.prepared.root, game)
     }
 
     /// Shares the library with pressure-vessel's container when it is outside the folders shared
@@ -321,5 +369,59 @@ impl Play {
             Ok(_) | Err(_) => root,
         };
         Some((SHARE_VARIABLE.to_owned(), value))
+    }
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn saves_are_synced_where_the_modded_game_keeps_them() -> Result<(), Box<dyn std::error::Error>> {
+        let base = std::env::temp_dir().join(format!("decanter-played-saves-{}", std::process::id()));
+        let (install, added) = (base.join("common/Game"), base.join("added"));
+        let saves = install.join("Saves");
+        std::fs::create_dir_all(&saves)?;
+        std::fs::create_dir_all(&added)?;
+        std::fs::write(install.join("game.exe"), b"game")?;
+        std::fs::write(saves.join("before.sav"), b"save")?;
+        std::fs::write(added.join("mod.txt"), b"mod")?;
+        let library = decanter_core::Library::new(&base);
+        let manifest = library.manifest_path("1", Storefront::Gog, "2").ok_or("ids")?;
+        std::fs::create_dir_all(manifest.parent().ok_or("parent")?)?;
+        std::fs::write(
+            &manifest,
+            format!(
+                r#""AppState" {{ "storefront" "STOREFRONT_GOG" "accountid" "1" "gameid" "2" "installdir" "Game"
+                    "buildid" "A" "CloudSavePath" "{}" }}"#,
+                saves.display()
+            ),
+        )?;
+        let game = library.read_manifest("1", Storefront::Gog, "2").ok_or("manifest")?;
+        let mods = GameMods::new(&install, Store::Gog, "2")?;
+        let folder = |tree| {
+            saves_view_of(&mods, "1", &game, tree)
+                .map(|view| view.and_then(|view| view.cloud_save_path).map(PathBuf::from))
+        };
+
+        let unmodded = folder(Tree::Idle)?;
+        mods.import_folder(&added, "1", true)?;
+        let not_played_yet = folder(Tree::Idle)?;
+        let played = mods.prepare("1", "A")?.ok_or("no play tree")?.root.join("Saves");
+        std::fs::write(played.join("new.sav"), b"save")?;
+        std::fs::write(saves.join("restored.sav"), b"save")?;
+        let running = folder(Tree::InUse)?;
+        let is_untouched = !played.join("restored.sav").exists();
+        let idle = folder(Tree::Idle)?;
+        let found = ["before.sav", "new.sav", "restored.sav"].map(|name| played.join(name).is_file());
+        std::fs::remove_dir_all(&base)?;
+
+        assert_eq!(unmodded, None);
+        assert_eq!(not_played_yet, None);
+        assert_eq!(running.as_ref(), Some(&played));
+        assert!(is_untouched);
+        assert_eq!(idle.as_ref(), Some(&played));
+        assert_eq!(found, [true; 3]);
+        Ok(())
     }
 }

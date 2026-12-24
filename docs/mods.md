@@ -377,7 +377,9 @@ Under the library root that holds the install (`<root>/common/<InstallDir>`):
   mod's (`../../…/common/<InstallDir>/…`, `../../<mod uuid>/files/…`), so moving the library keeps it valid. On a
   Windows host the links are hard links, since a symbolic link needs a privilege there.
 - Anything the game writes in its folder (configs, saves next to the executable) lands in the play tree as a real
-  file and is never replaced. A cloud save folder inside the install is read from the play tree instead.
+  file and is never replaced. A cloud save folder inside the install is read from the play tree instead, at a
+  launch and by *Sincronizar ahora* in Propiedades alike. Saves synced there are never taken as deleted when the folder
+  of the install is synced later (`Base::read` in `crates/gog/src/cloud_saves.rs`).
 - The game starts from the play tree once an account has turned a mod on, and keeps starting from it with every mod
   off, since it may hold the game's files. With no mod ever on there is no play tree and nothing changes.
 - Verify, repair and update read and write only `common/<InstallDir>`: a mod never writes into the install. This holds

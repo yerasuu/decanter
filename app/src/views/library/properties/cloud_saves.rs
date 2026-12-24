@@ -245,10 +245,10 @@ impl CloudSavesTab {
         let Some(installed) = &self.installed else {
             return;
         };
-        let Some(local_root) = installed.cloud_save_path.clone() else {
+        let Some(folder) = installed.cloud_save_path.clone() else {
             return;
         };
-        let last_sync = installed.cloud_save_last_sync;
+        let game = installed.clone();
         let target = Rc::clone(&self.target);
         self.syncing = true;
         self.error = None;
@@ -257,8 +257,8 @@ impl CloudSavesTab {
             let outcome = run_cloud_sync(
                 target.account_id.clone(),
                 target.product_id.clone(),
-                local_root,
-                last_sync,
+                game,
+                folder,
                 force,
             )
             .await;
@@ -400,18 +400,27 @@ fn sync_action_label(action: SyncAction) -> std::borrow::Cow<'static, str> {
 async fn run_cloud_sync(
     account_id: String,
     product_id: String,
-    local_root: String,
-    last_sync: Option<i64>,
+    game: InstalledGame,
+    folder: String,
     force: Option<ForceDirection>,
 ) -> Result<SyncOutcome, Text> {
+    let view = crate::achv_try!(
+        crate::mods::saves_view(&account_id, &game)
+            .await
+            .map_err(Text::verbatim)
+            .inspect_err(|err| tracing::error!(account_id, product_id, error = %err, "cloud save sync failed"))
+    );
+    let played = view.and_then(|view| view.cloud_save_path);
+    let linked = played.is_some().then_some(std::path::Path::new(&folder));
+    let local_root = played.as_deref().unwrap_or(&folder);
     tracing::info!(account_id, product_id, local_root, force = ?force, "cloud save sync started");
     let outcome = crate::achv_try!(
         decanter_gog::cloud_saves::sync(
             &account_id,
             &product_id,
-            std::path::Path::new(&local_root),
-            None,
-            last_sync,
+            std::path::Path::new(local_root),
+            linked,
+            game.cloud_save_last_sync,
             force
         )
         .await

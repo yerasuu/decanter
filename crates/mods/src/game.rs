@@ -826,6 +826,17 @@ impl GameMods {
         base::changed_files(self, &manifest)
     }
 
+    /// The play tree `account`'s game starts from, once [`Self::prepare`] made it.
+    ///
+    /// # Errors
+    ///
+    /// When `account` can't name a folder.
+    #[inline]
+    pub fn play_root(&self, account: &str) -> Result<Option<PathBuf>> {
+        let play = self.play_dir(account)?;
+        Ok(play.is_dir().then_some(play))
+    }
+
     /// The bytes of what the game wrote into `account`'s play tree, which go with it on uninstall;
     /// the links themselves are not counted.
     ///
