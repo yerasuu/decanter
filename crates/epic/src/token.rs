@@ -45,6 +45,10 @@ const TOKEN_MAX_LEN: usize = 6 << 10;
 const MAX_EXPIRES_IN: u64 = 30 * 24 * 3600;
 const DISPLAY_NAME_MAX_CHARS: usize = 256;
 
+/// The refresh token the tests of the session store have Epic refuse, as one it has rotated.
+#[cfg(test)]
+pub(crate) const SPENT: &str = "spent";
+
 /// One token answer: the whole record a session is replaced with, the refresh token included,
 /// since Epic may rotate it on every use (spec, 3.5 item 5).
 pub(crate) struct Grant {
@@ -93,6 +97,14 @@ pub(crate) async fn redeem_code(http: &reqwest::Client, code: &Secret) -> Result
 
 /// Renews a session with its refresh token; the answer carries the refresh token to keep next.
 pub(crate) async fn refresh(http: &reqwest::Client, refresh_token: &Secret) -> Result<Grant, CallError> {
+    #[cfg(test)]
+    if refresh_token.expose() == SPENT {
+        return Err(CallError::Revoked {
+            call: REFRESH.name,
+            status: 400,
+            code: None,
+        });
+    }
     grant(
         http,
         &REFRESH,

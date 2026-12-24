@@ -352,7 +352,7 @@ and `page_token` are ignored; the endpoint answers the whole list in one page (t
    concurrent caller has renewed it. A second refresh with the same refresh token would spend a token GOG has
    already rotated, which GOG reads as a revoked session. Across clients and
    decanter processes, each renewal of a stored session (`Client::renew_stored`) runs under the account's lock
-   (`crates/gog/src/session_lock.rs`): it reads the stored session again, uses it when another caller has renewed
+   (`crates/runtime/src/session_lock.rs`): it reads the stored session again, uses it when another caller has renewed
    it, and otherwise spends the refresh token it holds. Logging in and out take the same lock.
 6. **Store.** The renewed session is written to the keyring before that lock is let go, whatever becomes of the
    request it was renewed for. With no session stored any more the renewal is `Rejected`: the account was logged

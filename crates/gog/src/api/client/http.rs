@@ -13,7 +13,7 @@ use super::Error;
 use decanter_core::secrets::Secret;
 
 use super::auth::{self, Token, duplicate};
-use crate::{session, session_lock};
+use crate::session;
 
 /// Every host this client talks to, so the redirect policy and the URLs come from one list.
 #[derive(Clone, Copy)]
@@ -194,11 +194,11 @@ impl Client {
     }
 
     /// Renews the session stored for `account_id` and stores the outcome, all under the account's
-    /// [`session_lock`]: another client of it, in this process or not, may have renewed it since this
+    /// lock: another client of it, in this process or not, may have renewed it since this
     /// one read it, and its session is then used rather than spending a refresh token GOG no longer
     /// takes. A session logged out meanwhile stays so.
     async fn renew_stored(&self, account_id: &str, seen: &Secret) -> Result<Token, Error> {
-        let _guard = session_lock::hold(account_id).await;
+        let _guard = session::hold(account_id).await;
         let failed = |err: anyhow::Error| Error::Store {
             reason: format!("{err:#}"),
         };

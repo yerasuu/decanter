@@ -1,9 +1,9 @@
-//! Who may read, renew and store an account's GOG session: one caller at a time, across every
+//! Who may read, renew and store an account's store session: one caller at a time, across every
 //! decanter process of this user.
 //!
-//! GOG rotates the refresh token on use: whichever of two concurrent renewals of the *same*
-//! session comes second spends an already-spent refresh token, which GOG then reports as
-//! revoked — not a real logout, just two callers racing (the library's own fetch and the
+//! GOG rotates the refresh token on use and Epic may: whichever of two concurrent renewals of the
+//! *same* session comes second spends an already-spent refresh token, which the store then reports
+//! as revoked — not a real logout, just two callers racing (the library's own fetch and the
 //! settings screen's session check after a login, or the window and a game started from Steam).
 //! Unrelated accounts still run concurrently.
 
@@ -13,7 +13,6 @@ use std::path::Path;
 use std::sync::{Arc, Mutex as StdMutex, OnceLock};
 use std::time::Duration;
 
-use decanter_core::secrets::SecretKey;
 use decanter_core::{platform, private};
 use tokio::sync::{Mutex as AsyncMutex, OwnedMutexGuard};
 use tokio::time::Instant;
@@ -24,17 +23,23 @@ const RETRY_EVERY: Duration = Duration::from_millis(50);
 const GIVE_UP_AFTER: Duration = Duration::from_secs(45);
 
 /// Held from reading the stored session until its renewal is stored.
-pub(crate) struct SessionGuard {
+#[must_use]
+pub struct SessionGuard {
     // Dropped before `_caller`, so that this process's next caller finds the file free.
     _process: Option<File>,
     _caller: OwnedMutexGuard<()>,
 }
 
-pub(crate) async fn hold(account_id: &str) -> SessionGuard {
-    let caller = in_process(account_id).lock_owned().await;
+/// Waits for the session of `account_id` at `store` (`gog`, `epic`) to be free.
+#[inline]
+pub async fn hold(store: &'static str, account_id: &str) -> SessionGuard {
+    let caller = in_process(store, account_id).lock_owned().await;
+    // The id names a file, and one that could leave the folder names no keyring entry either.
+    let is_file_name = account_id
+        .bytes()
+        .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'));
     let process = match platform::lock_dir() {
-        // The id names a file, and one that names no keyring entry has no session to guard.
-        Some(dir) if SecretKey::gog_session(account_id).is_ok() => across_processes(&dir, account_id).await,
+        Some(dir) if is_file_name => across_processes(&dir, store, account_id).await,
         _ => None,
     };
     SessionGuard {
@@ -43,15 +48,17 @@ pub(crate) async fn hold(account_id: &str) -> SessionGuard {
     }
 }
 
+type Locks = HashMap<(&'static str, String), Arc<AsyncMutex<()>>>;
+
 /// One lock per account, handed out from a registry guarded by a plain `Mutex` (held only long
 /// enough to look up or insert the entry, never across an `.await`).
-fn in_process(account_id: &str) -> Arc<AsyncMutex<()>> {
-    static LOCKS: OnceLock<StdMutex<HashMap<String, Arc<AsyncMutex<()>>>>> = OnceLock::new();
+fn in_process(store: &'static str, account_id: &str) -> Arc<AsyncMutex<()>> {
+    static LOCKS: OnceLock<StdMutex<Locks>> = OnceLock::new();
     let locks = LOCKS.get_or_init(|| StdMutex::new(HashMap::new()));
     let mut locks = locks.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     Arc::clone(
         locks
-            .entry(account_id.to_owned())
+            .entry((store, account_id.to_owned()))
             .or_insert_with(|| Arc::new(AsyncMutex::new(()))),
     )
 }
@@ -59,14 +66,14 @@ fn in_process(account_id: &str) -> Arc<AsyncMutex<()>> {
 /// `None` when the lock can't be had, which leaves the session guarded within this process only:
 /// a lost race is a login to repeat, while refusing would keep the account from being used at all.
 /// The system drops the lock with the process that holds it.
-async fn across_processes(dir: &Path, account_id: &str) -> Option<File> {
-    let path = dir.join(format!("decanter-gog-{account_id}.lock"));
+async fn across_processes(dir: &Path, store: &str, account_id: &str) -> Option<File> {
+    let path = dir.join(format!("decanter-{store}-{account_id}.lock"));
     let file = private::file_options()
         .create(true)
         .truncate(false)
         .write(true)
         .open(&path)
-        .inspect_err(|err| tracing::warn!(path = %path.display(), %err, "cannot open the GOG session lock"))
+        .inspect_err(|err| tracing::warn!(path = %path.display(), %err, "cannot open a store session's lock"))
         .ok()?;
     let deadline = Instant::now() + GIVE_UP_AFTER;
     loop {
@@ -75,13 +82,14 @@ async fn across_processes(dir: &Path, account_id: &str) -> Option<File> {
             Err(TryLockError::WouldBlock) if Instant::now() < deadline => tokio::time::sleep(RETRY_EVERY).await,
             Err(TryLockError::WouldBlock) => {
                 tracing::warn!(
+                    store,
                     account_id,
-                    "another decanter process keeps the GOG session lock, going on without it"
+                    "another decanter process keeps a store session's lock, going on without it"
                 );
                 return None;
             }
             Err(TryLockError::Error(err)) => {
-                tracing::warn!(path = %path.display(), %err, "cannot take the GOG session lock");
+                tracing::warn!(path = %path.display(), %err, "cannot take a store session's lock");
                 return None;
             }
         }
@@ -102,10 +110,10 @@ mod tests {
         })
     }
 
-    /// What `Client::renew_stored` does, in a process of its own: a second open
+    /// What a store's renewal does, in a process of its own: a second open
     /// of the lock file conflicts with the first as another process's does.
     async fn process(dir: &Path, gog: &AsyncMutex<u32>, keyring: &AsyncMutex<u32>) -> Option<u32> {
-        let _guard = across_processes(dir, "1").await;
+        let _guard = across_processes(dir, "gog", "1").await;
         let stored = *keyring.lock().await;
         let renewed = renew(gog, stored).await?;
         *keyring.lock().await = renewed;

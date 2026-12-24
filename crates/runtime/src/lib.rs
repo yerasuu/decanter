@@ -46,6 +46,7 @@ mod proton;
 pub mod runner;
 mod service;
 mod session;
+pub mod session_lock;
 mod umu;
 
 pub use launch::Launch;

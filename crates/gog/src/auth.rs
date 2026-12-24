@@ -79,7 +79,7 @@ pub async fn log_in(pasted_code: &str) -> anyhow::Result<Account> {
     // Under the account's lock so that a renewal of a previous session in
     // progress finishes first, instead of storing its token over this one.
     {
-        let _guard = crate::session_lock::hold(&user.id).await;
+        let _guard = crate::session::hold(&user.id).await;
         // Read the token back out: fetching user data may have refreshed it.
         crate::achv_try!(crate::session::store(&user.id, &client.token().await).await);
     }
@@ -96,7 +96,7 @@ pub async fn log_in(pasted_code: &str) -> anyhow::Result<Account> {
 /// the credentials is the whole of logging out. A renewal in progress is
 /// waited for, since it would otherwise store the session again.
 pub async fn log_out(account_id: &str) -> anyhow::Result<()> {
-    let _guard = crate::session_lock::hold(account_id).await;
+    let _guard = crate::session::hold(account_id).await;
     crate::clear_session(account_id).await?;
     tracing::info!(account_id, "logged out of GOG account");
     Ok(())

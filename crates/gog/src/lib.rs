@@ -30,7 +30,6 @@ mod mods;
 mod orders;
 pub mod save_location;
 mod session;
-mod session_lock;
 mod steam_export;
 mod updates;
 mod user_stats;

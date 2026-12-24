@@ -30,5 +30,8 @@ pub const TEMPLATES: &[Template] = &[
     t("decanter.runtime.prefix.pid_out_of_range_for", "pid out of range for a signal, skipping"),
     t("decanter.runtime.prefix.proc_unreadable_reporting_no_live", "/proc unreadable, reporting no live processes for any prefix"),
     t("decanter.runtime.proton.neither_xdg_data_home_nor", "neither XDG_DATA_HOME nor HOME is set, cannot resolve the Steam compat dir"),
+    t("decanter.runtime.session_lock.cannot_open_a_store_session", "cannot open a store session's lock"),
+    t("decanter.runtime.session_lock.another_decanter_process_keeps_a", "another decanter process keeps a store session's lock, going on without it"),
+    t("decanter.runtime.session_lock.cannot_take_a_store_session", "cannot take a store session's lock"),
     t("decanter.runtime.umu.cannot_remove_an_old_umu", "cannot remove an old umu-run"),
 ];

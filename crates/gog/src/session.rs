@@ -8,6 +8,7 @@
 
 use anyhow::Context as _;
 use decanter_core::secrets::Secret;
+use decanter_runtime::session_lock::{self, SessionGuard};
 
 use crate::api::client::{Client, Error, Token};
 use crate::auth::Account;
@@ -122,7 +123,7 @@ pub(crate) async fn live_token(account_id: &str) -> anyhow::Result<Token> {
 /// no session is stored.
 ///
 /// GOG rotates the refresh token on use, so no two callers may spend the same
-/// one: the client holds the account's [`session_lock`](crate::session_lock)
+/// one: the client holds the account's [`session_lock`]
 /// for each renewal, from reading the stored session until the renewed one
 /// replaces it. `call` itself runs without it, since a long pass (the order
 /// history, the library listing) would otherwise keep a game launch waiting
@@ -146,6 +147,11 @@ async fn locked<T>(account_id: &str, call: impl AsyncFnOnce(&Client) -> T) -> an
     Ok(Some(call(&client).await))
 }
 
+/// Held from reading the stored session until its renewal is stored.
+pub(crate) async fn hold(account_id: &str) -> SessionGuard {
+    session_lock::hold("gog", account_id).await
+}
+
 pub(crate) async fn stored(account_id: &str) -> anyhow::Result<Option<Token>> {
     let Some(stored) = crate::achv_try!(crate::read_session(account_id).await) else {
         return Ok(None);
@@ -162,7 +168,7 @@ pub(crate) async fn stored(account_id: &str) -> anyhow::Result<Option<Token>> {
     })
 }
 
-/// Only with the account's [`session_lock`](crate::session_lock) held.
+/// Only with the account's [`session_lock`] held.
 pub(crate) async fn store(account_id: &str, token: &Token) -> anyhow::Result<()> {
     let session = Secret::from(crate::achv_try!(
         serde_json::to_string(token).context("serializing the GOG session")

@@ -369,7 +369,7 @@ async fn clear(account_id: &str) -> anyhow::Result<()> {
 /// Amazon does not rotate the refresh token (analysis, section 2.2), so two renewals racing cost
 /// only a second request, not the session; serializing them still keeps a refusal stored by one
 /// caller from being overwritten by another's stale copy, and keeps decanter from sending Amazon
-/// more than one renewal at a time. Unlike GOG's, the lock covers this process only.
+/// more than one renewal at a time. Unlike GOG's and Epic's, the lock covers this process only.
 fn session_lock(account_id: &str) -> Arc<AsyncMutex<()>> {
     static LOCKS: OnceLock<StdMutex<Locks>> = OnceLock::new();
     let registry = LOCKS.get_or_init(|| StdMutex::new(HashMap::new()));

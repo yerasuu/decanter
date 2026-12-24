@@ -2,14 +2,12 @@
 //! An Epic account's session as the keyring stores it (`SecretKind::EpicSession`), and the calls
 //! that check, renew and drop it, by the lifecycle rules of spec section 3.5.
 
-use std::collections::HashMap;
-use std::sync::{Arc, Mutex as StdMutex, OnceLock};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use anyhow::Context as _;
 use decanter_core::secrets::{self, Secret, SecretKey};
+use decanter_runtime::session_lock;
 use serde::{Deserialize, Serialize, Serializer};
-use tokio::sync::Mutex as AsyncMutex;
 
 use crate::error::CallError;
 use crate::http;
@@ -150,7 +148,8 @@ pub(crate) async fn renew_refused(refused: &Session) -> anyhow::Result<Live> {
     renewed(&http::client()?, refused).await
 }
 
-/// Drops the stored session. Epic is not asked to end it: the launcher never does, and decanter
+/// Drops the stored session, once a renewal in progress has ended, since it would otherwise store
+/// the session again. Epic is not asked to end it: the launcher never does, and decanter
 /// calls no endpoint the launcher does not (analysis, D1).
 ///
 /// # Errors
@@ -158,8 +157,7 @@ pub(crate) async fn renew_refused(refused: &Session) -> anyhow::Result<Live> {
 /// The keyring failing to drop the session.
 #[inline]
 pub async fn log_out(account_id: &str) -> anyhow::Result<()> {
-    let lock = session_lock(account_id);
-    let _guard = lock.lock().await;
+    let _guard = session_lock::hold("epic", account_id).await;
     clear(account_id).await?;
     tracing::info!(account_id, "logged out of epic account");
     Ok(())
@@ -168,18 +166,18 @@ pub async fn log_out(account_id: &str) -> anyhow::Result<()> {
 /// Stores `fresh` as its account's session, whatever was stored before: a new login is what the
 /// user asked for.
 pub(crate) async fn replace(fresh: &Session) -> anyhow::Result<()> {
-    let lock = session_lock(&fresh.account_id);
-    let _guard = lock.lock().await;
+    let _guard = session_lock::hold("epic", &fresh.account_id).await;
     store(fresh).await
 }
 
 /// Renews the session `started` was read as, under the account's lock so that only one renewal
-/// spends a refresh token at a time (spec, 3.6). The lock is held across the token call alone,
+/// spends a refresh token at a time, in this process or another: Epic may rotate the token on every
+/// renewal (spec, 3.5 item 5 and 3.6), and the one that came second would take the refusal for a
+/// closed session and drop it. The lock is held across the token call alone,
 /// which the client's time limit bounds.
 async fn renewed(http: &reqwest::Client, started: &Session) -> anyhow::Result<Live> {
     let account_id = started.account_id.as_str();
-    let lock = session_lock(account_id);
-    let _guard = lock.lock().await;
+    let _guard = session_lock::hold("epic", account_id).await;
     let Some(current) = load(account_id).await? else {
         return Ok(Live::Closed);
     };
@@ -225,9 +223,9 @@ async fn renewed(http: &reqwest::Client, started: &Session) -> anyhow::Result<Li
     }
 }
 
-/// Stores `renewed` only if the keyring still holds the session it was renewed from. The lock
-/// covers this process only; another decanter (the CLI) that stored a newer session meanwhile
-/// keeps it, as GOG's renewal does.
+/// Stores `renewed` only if the keyring still holds the session it was renewed from: a caller
+/// that gave up waiting for another process's lock goes on without it, and must not replace the
+/// newer session that process stored.
 async fn swap(current: &Session, renewed: &Session) -> anyhow::Result<()> {
     let account_id = current.account_id.as_str();
     if load(account_id)
@@ -301,24 +299,6 @@ async fn clear(account_id: &str) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// One lock per account, from a registry whose own lock is held only to look an entry up.
-///
-/// Epic may rotate the refresh token on every renewal (spec, 3.5 item 5), so two renewals racing
-/// from the same stored token can leave the keyring holding the one Epic just invalidated. Unlike
-/// GOG's, the lock covers this process only; [`swap`] covers the rest.
-fn session_lock(account_id: &str) -> Arc<AsyncMutex<()>> {
-    static LOCKS: OnceLock<StdMutex<Locks>> = OnceLock::new();
-    let registry = LOCKS.get_or_init(|| StdMutex::new(HashMap::new()));
-    let mut locks = registry.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-    Arc::clone(
-        locks
-            .entry(account_id.to_owned())
-            .or_insert_with(|| Arc::new(AsyncMutex::new(()))),
-    )
-}
-
-type Locks = HashMap<String, Arc<AsyncMutex<()>>>;
-
 fn expose<S>(secret: &Secret, serializer: S) -> Result<S::Ok, S::Error>
 where
     S: Serializer,
@@ -332,4 +312,78 @@ fn unix_now() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |since| since.as_secs())
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs::File;
+    use std::time::Duration;
+
+    use super::*;
+
+    fn session(account_id: &str, refresh_token: &str, expires_in: u64) -> Session {
+        Session::granted(Grant {
+            account_id: account_id.to_owned(),
+            display_name: "Player".to_owned(),
+            access_token: Secret::from("access".to_owned()),
+            refresh_token: Secret::from(refresh_token.to_owned()),
+            expires_in,
+        })
+    }
+
+    /// The account's lock as another decanter process holds it: a second open of the file conflicts
+    /// with this process's own. `None` where the system has no folder for it.
+    fn held_elsewhere(account_id: &str) -> anyhow::Result<Option<File>> {
+        let Some(dir) = decanter_core::platform::lock_dir() else {
+            return Ok(None);
+        };
+        let file = File::create(dir.join(format!("decanter-epic-{account_id}.lock")))?;
+        file.try_lock()?;
+        Ok(Some(file))
+    }
+
+    #[tokio::test]
+    async fn a_session_another_process_is_renewing_is_not_lost() -> anyhow::Result<()> {
+        secrets::use_memory();
+        let Some(lock) = held_elsewhere("renewing")? else {
+            return Ok(());
+        };
+        store(&session("renewing", token::SPENT, 1)).await?;
+        let other_process = async {
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            swap(
+                &session("renewing", token::SPENT, 1),
+                &session("renewing", "rotated", 3600),
+            )
+            .await?;
+            drop(lock);
+            anyhow::Ok(())
+        };
+        let (found, stored) = tokio::join!(live("renewing"), other_process);
+        stored?;
+        assert!(matches!(found?, Live::Ready(_)), "the session was taken for closed");
+        let kept = load("renewing").await?;
+        assert!(kept.is_some_and(|kept| kept.refresh_token.expose() == "rotated"));
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn a_logout_is_not_undone_by_a_renewal_of_another_process() -> anyhow::Result<()> {
+        secrets::use_memory();
+        let Some(lock) = held_elsewhere("leaving")? else {
+            return Ok(());
+        };
+        store(&session("leaving", "old", 1)).await?;
+        let other_process = async {
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            store(&session("leaving", "rotated", 3600)).await?;
+            drop(lock);
+            anyhow::Ok(())
+        };
+        let (logged_out, stored) = tokio::join!(log_out("leaving"), other_process);
+        logged_out?;
+        stored?;
+        assert!(load("leaving").await?.is_none());
+        Ok(())
+    }
 }
