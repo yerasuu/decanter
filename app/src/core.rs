@@ -240,6 +240,51 @@ pub fn forget_redundant_library_paths() {
     }
 }
 
+/// Gives every profile with a library of its own the main library as one more folder when that is
+/// where its Epic games are: installs landed there until an Epic account resolved to its profile,
+/// and read from the profile's own folders alone they would show as not installed.
+pub fn list_epic_games_in_main_library() {
+    let Some(root) = decanter_core::bootstrap::active_root() else {
+        return;
+    };
+    // `db()` already warned about why, if it failed.
+    let Ok(db) = db() else {
+        return;
+    };
+    if let Err(err) = add_root_of_epic_games(&db, &root) {
+        tracing::warn!(root = %root.display(), %err, "cannot check the main library for epic games of other profiles");
+    }
+}
+
+fn add_root_of_epic_games(db: &Db, root: &Path) -> decanter_core::Result<()> {
+    let main = Library::new(root);
+    let path = root.to_string_lossy();
+    for profile in db.list_profiles()? {
+        let is_listed = profile.library_path.as_deref().is_none_or(|own| Path::new(own) == root)
+            || db
+                .profile_extra_libraries(&profile.id)?
+                .iter()
+                .any(|extra| *extra == path)
+            || db
+                .steam_marked(&profile.id, SteamMark::RemovedFolder)?
+                .contains(path.as_ref());
+        if is_listed {
+            continue;
+        }
+        let has_games = db.accounts_in_profile(&profile.id)?.iter().any(|account| {
+            account.storefront == Storefront::EpicGames
+                && main
+                    .scan(&account.id)
+                    .values()
+                    .any(|game| game.storefront == Storefront::EpicGames)
+        });
+        if has_games {
+            db.add_profile_library(&profile.id, &path, jiff::Timestamp::now().as_second())?;
+        }
+    }
+    Ok(())
+}
+
 /// The `Library` `profile_id` actually uses — its own chosen location if
 /// it's ever set one, otherwise [`library`]'s shared default — together
 /// with every other library folder it keeps games in.
@@ -796,6 +841,57 @@ mod tests {
             found,
             [profile.clone(), profile.clone(), profile.clone(), profile, None]
         );
+        Ok(())
+    }
+
+    #[test]
+    fn epic_games_in_the_main_library_stay_listed() -> Result<(), Box<dyn std::error::Error>> {
+        let base = std::env::temp_dir().join(format!("decanter-epic-in-main-{}", std::process::id()));
+        let main = base.join("main");
+        std::fs::create_dir_all(&main)?;
+        let db = Db::open(base.join("decanter.db"))?;
+        for (profile, storefront, own) in [
+            ("epic", Storefront::EpicGames, Some("own")),
+            ("removed", Storefront::EpicGames, Some("own")),
+            ("empty", Storefront::EpicGames, Some("own")),
+            ("shared", Storefront::EpicGames, None),
+            ("gog", Storefront::Gog, Some("own")),
+        ] {
+            db.upsert_profile(profile, profile, 0)?;
+            db.set_profile_library_path(profile, own)?;
+            let account = format!("{profile}-account");
+            db.upsert_account(&account, storefront, profile, "Name", 0)?;
+            if profile == "empty" {
+                continue;
+            }
+            let manifest = Library::new(&main)
+                .manifest_path(&account, storefront, "game")
+                .ok_or("ids")?;
+            std::fs::create_dir_all(manifest.parent().ok_or("parent")?)?;
+            std::fs::write(
+                manifest,
+                format!(
+                    r#""AppState" {{ "storefront" "{}" "accountid" "{account}" "gameid" "game" "installdir" "Game" }}"#,
+                    storefront.as_str_name()
+                ),
+            )?;
+        }
+        let path = main.to_string_lossy();
+        db.set_steam_marked("removed", SteamMark::RemovedFolder, &path, true)?;
+        add_root_of_epic_games(&db, &main)?;
+        add_root_of_epic_games(&db, &main)?;
+        let mut listing = Vec::new();
+        for profile in ["epic", "removed", "empty", "shared", "gog"] {
+            if !db.profile_extra_libraries(profile)?.is_empty() {
+                listing.push(profile);
+            }
+        }
+        let folders = db.profile_extra_libraries("epic")?;
+        drop(db);
+        std::fs::remove_dir_all(&base)?;
+
+        assert_eq!(listing, ["epic"]);
+        assert_eq!(folders, [path]);
         Ok(())
     }
 }

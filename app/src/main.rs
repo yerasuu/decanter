@@ -249,6 +249,7 @@ fn open_library(chosen: Option<std::path::PathBuf>) {
     }
     decanter_core::bootstrap::hold_shared();
     core::forget_redundant_library_paths();
+    core::list_epic_games_in_main_library();
 }
 
 /// Whether closing the window should leave decanter in the tray instead of
