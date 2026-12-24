@@ -1026,6 +1026,7 @@ pub async fn uninstall(library: &Library, account_id: &str, product_id: &str) ->
 /// Only the files the DLC alone shipped are deleted — see
 /// [`plan::dlc_only_files`] for why anything the base game or another
 /// installed DLC also carries has to stay. What's left is the game exactly as it was before the DLC.
+/// A folder another install shares keeps every file, since that one may have the DLC too.
 ///
 /// Removing a DLC that isn't recorded is a no-op: that is the state being
 /// asked for.
@@ -1043,6 +1044,10 @@ pub async fn uninstall_dlc(
     let Some(installed) = plan::InstalledBuilds::of(&parent, product_id) else {
         return Ok(());
     };
+    if library.install_dir_is_shared(&parent.install_dir, account_id, parent_id) {
+        tracing::info!(account_id, product_id, parent_id, install_dir = %parent.install_dir, "dlc files kept, another install shares the game's folder");
+        return forget_dlc(library, &parent, product_id, 0);
+    }
 
     let dlc: i64 = crate::achv_try!(product_id.parse().context("GOG product_id must be numeric"));
     let parent_numeric: i64 = crate::achv_try!(parent_id.parse().context("GOG parent product id must be numeric"));
@@ -1155,6 +1160,36 @@ mod tests {
         std::fs::remove_dir_all(&root)?;
 
         assert!(failed && kept);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn a_dlc_of_a_folder_another_account_shares_keeps_its_files() -> anyhow::Result<()> {
+        let root = std::env::temp_dir().join(format!("decanter-shared-dlc-{}", std::process::id()));
+        let library = Library::new(&root);
+        let file = root.join("common/Game/dlc.pak");
+        std::fs::create_dir_all(file.parent().context("parent")?)?;
+        std::fs::write(&file, b"dlc")?;
+        for account in ["1", "9"] {
+            let mut game = recorded_game();
+            game.account_id = account.to_owned();
+            game.dlcs.insert("3".to_owned(), dlc("DLC"));
+            library.write_manifest(&game)?;
+        }
+
+        let removed = uninstall_dlc(&library, "1", "3", "2").await;
+        let has_dlc = |account| {
+            library
+                .read_manifest(account, Storefront::Gog, "2")
+                .map(|game| (game.dlcs.contains_key("3"), game.size_on_disk))
+        };
+        let (own, other, kept) = (has_dlc("1"), has_dlc("9"), file.is_file());
+        std::fs::remove_dir_all(&root)?;
+
+        removed?;
+        assert!(kept);
+        assert_eq!(own, Some((false, Some(100))));
+        assert_eq!(other, Some((true, Some(100))));
         Ok(())
     }
 
