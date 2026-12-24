@@ -76,15 +76,7 @@ pub struct Attachment {
 
 /// The private attachment: the failure's run log, scrubbed and cut to its last [`send::MAX_ATTACHMENT`] bytes.
 pub fn attachment(log: &Path) -> Result<Attachment, Error> {
-    let tail = || -> io::Result<Vec<u8>> {
-        let mut file = fs::File::open(log)?;
-        let len = file.metadata()?.len();
-        file.seek(SeekFrom::Start(len.saturating_sub(send::MAX_ATTACHMENT as u64)))?;
-        let mut bytes = Vec::new();
-        file.take(send::MAX_ATTACHMENT as u64).read_to_end(&mut bytes)?;
-        Ok(bytes)
-    };
-    let bytes = tail().map_err(|err| Error::Read {
+    let bytes = tail(log, send::MAX_ATTACHMENT as u64).map_err(|err| Error::Read {
         what: "ps.report.what.run_log",
         err,
     })?;
@@ -98,6 +90,25 @@ pub fn attachment(log: &Path) -> Result<Attachment, Error> {
         bytes: scrubbed.into_bytes().split_off(start),
         cleaned,
     })
+}
+
+/// The whole lines in the last `cap` bytes of `log`. A line the cut went through is dropped, since
+/// the scrub tells a secret by the name before it, which may be on the other side.
+fn tail(log: &Path, cap: u64) -> io::Result<Vec<u8>> {
+    let mut file = fs::File::open(log)?;
+    let start = file.metadata()?.len().saturating_sub(cap);
+    // From the byte before, so that a cut right after a newline loses no line.
+    file.seek(SeekFrom::Start(start.saturating_sub(1)))?;
+    let mut bytes = Vec::new();
+    file.take(cap.saturating_add(1)).read_to_end(&mut bytes)?;
+    if start == 0 {
+        return Ok(bytes);
+    }
+    let first_line = bytes
+        .iter()
+        .position(|&byte| byte == b'\n')
+        .map_or(bytes.len(), |newline| newline + 1);
+    Ok(bytes.split_off(first_line))
 }
 
 impl Error {
@@ -246,5 +257,27 @@ pub fn save(built: &Built, out: Option<&Path>) -> Result<PathBuf, Error> {
         }
         Err(err) if err.kind() == io::ErrorKind::AlreadyExists => Err(Error::Exists(path)),
         Err(err) => Err(Error::Write { path, err }),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_tail_starts_at_a_whole_line() -> io::Result<()> {
+        let path = std::env::temp_dir().join(format!("decanter-report-tail-{}", std::process::id()));
+        fs::write(&path, "first\ntoken=hunter2abc\nlast\n")?;
+        let read = |cap| tail(&path, cap).map(|bytes| String::from_utf8_lossy(&bytes).into_owned());
+        let inside_the_value = read(12)?;
+        let at_a_line = read(5)?;
+        let inside_the_last = read(3)?;
+        let whole = read(1024)?;
+        fs::remove_file(&path)?;
+        assert_eq!(inside_the_value, "last\n");
+        assert_eq!(at_a_line, "last\n");
+        assert_eq!(inside_the_last, "");
+        assert_eq!(whole, "first\ntoken=hunter2abc\nlast\n");
+        Ok(())
     }
 }

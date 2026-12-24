@@ -49,16 +49,11 @@ impl Scrubber {
         let mut out = String::with_capacity(log.len());
         let mut names = 0;
         let mut hidden = Hidden::default();
-        let mut in_dump = false;
         for line in log.split_inclusive('\n') {
             // A `PS_FAULT_DUMP` block is raw guest memory, which no identity list can scrub: it is
-            // dropped whole.
-            if line.starts_with("Fault dump ") {
-                in_dump = true;
-                continue;
-            }
-            in_dump = in_dump && is_dump_row(line);
-            if in_dump {
+            // dropped whole. Each row on its own shape, since a log cut to its tail, or another
+            // thread's line in the middle, leaves rows with no header before them.
+            if line.starts_with("Fault dump ") || is_dump_row(line) {
                 continue;
             }
             let (line, found) = self.guard.scrub_counted(line);
@@ -79,4 +74,18 @@ fn is_dump_row(line: &str) -> bool {
     line.strip_prefix("  ")
         .and_then(|row| row.split_once(':'))
         .is_some_and(|(address, _)| address.len() == 16 && address.bytes().all(|byte| byte.is_ascii_hexdigit()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn dump_rows_go_with_or_without_their_header() {
+        let scrubber = Scrubber::new(&Identity::default());
+        let row = "  00007f1200000010: 73 65 63 72 65 74\n";
+        let unreadable = "  00007f1200000020: unreadable (16 bytes)\n";
+        let log = format!("{row}{unreadable}before\nFault dump 0x7f1200000000, 64 bytes:\n{row}between\n{row}after\n");
+        assert_eq!(scrubber.log(&log).0, "before\nbetween\nafter\n");
+    }
 }
