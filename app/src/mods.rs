@@ -3,8 +3,8 @@
 
 use std::path::{Path, PathBuf};
 
-use decanter_core::{InstalledGame, Storefront};
-use decanter_mods::{GameMods, Installed, KeepSaves, Prepared, SaveFolder, SaveState, Store, Unlinked};
+use decanter_core::{InstalledGame, Library, Storefront};
+use decanter_mods::{CopiedSaves, GameMods, Installed, KeepSaves, Prepared, SaveFolder, SaveState, Store, Unlinked};
 use rust_i18n::t;
 
 use crate::i18n::Text;
@@ -376,6 +376,50 @@ pub async fn choose_saves(account_id: &str, game: &InstalledGame, keep: KeepSave
     .map_err(Text::verbatim)?
 }
 
+/// Copies the saves the enabled mods ship into the game's save folder; `None` for a game with no mods.
+pub async fn copy_saves(account_id: &str, game: &InstalledGame) -> Result<Option<CopiedSaves>, Text> {
+    let Some(mods) = for_game(game) else {
+        return Ok(None);
+    };
+    let library = crate::core::library_for_account(account_id).map_err(|err| err.localized())?;
+    let located = Located::of(account_id, game).await;
+    let (account, game) = (account_id.to_owned(), game.clone());
+    tokio::task::spawn_blocking(move || {
+        let _claim = crate::running::claim(crate::running::Game::pc(&account, &game.game_id))
+            .map_err(|_busy| Text::new("common.running_elsewhere"))?;
+        let staged = mods
+            .stage_saves(&account, located.installed(&game))
+            .map_err(Text::verbatim)?;
+        if !staged.is_empty() {
+            forget_syncs(&library, &game).map_err(Text::verbatim)?;
+        }
+        staged.place().map(Some).map_err(Text::verbatim)
+    })
+    .await
+    .map_err(Text::verbatim)?
+}
+
+/// Makes the next cloud saves sync of every account sharing `game`'s files compare as a first one,
+/// which deletes nothing on either side and asks before replacing a save. Otherwise the mods' saves
+/// in a folder a reinstall left empty would make the saves missing there read as deleted by the
+/// player, and a mod's save would go up over the player's.
+fn forget_syncs(library: &Library, game: &InstalledGame) -> std::io::Result<()> {
+    let Some(files) = library.install_dir(&game.install_dir) else {
+        return Ok(());
+    };
+    for mut other in library.scan_all() {
+        let is_sharing = other.install_dir == game.install_dir
+            && library
+                .root_of(&other.account_id, &other.game_id)
+                .is_some_and(|root| files.starts_with(root));
+        if is_sharing && other.cloud_save_last_sync.take().is_some() {
+            library.write_manifest(&other)?;
+            tracing::info!(account_id = %other.account_id, game_id = %other.game_id, "last cloud saves sync forgotten, mods' saves are copied into the folder");
+        }
+    }
+    Ok(())
+}
+
 impl Play {
     /// `path` inside the install, at the same place in the play tree.
     pub fn rebase(&self, path: &Path) -> Option<PathBuf> {
@@ -549,6 +593,45 @@ mod tests {
         let expected = play.display().to_string();
         assert_eq!(beside, [Some(expected.clone()), Some(expected)]);
         assert_eq!(linked, [None, None]);
+        Ok(())
+    }
+
+    #[test]
+    fn copying_saves_forgets_the_last_sync_of_every_account_with_the_install() -> Result<(), Box<dyn std::error::Error>>
+    {
+        let base = std::env::temp_dir().join(format!("decanter-forgotten-syncs-{}", std::process::id()));
+        let library = Library::new(&base);
+        std::fs::create_dir_all(library.common().join("Game"))?;
+        std::fs::create_dir_all(library.common().join("Other"))?;
+        let accounts = [("1", "2", "Game"), ("9", "2", "Game"), ("1", "3", "Other")];
+        for (account, id, folder) in accounts {
+            let manifest = library.manifest_path(account, Storefront::Gog, id).ok_or("ids")?;
+            std::fs::create_dir_all(manifest.parent().ok_or("parent")?)?;
+            std::fs::write(
+                &manifest,
+                format!(
+                    r#""AppState" {{ "storefront" "STOREFRONT_GOG" "accountid" "{account}" "gameid" "{id}"
+                        "installdir" "{folder}" "buildid" "A" "CloudSavePath" "/saves" "CloudSaveLastSync" "100" }}"#
+                ),
+            )?;
+        }
+        let read = |account, id| library.read_manifest(account, Storefront::Gog, id);
+        let before = read("1", "2").ok_or("manifest")?;
+        forget_syncs(&library, &before)?;
+        let after = accounts.map(|(account, id, _)| read(account, id));
+        std::fs::remove_dir_all(&base)?;
+
+        assert_eq!(before.cloud_save_last_sync, Some(100));
+        let syncs = after
+            .iter()
+            .map(|game| game.as_ref().map(|game| game.cloud_save_last_sync));
+        assert!(syncs.eq([Some(None), Some(None), Some(Some(100))]));
+        assert!(
+            after
+                .iter()
+                .flatten()
+                .all(|game| game.cloud_save_path.as_deref() == Some("/saves"))
+        );
         Ok(())
     }
 

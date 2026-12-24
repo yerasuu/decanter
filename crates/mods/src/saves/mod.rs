@@ -7,10 +7,11 @@
 //! player picks ([`GameMods::choose_saves`]). Every step moves or deletes one file at a time and
 //! folders only once empty, so a pass cut short leaves each save in one place or the other.
 
+mod copy;
 mod plan;
 mod relocate;
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::BTreeMap;
 use std::fs::{self, File};
 use std::io;
 use std::path::{Component, Path, PathBuf};
@@ -23,6 +24,7 @@ use crate::merge::{Owner, Wanted, install_target};
 use crate::path::{ModPath, id_component};
 use crate::tree::{self, Record};
 use crate::{Error, Result};
+pub use copy::{CopiedSaves, StagedSaves};
 use plan::{Differing, Plan, plan};
 
 /// Beside the mods folder and not in it, so that removing the game's mods never takes saves along.
@@ -83,7 +85,7 @@ pub struct SaveState {
     /// As [`Unlinked::Differs`].
     pub differs: Vec<String>,
     /// Files of enabled mods inside the save folder, left out since they would be written into the
-    /// install.
+    /// install, until [`GameMods::stage_saves`] copies them on purpose.
     pub left_out: Vec<ModPath>,
 }
 
@@ -465,17 +467,11 @@ impl GameMods {
             let record = tree::read_record(&self.record_path(account)?)?;
             state.differs = names(&plan(self, &play, &spot, &record)?.differing);
         }
-        if state.differs.is_empty() && self.is_active(account)? {
-            let folder = spot.path.folded();
-            let mut left_out = HashSet::new();
-            for manifest in self.enabled_manifests(account)? {
-                for file in &manifest.files {
-                    let path = manifest.game_path(file)?;
-                    if holds(&folder, &path.folded()) && left_out.insert(path.folded()) {
-                        state.left_out.push(path);
-                    }
-                }
-            }
+        if state.differs.is_empty() {
+            state.left_out = copy::shipped(self, account, &spot.path)?
+                .into_values()
+                .map(|file| file.path)
+                .collect();
         }
         Ok(state)
     }

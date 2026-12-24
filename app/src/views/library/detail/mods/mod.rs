@@ -103,6 +103,8 @@ pub(super) struct ModsTab {
     confirm_move: Option<PendingMove>,
     /// *Activar todos* waiting for the user's answer, with the winners it takes from mods on now.
     confirm_enable_all: Option<decanter_mods::OrderChange>,
+    /// Whether *Copiar las partidas* waits for the user's answer.
+    confirm_copy_saves: bool,
     /// The row *Ver en Instalados* came to.
     highlight: Option<ModId>,
     /// Whether a mod installed from here starts on; `None` until the set file is first read, so a
@@ -167,6 +169,7 @@ impl ModsTab {
             confirm_remove: None,
             confirm_move: None,
             confirm_enable_all: None,
+            confirm_copy_saves: false,
             highlight: None,
             enable_on_install: None,
             batch: None,
@@ -331,6 +334,7 @@ impl ModsTab {
             || self.busy.is_some()
             || self.confirm_move.is_some()
             || self.confirm_enable_all.is_some()
+            || self.confirm_copy_saves
             || self.batch.is_some()
             || self.thunderstore.as_ref().is_some_and(Browser::is_busy)
             || self.modio.as_ref().is_some_and(modio::Browser::is_busy)
@@ -865,6 +869,7 @@ impl Render for ModsTab {
                 tab.children(self.switch_panel(locked, cx))
                     .children(self.steam_panel(locked, cx))
                     .children(self.saves_panel(locked, cx))
+                    .children(self.copy_saves_confirmation(cx))
                     .child(mod_list)
             })
             .children(self.batch_panel(&self.target.title, cx))

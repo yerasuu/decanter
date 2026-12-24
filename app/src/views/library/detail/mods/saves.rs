@@ -1,8 +1,8 @@
 //! The game's saves as its play tree finds them: which of two versions to go on with, when playing with
 //! and without mods left different ones (never decided for the player), and the mods' files that stay
-//! out of the save folder, since it is the install's.
+//! out of the save folder, since it is the install's, until the player asks to copy them there.
 
-use decanter_mods::KeepSaves;
+use decanter_mods::{CopiedSaves, KeepSaves, ModPath};
 use gpui::{Context, Div, div, prelude::*, px};
 use rust_i18n::t;
 
@@ -10,7 +10,7 @@ use super::{ModsTab, SHOWN_PATHS, path_list};
 use crate::i18n::Text;
 use crate::state::AppState;
 use crate::theme;
-use crate::widgets::{ButtonKind, button};
+use crate::widgets::{ButtonKind, button, confirm_panel};
 
 impl ModsTab {
     /// For the line the game's page shows over its tabs.
@@ -41,6 +41,14 @@ impl ModsTab {
                 panel()
                     .child(theme::muted(t!("mods.saves.left_out", count = saves.left_out.len())))
                     .children(path_list(&saves.left_out))
+                    .child(div().flex().child(
+                        button("saves-copy", ButtonKind::Secondary, t!("mods.saves.copy"), locked).when(!locked, |b| {
+                            b.on_click(cx.listener(|this, _, _, cx| {
+                                this.confirm_copy_saves = true;
+                                cx.notify();
+                            }))
+                        }),
+                    ))
             });
         }
         let rest = saves.differs.len().saturating_sub(SHOWN_PATHS);
@@ -77,6 +85,78 @@ impl ModsTab {
                         )),
                 ),
         )
+    }
+
+    pub(super) fn copy_saves_confirmation(&self, cx: &Context<Self>) -> Option<Div> {
+        self.confirm_copy_saves.then(|| {
+            confirm_panel(
+                "saves-copy-confirm",
+                t!("mods.saves.copy_title"),
+                t!("mods.saves.copy_body"),
+                t!("mods.saves.copy"),
+                cx.listener(|this, _, _, cx| this.copy_saves(cx)),
+                cx.listener(|this, _, _, cx| {
+                    this.confirm_copy_saves = false;
+                    cx.notify();
+                }),
+            )
+        })
+    }
+
+    fn copy_saves(&mut self, cx: &mut Context<Self>) {
+        self.confirm_copy_saves = false;
+        let account_id = self.target.account_id.clone();
+        let Some(game) = crate::core::installed_game(&account_id, &self.target.product_id) else {
+            cx.notify();
+            return;
+        };
+        self.busy = Some(Text::new("mods.saves.copying"));
+        self.error = None;
+        self.notice = None;
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let copied = crate::mods::copy_saves(&account_id, &game).await;
+            let _ = this.update(cx, |this, cx| {
+                this.busy = None;
+                match copied {
+                    Ok(Some(copied)) => this.tell_copied(&copied),
+                    Ok(None) => {}
+                    Err(err) => {
+                        tracing::error!(game_id = %game.game_id, error = %err, "the mods' saves could not be copied");
+                        this.error = Some(err);
+                    }
+                }
+                this.reload(cx);
+            });
+        })
+        .detach();
+    }
+
+    fn tell_copied(&mut self, copied: &CopiedSaves) {
+        self.notice = match &copied.kept {
+            Some(kept) => Some(
+                Text::new("mods.saves.copied_kept")
+                    .arg("count", copied.copied)
+                    .arg("path", kept.display()),
+            ),
+            None if copied.copied > 0 => Some(Text::new("mods.saves.copied").arg("count", copied.copied)),
+            None if copied.blocked.is_empty() => Some(Text::new("mods.saves.copy_none")),
+            None => None,
+        };
+        if !copied.blocked.is_empty() {
+            let shown = copied
+                .blocked
+                .iter()
+                .take(SHOWN_PATHS)
+                .map(ModPath::as_str)
+                .collect::<Vec<_>>()
+                .join(", ");
+            self.error = Some(
+                Text::new("mods.saves.copy_blocked")
+                    .arg("count", copied.blocked.len())
+                    .arg("paths", shown),
+            );
+        }
     }
 
     fn choose_saves(&mut self, keep: KeepSaves, cx: &mut Context<Self>) {

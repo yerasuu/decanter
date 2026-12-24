@@ -194,7 +194,7 @@ fn occupant(real: &Path, relative: &Path) -> Result<Occupant> {
     Ok(Occupant::Taken(at))
 }
 
-fn has_same_contents(one: &Path, other: &Path) -> Result<bool> {
+pub(super) fn has_same_contents(one: &Path, other: &Path) -> Result<bool> {
     let (one_metadata, other_metadata) = (one.metadata(), other.metadata());
     let (Ok(one_metadata), Ok(other_metadata)) = (one_metadata, other_metadata) else {
         return Ok(false);

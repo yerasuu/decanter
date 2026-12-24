@@ -386,7 +386,20 @@ Under the library root that holds the install (`<root>/common/<InstallDir>`):
   - Saves an older play tree holds move into the install the first time; one that differs from the install's leaves
     both folders as they are, and the game on the play tree's, until the Mods tab is told which to keep. The others go
     to `<root>/decanter/kept-saves/<store>/<game id>/<account>-<unix time>/`, which nothing deletes.
-  - Files of mods that go in the save folder are left out, and the Mods tab lists them.
+  - Files of mods that go in the save folder are left out, and the Mods tab lists them. *Copiar estas partidas al juego*
+    copies them there (`GameMods::stage_saves` and `StagedSaves::place` in `crates/mods/src/saves/copy.rs`), only when
+    the player asks and with the game closed. Of several mods with one file the last in the load order wins, and one the
+    folder already has the same is skipped. All are written beside their places before the first one is put there; a
+    save about to be replaced goes to a `kept-saves/` folder as above, and stays in place until the new one is renamed
+    over it. A file is left out and named in the tab when a folder, a link or a file has its place or that of one of its
+    folders: links below the save folder are never followed, and nothing is moved out of the way.
+  - Before that copy, the last cloud saves sync of every account that shares the install is forgotten
+    (`CloudSaveLastSync`, `forget_syncs` in `app/src/mods.rs`), so that the next one compares as a first sync. On GOG a
+    save only one side has goes to the other, also one deleted here since the last sync, which comes back; one that
+    differs is a conflict and nothing moves until *Subir de todos modos* or *Descargar de todos modos* in *Propiedades*.
+    On Epic Games, which syncs the folder whole, a cloud with saves is always that conflict, unless both sides are
+    within a minute of each other. Without it, the mods' saves in a folder a reinstall left empty would make every save
+    missing there read as deleted, and the cloud would lose them.
   - Not linked: the install itself or the folder of the game's program (saves loose beside it), a folder the install
     has twice differing only in case, and one no link can be made for. Those saves stay in the play tree, where the cloud
     saves sync reads them, at a launch and by *Sincronizar ahora* alike; the run's log says why (`saves`). Saves synced

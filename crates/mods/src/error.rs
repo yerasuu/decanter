@@ -70,6 +70,10 @@ pub enum Error {
     InvalidOrigin(String),
     #[error("the game's folder still holds files of its mods; turn them off so decanter puts its files back first")]
     Deployed,
+    #[error("with mods on the game keeps its saves in a folder of its own, so its mods' saves can't be copied")]
+    SavesNotLinked,
+    #[error("{source}; the saves replaced before that are kept in {}", kept.display())]
+    SavesInterrupted { kept: PathBuf, source: Box<Self> },
 }
 
 impl Error {

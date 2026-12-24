@@ -96,7 +96,7 @@ pub use manifest::{ModFile, ModManifest, ModOrigin};
 pub use order::{Constraint, DllChange, OrderChange, Slot, WinnerChange, constraints};
 pub use path::{ModId, ModPath};
 pub use progress::Progress;
-pub use saves::{Installed, KeepSaves, SaveFolder, SaveState, Unlinked};
+pub use saves::{CopiedSaves, Installed, KeepSaves, SaveFolder, SaveState, StagedSaves, Unlinked};
 pub use tree::Prepared;
 
 /// The owner's cap (design, open question 8), since a texture pack can be larger than 20 gigabytes.
