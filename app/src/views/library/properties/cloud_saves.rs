@@ -419,7 +419,7 @@ async fn run_cloud_sync(
             product_id,
             std::path::Path::new(local_root),
             linked,
-            game.cloud_save_last_sync,
+            crate::mods::last_sync(account_id, product_id),
             force
         )
         .await
@@ -494,6 +494,7 @@ mod tests {
             build_id: "A",
             saves: None,
             program: None,
+            before_moving: &|| Ok(()),
         };
         let played = mods.prepare("1", unknown)?.ok_or("no play tree")?.root.join("Saves");
         std::fs::write(played.join("new.sav"), b"save")?;

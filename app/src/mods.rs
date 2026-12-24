@@ -1,7 +1,9 @@
 //! decanter's side of third-party mods (`decanter_mods`): which folder a game's mods are in, and
 //! the play tree a launch starts the game from.
 
+use std::cell::RefCell;
 use std::collections::BTreeSet;
+use std::io;
 use std::path::{Path, PathBuf};
 
 use decanter_core::{InstalledGame, Library, Storefront};
@@ -241,11 +243,16 @@ impl Located {
         }
     }
 
-    fn installed<'game>(&'game self, game: &'game InstalledGame) -> Installed<'game> {
+    fn installed<'game>(
+        &'game self,
+        game: &'game InstalledGame,
+        before_moving: &'game dyn Fn() -> io::Result<()>,
+    ) -> Installed<'game> {
         Installed {
             build_id: &game.build_id,
             saves: self.saves.as_deref(),
             program: self.program.as_deref(),
+            before_moving,
         }
     }
 }
@@ -259,17 +266,19 @@ pub struct Play {
 }
 
 /// Brings the account's play tree up to date; `None` when the game starts from its install as it
-/// always did. Blocking work, run off the UI.
+/// always did. Blocking work, run off the UI. The caller holds the game for `account_id`, and has to ask
+/// [`last_sync`] again after it.
 pub async fn prepare(account_id: &str, game: &InstalledGame) -> Result<Option<Play>, String> {
     // With no mods folder there is nothing to prepare, nor a save folder worth resolving for it.
     let Some(mods) = for_game(game).filter(|mods| mods.dir().exists()) else {
         return Ok(None);
     };
+    let library = crate::core::library_for_account(account_id).map_err(|err| err.to_string())?;
     let located = Located::of(account_id, game).await;
     let (account, game) = (account_id.to_owned(), game.clone());
     let install = mods.install().to_path_buf();
     let saves = located.saves.clone();
-    let prepared = tokio::task::spawn_blocking(move || mods.prepare(&account, located.installed(&game)))
+    let prepared = tokio::task::spawn_blocking(move || prepare_to_launch(&mods, &library, &account, &game, &located))
         .await
         .map_err(|err| format!("the play tree's preparation stopped: {err}"))?
         .map_err(|err| format!("the game's mods could not be applied: {err}"))?;
@@ -278,6 +287,23 @@ pub async fn prepare(account_id: &str, game: &InstalledGame) -> Result<Option<Pl
         saves,
         prepared,
     }))
+}
+
+/// Saves only the play tree has wait for a launch with no session of another account sharing the
+/// install, whose sync would still compare with what it started from.
+fn prepare_to_launch(
+    mods: &GameMods,
+    library: &Library,
+    account: &str,
+    game: &InstalledGame,
+    located: &Located,
+) -> decanter_mods::Result<Option<Prepared>> {
+    let others = RefCell::new(Vec::new());
+    let before_moving = || {
+        others.replace(claim_others(library, game).map_err(io::Error::other)?);
+        forget_syncs(library, game)
+    };
+    mods.prepare(account, located.installed(game, &before_moving))
 }
 
 /// `path`, inside `install`, at the same place in the play tree at `root`.
@@ -307,14 +333,15 @@ fn with_saves_in(
 
 /// [`Play::saves_view`] for a sync asked for outside a launch: `None` when the game keeps its saves in
 /// its own folder, as one with no play tree does. An idle `tree` is brought up to date first, since a
-/// save only it has would read as deleted.
+/// save only it has would read as deleted; that may forget the last sync, so [`last_sync`] is asked after it.
 pub async fn saves_view(account_id: &str, game: &InstalledGame, tree: Tree) -> Result<Option<InstalledGame>, String> {
     let Some(mods) = for_game(game).filter(|mods| mods.dir().exists()) else {
         return Ok(None);
     };
+    let library = crate::core::library_for_account(account_id).map_err(|err| err.to_string())?;
     let located = Located::of(account_id, game).await;
     let (account, game) = (account_id.to_owned(), game.clone());
-    tokio::task::spawn_blocking(move || saves_view_of(&mods, &account, &game, &located, tree))
+    tokio::task::spawn_blocking(move || saves_view_of(&mods, &library, &account, &game, &located, tree))
         .await
         .map_err(|err| format!("the play tree's preparation stopped: {err}"))?
         .map_err(|err| format!("the game's mods could not be applied: {err}"))
@@ -330,6 +357,7 @@ pub enum Tree {
 
 fn saves_view_of(
     mods: &GameMods,
+    library: &Library,
     account: &str,
     game: &InstalledGame,
     located: &Located,
@@ -339,7 +367,7 @@ fn saves_view_of(
         return Ok(None);
     };
     if tree == Tree::Idle && saves.starts_with(mods.install()) {
-        mods.prepare(account, located.installed(game))?;
+        mods.prepare(account, located.installed(game, &|| forget_syncs(library, game)))?;
     }
     let linked = mods.linked_saves(account, saves)?;
     Ok(with_saves_in(mods.install(), &root, linked.as_deref(), saves, game))
@@ -352,7 +380,7 @@ pub async fn save_state(account_id: &str, game: &InstalledGame) -> Result<SaveSt
     };
     let located = Located::of(account_id, game).await;
     let (account, game) = (account_id.to_owned(), game.clone());
-    tokio::task::spawn_blocking(move || mods.save_state(&account, located.installed(&game)))
+    tokio::task::spawn_blocking(move || mods.save_state(&account, located.installed(&game, &|| Ok(()))))
         .await
         .map_err(|err| format!("comparing the saves stopped: {err}"))?
         .map_err(|err| err.to_string())
@@ -368,7 +396,8 @@ pub async fn choose_saves(account_id: &str, game: &InstalledGame, keep: KeepSave
     let (account, game) = (account_id.to_owned(), game.clone());
     tokio::task::spawn_blocking(move || {
         let _claims = claim_sharing(&library, &game).map_err(|busy| busy.localized())?;
-        let installed = located.installed(&game);
+        let before_moving = || forget_syncs(&library, &game);
+        let installed = located.installed(&game, &before_moving);
         let state = mods.save_state(&account, installed).map_err(Text::verbatim)?;
         // Before any save moves, so that a choice cut short is not synced unasked either.
         if !state.differs.is_empty() {
@@ -391,7 +420,7 @@ pub async fn copy_saves(account_id: &str, game: &InstalledGame) -> Result<Option
     tokio::task::spawn_blocking(move || {
         let _claims = claim_sharing(&library, &game).map_err(|busy| busy.localized())?;
         let staged = mods
-            .stage_saves(&account, located.installed(&game))
+            .stage_saves(&account, located.installed(&game, &|| forget_syncs(&library, &game)))
             .map_err(Text::verbatim)?;
         if !staged.is_empty() {
             forget_syncs(&library, &game).map_err(Text::verbatim)?;
@@ -406,7 +435,7 @@ pub async fn copy_saves(account_id: &str, game: &InstalledGame) -> Result<Option
 /// which deletes nothing on either side and asks before replacing a save. Otherwise the mods' saves
 /// in a folder a reinstall left empty would make the saves missing there read as deleted by the
 /// player, and a mod's save, or the one another account chose, would go up over the player's.
-fn forget_syncs(library: &Library, game: &InstalledGame) -> std::io::Result<()> {
+fn forget_syncs(library: &Library, game: &InstalledGame) -> io::Result<()> {
     for mut other in sharing(library, game) {
         if other.cloud_save_last_sync.take().is_some() {
             library.write_manifest(&other)?;
@@ -414,6 +443,13 @@ fn forget_syncs(library: &Library, game: &InstalledGame) -> std::io::Result<()> 
         }
     }
     Ok(())
+}
+
+/// When the game's cloud saves last synced, as recorded now: a record read before its play tree was
+/// brought up to date may name a sync [`forget_syncs`] has forgotten since. `None`, which deletes and
+/// replaces nothing unasked, also when there is no record.
+pub fn last_sync(account_id: &str, game_id: &str) -> Option<i64> {
+    crate::core::installed_game(account_id, game_id).and_then(|game| game.cloud_save_last_sync)
 }
 
 /// The records of every account with `game`'s files, its own included.
@@ -434,12 +470,27 @@ fn sharing(library: &Library, game: &InstalledGame) -> Vec<InstalledGame> {
 /// Claims `game` for every account with its files, since a session of any of them syncs the save folder
 /// they share against what it was when that session started, whatever [`forget_syncs`] wrote since.
 fn claim_sharing(library: &Library, game: &InstalledGame) -> Result<Vec<Claim>, Busy> {
-    let own = (game.account_id.clone(), game.game_id.clone());
-    let mut owners: BTreeSet<_> = sharing(library, game)
+    let mut owners = owners(library, game);
+    owners.insert((game.account_id.clone(), game.game_id.clone()));
+    claim_each(&owners)
+}
+
+/// [`claim_sharing`] for a caller that holds `game` itself already.
+fn claim_others(library: &Library, game: &InstalledGame) -> Result<Vec<Claim>, Busy> {
+    let mut owners = owners(library, game);
+    owners.remove(&(game.account_id.clone(), game.game_id.clone()));
+    claim_each(&owners)
+}
+
+/// By account and game id.
+fn owners(library: &Library, game: &InstalledGame) -> BTreeSet<(String, String)> {
+    sharing(library, game)
         .into_iter()
         .map(|other| (other.account_id, other.game_id))
-        .collect();
-    owners.insert(own);
+        .collect()
+}
+
+fn claim_each(owners: &BTreeSet<(String, String)>) -> Result<Vec<Claim>, Busy> {
     owners
         .iter()
         .filter_map(|(account, id)| crate::running::claim(Game::pc(account, id)).transpose())
@@ -636,13 +687,15 @@ mod tests {
                 saves: Some(install.join(saves)),
                 program: Some(install.join("bin/game.exe")),
             };
-            let play = mods.prepare("1", located.installed(&game))?.map(|prepared| Play {
-                install: install.clone(),
-                saves: located.saves.clone(),
-                prepared,
-            });
+            let play = mods
+                .prepare("1", located.installed(&game, &|| Ok(())))?
+                .map(|prepared| Play {
+                    install: install.clone(),
+                    saves: located.saves.clone(),
+                    prepared,
+                });
             let launched = play.and_then(|play| play.saves_view(&game));
-            let asked_for = saves_view_of(&mods, "1", &game, &located, Tree::Idle)?;
+            let asked_for = saves_view_of(&mods, &library, "1", &game, &located, Tree::Idle)?;
             Ok::<_, decanter_mods::Error>([launched, asked_for].map(|view| view.and_then(|view| view.cloud_save_path)))
         };
         let (beside, linked) = (folder("bin")?, folder("Saves")?);
@@ -771,7 +824,10 @@ mod tests {
             saves: None,
             program: None,
         };
-        let play = mods.prepare("1", unknown.installed(&game))?.ok_or("no play tree")?.root;
+        let play = mods
+            .prepare("1", unknown.installed(&game, &|| Ok(())))?
+            .ok_or("no play tree")?
+            .root;
         let played = play.join("Saves/slot.sav");
         // A link to the install's until the game replaces it.
         std::fs::remove_file(&played)?;
@@ -798,6 +854,124 @@ mod tests {
         }
         assert_eq!(choose_saves("1", &game, KeepSaves::Played).await, Ok(None));
         assert_eq!(syncs(), [Some(200); 2]);
+        Ok(())
+    }
+
+    /// Accounts `1` and `9` with one install whose last sync was at 100, and `new.sav` only in the play
+    /// tree of `1`, as a decanter that did not link the save folder left it.
+    fn with_a_save_to_move(base: &Path) -> Result<(Library, PathBuf, InstalledGame), Box<dyn std::error::Error>> {
+        let library = Library::new(base);
+        let (saves, added) = (library.common().join("Game/Saves"), base.join("added"));
+        let extra = format!(r#""CloudSavePath" "{}" "CloudSaveLastSync" "100""#, saves.display());
+        for account in ["1", "9"] {
+            crate::own_library::install(&library, Storefront::Gog, account, OFFLINE, &extra)?;
+        }
+        std::fs::create_dir_all(&saves)?;
+        std::fs::create_dir_all(&added)?;
+        std::fs::write(saves.join("before.sav"), b"save")?;
+        std::fs::write(added.join("mod.txt"), b"mod")?;
+        let game = library.read_manifest("1", Storefront::Gog, OFFLINE).ok_or("manifest")?;
+        let mods = for_game(&game).ok_or("no mods folder")?;
+        mods.import_folder(&added, "1", true)?;
+        let unknown = Located {
+            saves: None,
+            program: None,
+        };
+        let play = mods
+            .prepare("1", unknown.installed(&game, &|| Ok(())))?
+            .ok_or("no play tree")?
+            .root;
+        std::fs::write(play.join("Saves/new.sav"), b"save")?;
+        Ok((library, saves, game))
+    }
+
+    /// GOG's ids are numbers, so a sync of this one ends before it asks GOG anything.
+    const OFFLINE: &str = "offline";
+
+    #[tokio::test]
+    async fn a_launch_that_moves_saves_makes_every_account_ask_before_syncing() -> Result<(), Box<dyn std::error::Error>>
+    {
+        let name = "mods::tests::a_launch_that_moves_saves_makes_every_account_ask_before_syncing";
+        let Some(base) = crate::own_library::enter(name)? else {
+            return Ok(());
+        };
+        let (_, saves, game) = with_a_save_to_move(&base)?;
+        let syncs = || ["1", "9"].map(|account| last_sync(account, OFFLINE));
+        let _launching = crate::running::claim(Game::pc("1", OFFLINE))?;
+
+        assert_eq!(syncs(), [Some(100); 2]);
+        assert!(prepare("1", &game).await?.is_some());
+        assert!(saves.join("new.sav").is_file());
+        assert_eq!(syncs(), [None; 2]);
+        // The launch goes on with the record it read before that.
+        assert_eq!(game.cloud_save_last_sync, Some(100));
+        assert_eq!(
+            crate::launch::sync_cloud_saves_before_launch("1", &game, None).await,
+            None
+        );
+        assert!(crate::running::claim(Game::pc("9", OFFLINE)).is_ok());
+
+        // With nothing left to move, a launch forgets no sync.
+        for account in ["1", "9"] {
+            crate::core::record_cloud_save_sync(account, OFFLINE, 200)?;
+        }
+        assert!(prepare("1", &game).await?.is_some());
+        assert_eq!(syncs(), [Some(200); 2]);
+        assert_eq!(
+            crate::launch::sync_cloud_saves_before_launch("1", &game, None).await,
+            Some(200)
+        );
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn a_launch_moves_no_save_while_another_account_is_in_a_session() -> Result<(), Box<dyn std::error::Error>> {
+        let name = "mods::tests::a_launch_moves_no_save_while_another_account_is_in_a_session";
+        let Some(base) = crate::own_library::enter(name)? else {
+            return Ok(());
+        };
+        let (_, saves, game) = with_a_save_to_move(&base)?;
+        let _launching = crate::running::claim(Game::pc("1", OFFLINE))?;
+        let session = crate::running::claim(Game::pc("9", OFFLINE))?;
+
+        let play = prepare("1", &game).await?.ok_or("no play tree")?;
+        let view = play.saves_view(&game).and_then(|view| view.cloud_save_path);
+        assert!(view.is_some_and(|played| Path::new(&played).join("new.sav").is_file()));
+        assert!(!saves.join("new.sav").exists());
+        assert_eq!(["1", "9"].map(|account| last_sync(account, OFFLINE)), [Some(100); 2]);
+
+        drop(session);
+        assert!(prepare("1", &game).await?.is_some());
+        assert!(saves.join("new.sav").is_file());
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn saves_moved_outside_a_launch_forget_the_last_sync_too() -> Result<(), Box<dyn std::error::Error>> {
+        let name = "mods::tests::saves_moved_outside_a_launch_forget_the_last_sync_too";
+        let Some(base) = crate::own_library::enter(name)? else {
+            return Ok(());
+        };
+        for way in ["sync", "choose", "copy"] {
+            let (_, saves, game) = with_a_save_to_move(&base)?;
+            match way {
+                "sync" => drop(saves_view("1", &game, Tree::Idle).await?),
+                "choose" => drop(
+                    choose_saves("1", &game, KeepSaves::Played)
+                        .await
+                        .map_err(|err| err.to_string())?,
+                ),
+                _ => drop(copy_saves("1", &game).await.map_err(|err| err.to_string())?),
+            }
+            assert!(saves.join("new.sav").is_file(), "{way}");
+            assert_eq!(
+                ["1", "9"].map(|account| last_sync(account, OFFLINE)),
+                [None; 2],
+                "{way}"
+            );
+            for_game(&game).ok_or("no mods folder")?.remove_all()?;
+            std::fs::remove_dir_all(saves)?;
+        }
         Ok(())
     }
 
@@ -858,7 +1032,7 @@ mod tests {
             program: None,
         };
         let folder = |tree| {
-            saves_view_of(&mods, "1", &game, &located, tree)
+            saves_view_of(&mods, &library, "1", &game, &located, tree)
                 .map(|view| view.and_then(|view| view.cloud_save_path).map(PathBuf::from))
         };
 
@@ -867,7 +1041,7 @@ mod tests {
         let not_played_yet = folder(Tree::Idle)?;
         // As a decanter that did not link the save folder left it.
         let played = mods
-            .prepare("1", unknown.installed(&game))?
+            .prepare("1", unknown.installed(&game, &|| Ok(())))?
             .ok_or("no play tree")?
             .root
             .join("Saves");

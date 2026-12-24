@@ -589,28 +589,30 @@ async fn apply_hook_log(account_id: &str, game: &InstalledGame, achievement_log:
 /// failure here costs a stale save, not the launch itself.
 ///
 /// Returns the sync checkpoint to classify *this session's* changes
-/// against at exit — `game.cloud_save_last_sync` is what it was before
+/// against at exit — the recorded one is what it was before
 /// this ran, and a successful sync here already moved it forward, so
 /// reusing the stale value at exit would tell the classifier a session's
 /// worth of files "changed since" a timestamp cloud saves already knows
-/// about, and re-push them for nothing.
+/// about, and re-push them for nothing. `game`'s own may be older still,
+/// since preparing its play tree can have forgotten it.
 pub(crate) async fn sync_cloud_saves_before_launch(
     account_id: &str,
     game: &InstalledGame,
     linked: Option<&std::path::Path>,
 ) -> Option<i64> {
+    let last_sync = crate::mods::last_sync(account_id, &game.game_id);
     if game.storefront == decanter_core::Storefront::EpicGames {
-        return crate::epic_saves::before_launch(account_id, game).await;
+        return crate::epic_saves::before_launch(account_id, game, last_sync).await;
     }
     let Some(local_root) = game.cloud_save_path.as_deref() else {
-        return game.cloud_save_last_sync;
+        return last_sync;
     };
     match decanter_gog::cloud_saves::sync(
         account_id,
         &game.game_id,
         std::path::Path::new(local_root),
         linked,
-        game.cloud_save_last_sync,
+        last_sync,
         None,
     )
     .await
@@ -620,7 +622,7 @@ pub(crate) async fn sync_cloud_saves_before_launch(
                 game_id = %game.game_id,
                 "cloud saves conflict before launch, playing with the local copy until resolved"
             );
-            game.cloud_save_last_sync
+            last_sync
         }
         Ok(outcome) => {
             if let Err(err) = crate::core::record_cloud_save_sync(account_id, &game.game_id, outcome.last_sync) {
@@ -631,7 +633,7 @@ pub(crate) async fn sync_cloud_saves_before_launch(
         }
         Err(err) => {
             tracing::warn!(game_id = %game.game_id, error = %format_args!("{err:#}"), "cloud saves sync before launch failed");
-            game.cloud_save_last_sync
+            last_sync
         }
     }
 }

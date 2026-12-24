@@ -401,6 +401,10 @@ Under the library root that holds the install (`<root>/common/<InstallDir>`):
     On Epic Games, which syncs the folder whole, a cloud with saves is always that conflict, unless both sides are
     within a minute of each other. Without it, the mods' saves in a folder a reinstall left empty would make every save
     missing there read as deleted, and the cloud would lose them.
+  - The same goes for saves only the play tree has, right before they move into the install, at a launch, a sync asked
+    for, a choice or a copy (`Installed::before_moving`); with none to move, nothing is forgotten. A launch leaves them
+    in the play tree while another account that shares the install is in a session, since the sync at its end compares
+    with what it started from, and moves them the next time.
   - A sync asked for in *Propiedades* and the choice between two versions of the saves hold the game the same way, for
     every account that shares the install; the sync reads the game's record once it holds it (`hold_saves` in
     `app/src/mods.rs`), since the page may have been opened before a copy forgot the last sync.

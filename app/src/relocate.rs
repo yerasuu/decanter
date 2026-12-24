@@ -593,6 +593,7 @@ mod tests {
             build_id: "A",
             saves,
             program: None,
+            before_moving: &|| Ok(()),
         }
     }
 

@@ -33,13 +33,16 @@ const KEPT: &str = "kept-saves";
 const PENDING: &str = ".decanter-saves-link";
 
 /// What decanter knows of an installed game that shapes its play tree.
-#[derive(Debug, Clone, Copy)]
+#[derive(Clone, Copy)]
 pub struct Installed<'game> {
     pub build_id: &'game str,
     /// Where the game keeps its saves, `None` while that is not known.
     pub saves: Option<&'game Path>,
     /// The program the game starts from.
     pub program: Option<&'game Path>,
+    /// Asked right before saves only the play tree has move into the install, whose other users have
+    /// to know first, and never when none has to; refused, they stay in the play tree.
+    pub before_moving: &'game dyn Fn() -> io::Result<()>,
 }
 
 /// Where a game started from its play tree keeps its saves.
@@ -288,7 +291,7 @@ pub(crate) fn settle(
         tracing::warn!(folder = %spot.play.display(), files = differs.len(), "save folder not linked, the install and the play tree have different saves");
         return Ok(SaveFolder::InPlay(Unlinked::Differs(differs)));
     }
-    if let Err(err) = adopt(game, &spot, plan, record_path, record) {
+    if let Err(err) = adopt(game, &spot, plan, installed, record_path, record) {
         record.saves = None;
         return Ok(failed(&spot, &err));
     }
@@ -323,7 +326,14 @@ fn names(differing: &[Differing]) -> Vec<String> {
 }
 
 /// The link is made first, under another name, so that a system that refuses it has moved nothing.
-fn adopt(game: &GameMods, spot: &Spot, plan: Plan, record_path: &Path, record: &mut Record) -> Result<()> {
+fn adopt(
+    game: &GameMods,
+    spot: &Spot,
+    plan: Plan,
+    installed: Installed<'_>,
+    record_path: &Path,
+    record: &mut Record,
+) -> Result<()> {
     let parent = spot.play.parent().ok_or_else(|| Error::Escapes(spot.play.clone()))?;
     fs::create_dir_all(parent).map_err(Error::io(parent))?;
     fs::create_dir_all(&spot.real).map_err(Error::io(&spot.real))?;
@@ -332,7 +342,12 @@ fn adopt(game: &GameMods, spot: &Spot, plan: Plan, record_path: &Path, record: &
         unlink(&pending).map_err(Error::io(&pending))?;
     }
     platform::link_dir(&link_target(game, spot), &pending).map_err(Error::io(&pending))?;
-    let adopted = move_in(spot, plan, &pending, record_path, record);
+    let allowed = if plan.moves.is_empty() {
+        Ok(())
+    } else {
+        (installed.before_moving)().map_err(Error::io(&spot.real))
+    };
+    let adopted = allowed.and_then(|()| move_in(spot, plan, &pending, record_path, record));
     if adopted.is_err()
         && let Err(err) = unlink(&pending)
         && err.kind() != io::ErrorKind::NotFound
@@ -550,6 +565,7 @@ fn set_aside(file: &Differing, real: &Path, keep: KeepSaves, kept: &Path) -> Res
 
 #[cfg(all(test, unix))]
 mod tests {
+    use std::cell::Cell;
     use std::error::Error as StdError;
     use std::os::unix::fs::{PermissionsExt as _, symlink};
     use std::time::Duration;
@@ -608,6 +624,7 @@ mod tests {
                 build_id: "A",
                 saves,
                 program: None,
+                before_moving: &|| Ok(()),
             }
         }
 
@@ -706,6 +723,45 @@ mod tests {
         assert_eq!(read(&lab.saves.join("Same.sav")).as_deref(), Some("same"));
         assert!(!lab.saves.join("same.SAV").exists());
         assert!(!lab.saves.join("profile").exists());
+        Ok(())
+    }
+
+    #[test]
+    fn saves_move_into_the_install_only_once_that_is_allowed() -> Tested {
+        let lab = Lab::new("allowed")?;
+        let played = lab.old_tree("1")?;
+        put(&played.join("only.sav"), "only")?;
+        let asked = Cell::new(0_u8);
+        let play = |is_allowed: bool| {
+            let before_moving = || {
+                asked.set(asked.get().saturating_add(1));
+                assert!(!lab.saves.join("only.sav").exists());
+                is_allowed.then_some(()).ok_or_else(|| io::Error::other("in use"))
+            };
+            lab.mods.prepare(
+                "1",
+                Installed {
+                    before_moving: &before_moving,
+                    ..Lab::with(Some(&lab.saves))
+                },
+            )
+        };
+
+        let refused = play(false)?.ok_or("no play tree")?;
+        assert!(
+            matches!(&refused.saves, SaveFolder::InPlay(Unlinked::Failed(reason)) if reason.contains("in use")),
+            "{:?}",
+            refused.saves
+        );
+        assert_eq!(read(&played.join("only.sav")).as_deref(), Some("only"));
+        assert_eq!(read(&played.join("before.sav")).as_deref(), Some("before"));
+        assert!(!refused.root.join(PENDING).exists());
+        for _ in 0..2_u8 {
+            let linked = play(true)?.ok_or("no play tree")?;
+            assert_eq!(linked.saves, SaveFolder::Linked(lab.saves.clone()));
+            assert_eq!(read(&lab.saves.join("only.sav")).as_deref(), Some("only"));
+            assert_eq!(asked.get(), 2);
+        }
         Ok(())
     }
 

@@ -155,10 +155,11 @@ pub async fn check(account_id: &str, app_name: &str) -> Result<Result<SaveCheck,
         }
     };
     let folder = played_folder(account_id, &game, tree).await?;
+    let last_sync = crate::mods::last_sync(account_id, app_name);
     // The game may start while the cloud answers, since only the tree had to be left alone.
     drop(held);
     Ok(match SaveTarget::new(account_id, app_name, &folder) {
-        Ok(target) => decanter_epic::check_saves(target, game.cloud_save_last_sync).await,
+        Ok(target) => decanter_epic::check_saves(target, last_sync).await,
         Err(err) => Err(err),
     })
 }
@@ -173,7 +174,7 @@ pub async fn transfer(
 ) -> Result<Result<SaveOutcome, SaveError>, Text> {
     let held = hold_saves(account_id, app_name).await?;
     let folder = played_folder(account_id, held.game(), Tree::Idle).await?;
-    let last_sync = held.game().cloud_save_last_sync;
+    let last_sync = crate::mods::last_sync(account_id, app_name);
     let moved = match SaveTarget::new(account_id, app_name, &folder) {
         Ok(target) => match direction {
             Direction::Download => decanter_epic::download_saves(target, last_sync, approval).await,
@@ -220,29 +221,29 @@ fn record(account_id: &str, app_name: &str, outcome: &SaveOutcome) -> Option<i64
 /// Restores the cloud's snapshot before a launch when that replaces nothing newer, for a game
 /// whose saves the user turned on. The checkpoint the session's exit is judged against comes back,
 /// as GOG's sync does it.
-pub async fn before_launch(account_id: &str, game: &InstalledGame) -> Option<i64> {
+pub async fn before_launch(account_id: &str, game: &InstalledGame, last_sync: Option<i64>) -> Option<i64> {
     let app_name = game.game_id.as_str();
     if mode(account_id, app_name) == SaveMode::Off {
-        return game.cloud_save_last_sync;
+        return last_sync;
     }
     let folder = match folder_of(account_id, game).await {
         Ok(folder) => folder,
         Err(reason) => {
             tracing::info!(account_id, app_name, %reason, "epic cloud saves skipped before launch");
-            return game.cloud_save_last_sync;
+            return last_sync;
         }
     };
     let Ok(target) = SaveTarget::new(account_id, app_name, &folder) else {
-        return game.cloud_save_last_sync;
+        return last_sync;
     };
-    match decanter_epic::download_saves(target, game.cloud_save_last_sync, Approval::Automatic).await {
+    match decanter_epic::download_saves(target, last_sync, Approval::Automatic).await {
         Ok(outcome) => {
             tracing::info!(account_id, app_name, verdict = ?outcome.verdict, files = outcome.files, "epic cloud saves before launch");
-            record(account_id, app_name, &outcome).or(game.cloud_save_last_sync)
+            record(account_id, app_name, &outcome).or(last_sync)
         }
         Err(err) => {
             tracing::warn!(account_id, app_name, error = %err, retryable = err.is_retryable(), "epic cloud saves not restored before launch, playing with the local copy");
-            game.cloud_save_last_sync
+            last_sync
         }
     }
 }
