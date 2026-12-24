@@ -243,7 +243,8 @@ review rules: nothing checks them automatically.
 ## Recording work (mandatory)
 
 Everything done in a session is recorded on the board as it happens, in decanter and in psport
-alike: the user follows it live and it is the only record other sessions read. This is not
+alike (psport has its own board: `kb --project decanter/psport`; cross-board ids are written
+`psport#N` / `decanter#N`): the user follows it live and it is the only record other sessions read. This is not
 optional and not a summary at the end.
 
 - Work that changes a repository, the user's files or settings gets its task *before* it starts
