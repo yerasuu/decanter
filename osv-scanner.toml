@@ -30,3 +30,8 @@ reason = "zvariant: unmaintained notice only (merged into zbus 6); pulled by acc
 id = "RUSTSEC-2026-0372"
 ignoreUntil = 2027-05-03
 reason = "zvariant_derive: unmaintained notice only (merged into zbus 6); pulled by accesskit's atspi"
+
+[[IgnoredVulns]]
+id = "RUSTSEC-2023-0071"
+ignoreUntil = 2027-05-03
+reason = "rsa: Marvin timing attack on private-key operations; decanter-amazon only verifies manifest signatures with a public key"
