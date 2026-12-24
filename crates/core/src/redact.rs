@@ -113,12 +113,12 @@ where
 
 type Pass = fn(&str) -> Vec<Range<usize>>;
 
-const SECRET_PASSES: [Pass; 4] = [url_spans, pair_spans, bearer_spans, jwt_spans];
-const ID_PASSES: [Pass; 2] = [id_pair_spans, friend_spans];
+const SECRET_PASSES: [Pass; 5] = [url_spans, pair_spans, label_spans, bearer_spans, jwt_spans];
+const ID_PASSES: [Pass; 3] = [id_pair_spans, id_label_spans, friend_spans];
 const ADDRESS_PASSES: [Pass; 3] = [mac_spans, ipv6_spans, ipv4_spans];
 
-/// Free text: URL credentials and queries, `name=value` with a secret name, `Bearer` tokens and
-/// JWTs. Borrowed when nothing matched, as it is for almost every line a port prints.
+/// Free text: URL credentials and queries, `name=value`, `"name": "value"` and `name: value` with a
+/// secret name, `Bearer` tokens and JWTs. Borrowed when nothing matched, as it is for almost every line a port prints.
 #[must_use]
 pub fn text(text: &str) -> Cow<'_, str> {
     replaced(Cow::Borrowed(text), &SECRET_PASSES, REDACTED).0
@@ -227,6 +227,157 @@ fn named_value_spans(text: &str, is_name: fn(&str) -> bool) -> Vec<Range<usize>>
     spans
 }
 
+/// What comes before a `:` that may name the value after it.
+struct Label<'a> {
+    name: &'a str,
+    /// `"name": value`, as JSON writes it.
+    is_quoted: bool,
+    /// The quote right before a bare name, which a whole header in quotes (`"Cookie: a=b"`) ends at.
+    opened_by: Option<char>,
+}
+
+/// The label ending at the `:` at `colon`; `None` for a path or a URL (`secrets::store`, `https://`),
+/// which are no label whatever they are called.
+fn label_before(text: &str, colon: usize) -> Option<Label<'_>> {
+    let after = text.get(colon + 1..)?;
+    if after.starts_with(':') || after.starts_with("//") {
+        return None;
+    }
+    let head = text.get(..colon)?.trim_end_matches(' ');
+    if let Some(quote @ ('"' | '\'')) = head.chars().next_back() {
+        let inner = head.get(..head.len() - 1)?.trim_end_matches('\\');
+        let name = inner.rsplit([quote, '\n']).next()?;
+        return Some(Label {
+            name,
+            is_quoted: true,
+            opened_by: None,
+        });
+    }
+    let name = head.rsplit(|ch: char| !is_name_char(ch)).next()?;
+    let before = head.get(..head.len() - name.len())?.chars().next_back();
+    if name.is_empty() || before == Some(':') {
+        return None;
+    }
+    Some(Label {
+        name,
+        is_quoted: false,
+        opened_by: before.filter(|ch| matches!(ch, '"' | '\'')),
+    })
+}
+
+/// Headers whose whole line is the credential: `Basic dXNlcjpw`, `sid=1; theme=2`.
+fn is_secret_header(name: &str) -> bool {
+    ["Authorization", "Proxy-Authorization", "Cookie", "Set-Cookie"]
+        .into_iter()
+        .any(|header| name.eq_ignore_ascii_case(header))
+}
+
+/// Whether a value with no quotes after `name:` is a secret. A colon also ends ordinary prose
+/// (`refreshing the token: connection refused`, `hotkey: F5`), so unlike after `=` the name alone
+/// decides only for the names of a password; any other value also has to look like a credential.
+fn is_secret_after_colon(name: &str, value: &str) -> bool {
+    let name: String = name
+        .chars()
+        .map(|ch| {
+            if ch.is_ascii_alphanumeric() {
+                ch.to_ascii_uppercase()
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    if ["PASSWORD", "PASSWD", "PASSPHRASE", "SECRET"]
+        .into_iter()
+        .any(|word| name.contains(word))
+    {
+        return true;
+    }
+    let is_key = ["API", "PRIVATE", "ACCESS", "AUTH", "LICENSE", "PRODUCT", "CD"]
+        .into_iter()
+        .any(|kind| {
+            name.strip_suffix("KEY")
+                .is_some_and(|head| head.trim_end_matches('_').ends_with(kind))
+        });
+    // `KEY` and `PASS` as last words are left to `=`: `render pass: 3`, `key: W`.
+    let is_named = is_key || (!is_secret_last_word(name.as_bytes()) && is_secret_name(&name));
+    let is_credential = value.len() >= 8
+        && !value.starts_with("0x")
+        && (value.len() >= 20 || value.bytes().any(|byte| byte.is_ascii_digit()));
+    is_named && is_credential
+}
+
+/// `AUTH` is also in `author` and `authority`, which mods and games are described with in JSON.
+fn is_secret_label(name: &str) -> bool {
+    let name = name.to_ascii_uppercase();
+    is_secret_name(&name.replace("AUTHORIZ", "AUTH-").replace("AUTHOR", ""))
+}
+
+/// The value of `"name": "value"` (as JSON, escaped or not) and of `name: value`, when the name is a
+/// secret's; see [`is_secret_after_colon`] for a value with no quotes.
+fn label_spans(text: &str) -> Vec<Range<usize>> {
+    labelled_spans(text, |label, value| {
+        if !value.is_quoted && !label.is_quoted && is_secret_header(label.name) {
+            return Some(header_span(text, label, value.span.start));
+        }
+        let is_secret = is_secret_label(label.name)
+            && (value.is_quoted || is_secret_after_colon(label.name, text.get(value.span.clone()).unwrap_or_default()));
+        is_secret.then(|| value.span.clone())
+    })
+}
+
+fn id_label_spans(text: &str) -> Vec<Range<usize>> {
+    labelled_spans(text, |label, value| is_id_name(label.name).then(|| value.span.clone()))
+}
+
+/// To the end of the line, or of the quotes the whole header is in.
+fn header_span(text: &str, label: &Label<'_>, start: usize) -> Range<usize> {
+    let rest = text.get(start..).unwrap_or_default();
+    let end = rest
+        .find(|ch| matches!(ch, '\r' | '\n') || Some(ch) == label.opened_by)
+        .unwrap_or(rest.len());
+    let header = rest.get(..end).unwrap_or_default();
+    start..start + header.trim_end_matches([' ', '\\']).len()
+}
+
+struct Labelled {
+    span: Range<usize>,
+    is_quoted: bool,
+}
+
+fn labelled_spans(text: &str, secret: impl Fn(&Label<'_>, &Labelled) -> Option<Range<usize>>) -> Vec<Range<usize>> {
+    let mut spans: Vec<Range<usize>> = Vec::new();
+    for (at, _) in text.match_indices(':') {
+        if spans.last().is_some_and(|last| at < last.end) {
+            continue;
+        }
+        let span = label_before(text, at)
+            .and_then(|label| labelled_value(text, at + 1).and_then(|value| secret(&label, &value)))
+            .filter(|span| !span.is_empty());
+        spans.extend(span);
+    }
+    spans
+}
+
+/// The value after a label's `:`; `None` when there is none on the line, or it is no value of its own
+/// (an object, a list, `null`, a boolean).
+fn labelled_value(text: &str, start: usize) -> Option<Labelled> {
+    let rest = text.get(start..)?;
+    let value = rest.trim_start_matches(' ');
+    // `{:?}` of an `Option` field.
+    let value = value.strip_prefix("Some(").unwrap_or(value);
+    let start = text.len() - value.len();
+    if value.starts_with(['{', '[', '\r', '\n']) {
+        return None;
+    }
+    let span = value_span(text, start)?;
+    let is_quoted = value.trim_start_matches('\\').starts_with(['"', '\'']);
+    let is_literal = ["null", "none", "true", "false"].into_iter().any(|literal| {
+        text.get(span.clone())
+            .is_some_and(|value| value.eq_ignore_ascii_case(literal))
+    });
+    (is_quoted || !is_literal).then_some(Labelled { span, is_quoted })
+}
+
 /// The credentials after `Bearer `, in any case, as an `Authorization` header carries them.
 fn bearer_spans(text: &str) -> Vec<Range<usize>> {
     const BEARER: &[u8] = b"bearer ";
@@ -290,14 +441,30 @@ fn id_pair_spans(text: &str) -> Vec<Range<usize>> {
 /// The value starting at `start`: inside its quotes when quoted, else up to [`ends_value`].
 fn value_span(text: &str, start: usize) -> Option<Range<usize>> {
     let value = text.get(start..)?;
-    let span = match value.chars().next() {
+    // JSON inside a string has its quotes escaped (`\"token\":\"abc\"`).
+    let unescaped = value.trim_start_matches('\\');
+    let depth = value.len() - unescaped.len();
+    let span = match unescaped.chars().next() {
         Some(quote @ ('"' | '\'')) => {
-            let inner = value.get(1..).unwrap_or_default();
-            start + 1..start + 1 + inner.find(quote).unwrap_or(inner.len())
+            let start = start + depth + 1;
+            start..start + quoted_len(unescaped.get(1..).unwrap_or_default(), quote, depth)
         }
         _ => start..start + value.find(ends_value).unwrap_or(value.len()),
     };
     (!span.is_empty()).then_some(span)
+}
+
+/// How far `inner` goes before the `quote` that closes it: one escaped more deeply than the opening
+/// one, by `depth` backslashes, is part of the value. Never past the line, for a quote left open.
+fn quoted_len(inner: &str, quote: char, depth: usize) -> usize {
+    let line = inner.get(..inner.find('\n').unwrap_or(inner.len())).unwrap_or_default();
+    line.match_indices(quote)
+        .map(|(at, _)| {
+            let content = line.get(..at).unwrap_or_default().trim_end_matches('\\').len();
+            (content, at - content)
+        })
+        .find(|&(_, escapes)| escapes <= depth)
+        .map_or(line.len(), |(content, _)| content)
 }
 
 /// The quoted name after a friend event (`FriendNew 'name'`, `FriendQuery from 'name'`,
@@ -399,4 +566,103 @@ fn ipv4_spans(text: &str) -> Vec<Range<usize>> {
             (!address.is_loopback() && first != 0 && first != 255).then_some(run)
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sent(line: &str) -> String {
+        outgoing(line, &mut Hidden::default()).into_owned()
+    }
+
+    #[test]
+    fn json_secrets_are_hidden() {
+        for (line, clean) in [
+            (
+                r#"{"token": "abc", "level": 3}"#,
+                r#"{"token": "<redacted>", "level": 3}"#,
+            ),
+            (r#"{"refresh_token":"abc"}"#, r#"{"refresh_token":"<redacted>"}"#),
+            (r#"{"password" : "a\"b, c"}"#, r#"{"password" : "<redacted>"}"#),
+            (
+                r#"body: "{\"token\":\"abc\",\"n\":1}""#,
+                r#"body: "{\"token\":\"<redacted>\",\"n\":1}""#,
+            ),
+            (r#"{"password": 1234}"#, r#"{"password": <redacted>}"#),
+            ("{'api_key': 'abc'}", "{'api_key': '<redacted>'}"),
+            (
+                r#"Login { token: Some("abc"), port: 1 }"#,
+                r#"Login { token: Some("<redacted>"), port: 1 }"#,
+            ),
+        ] {
+            assert_eq!(text(line), clean);
+        }
+    }
+
+    #[test]
+    fn header_secrets_are_hidden() {
+        for (line, clean) in [
+            ("Authorization: Basic dXNlcjpwYXNz", "Authorization: <redacted>"),
+            ("> cookie: sid=1; theme=dark\r\n", "> cookie: <redacted>\r\n"),
+            (
+                r#"-H "Cookie: sid=1; b=2" https://a.b"#,
+                r#"-H "Cookie: <redacted>" https://a.b"#,
+            ),
+            ("X-Api-Key: 0f3a99b1c2", "X-Api-Key: <redacted>"),
+            ("X-Auth-Token: abcdefghijklmnopqrstuv", "X-Auth-Token: <redacted>"),
+            ("password: hunter, retry 2", "password: <redacted>, retry 2"),
+        ] {
+            assert_eq!(text(line), clean);
+        }
+    }
+
+    #[test]
+    fn labelled_ids_are_hidden_only_from_what_leaves() {
+        for (line, clean) in [
+            (
+                r#"{"accountId": 48291, "npid":"Someone"}"#,
+                r#"{"accountId": <redacted>, "npid":"<redacted>"}"#,
+            ),
+            ("online_id: Someone joined", "online_id: <redacted> joined"),
+        ] {
+            assert_eq!(sent(line), clean);
+            assert_eq!(text(line), line);
+        }
+    }
+
+    #[test]
+    fn ordinary_lines_are_kept() {
+        for line in [
+            "refreshing the token: connection refused",
+            "auth: server answered 503",
+            "decanter_core::secrets: 12345678 stored",
+            "hotkey: F5, key: Escape",
+            "render pass: 1920x1080",
+            "shader key: 0x1234567890abcdef",
+            "token: 0x7f1200000000",
+            "session token: none",
+            r#"{"author": "Someone", "authority": "x", "has_token": true, "auth": null, "auth_retries": 2}"#,
+            r#"{"tokens": [1, 2], "session_id": {"x": 1}}"#,
+            "12:34:56 player: position 12345678",
+            "cookies: 3",
+            "password:",
+        ] {
+            assert_eq!(sent(line), line);
+        }
+    }
+
+    #[test]
+    fn scrubbing_twice_changes_nothing() {
+        let once = sent("Authorization: Bearer abc.def\n\"token\": \"x\"\nnpid: Someone\n");
+        let mut hidden = Hidden::default();
+        assert_eq!(outgoing(&once, &mut hidden), once);
+        assert_eq!((hidden.values, hidden.ids, hidden.addresses), (0, 0, 0));
+    }
+
+    #[test]
+    fn an_escaped_quote_does_not_end_a_value() {
+        assert_eq!(text(r#"password="a\"b" port=1"#), r#"password="<redacted>" port=1"#);
+        assert_eq!(text("password=\"open\nnext line"), "password=\"<redacted>\nnext line");
+    }
 }
