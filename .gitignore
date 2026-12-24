@@ -1,6 +1,10 @@
 **/target
 /dll/Galaxy64.dll
 /Biblioteca achv_files/
-
+docs/nights
 # Private release signing keys; only keys/release.pub is tracked
 keys/*.key
+.brain
+# S3 connection keys of the report server (bucket, access key, secret, passphrase): never committed.
+/reports.toml
+__pycache__/
