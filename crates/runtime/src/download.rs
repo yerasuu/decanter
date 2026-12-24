@@ -92,14 +92,18 @@ pub async fn fetch_small(url: &str, cap: usize, redirect: reqwest::redirect::Pol
     if response.status() == reqwest::StatusCode::NOT_FOUND {
         return Ok(None);
     }
-    let bytes = response.error_for_status()?.bytes().await?;
-    if bytes.len() > cap {
-        return Err(Error::TooLarge {
-            cap: u64::try_from(cap).unwrap_or(u64::MAX),
-            found: u64::try_from(bytes.len()).unwrap_or(u64::MAX),
-        });
+    let mut response = response.error_for_status()?;
+    let mut bytes = Vec::new();
+    while let Some(chunk) = response.chunk().await? {
+        if chunk.len() > cap.saturating_sub(bytes.len()) {
+            return Err(Error::TooLarge {
+                cap: u64::try_from(cap).unwrap_or(u64::MAX),
+                found: u64::try_from(bytes.len().saturating_add(chunk.len())).unwrap_or(u64::MAX),
+            });
+        }
+        bytes.extend_from_slice(&chunk);
     }
-    Ok(Some(bytes.to_vec()))
+    Ok(Some(bytes))
 }
 
 /// Redirects only to `GitHub`'s release storage over HTTPS, at most five: a release download sent
@@ -192,4 +196,36 @@ pub async fn fetch<D: Digest>(
         return Err(Error::Checksum);
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn a_body_past_the_cap_fails_without_waiting_for_its_end() -> Result<(), Box<dyn core::error::Error>> {
+        use std::io::{Read as _, Write as _};
+
+        let listener = std::net::TcpListener::bind("127.0.0.1:0")?;
+        let url = format!("http://{}/", listener.local_addr()?);
+        let (done, wait) = std::sync::mpsc::channel::<()>();
+        let server = std::thread::spawn(move || -> std::io::Result<()> {
+            let (mut stream, _) = listener.accept()?;
+            let _ = stream.read(&mut [0_u8; 1024])?;
+            stream.write_all(b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n40\r\n")?;
+            stream.write_all(&[b'x'; 64])?;
+            stream.write_all(b"\r\n")?;
+            let _ = wait.recv_timeout(core::time::Duration::from_secs(30));
+            Ok(())
+        });
+        let fetched = tokio::time::timeout(
+            core::time::Duration::from_secs(5),
+            fetch_small(&url, 16, reqwest::redirect::Policy::none()),
+        )
+        .await;
+        drop(done);
+        drop(server.join());
+        assert!(matches!(fetched, Ok(Err(Error::TooLarge { .. }))));
+        Ok(())
+    }
 }
