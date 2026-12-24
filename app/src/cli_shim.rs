@@ -20,13 +20,30 @@ fn main() -> ExitCode {
         }
     };
     match Command::new(&gui).args(std::env::args_os().skip(1)).status() {
-        Ok(status) => status
-            .code()
-            .and_then(|code| u8::try_from(code).ok())
-            .map_or(ExitCode::FAILURE, ExitCode::from),
+        Ok(status) => std::process::exit(exit_code(status.code())),
         Err(err) => {
             eprintln!("cannot run {}: {err}", gui.display());
             ExitCode::FAILURE
         }
+    }
+}
+
+/// The child's code whole, since `ExitCode` holds only a byte and a Windows one is 32 bits: a crash
+/// (`0xC0000005`) would otherwise reach the terminal as an ordinary failure.
+fn exit_code(code: Option<i32>) -> i32 {
+    code.unwrap_or(1)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::exit_code;
+
+    #[test]
+    fn a_code_past_a_byte_is_passed_through() {
+        let access_violation = 0xC000_0005_u32.cast_signed();
+        for code in [0, 3, 255, 256, 9009, -1, access_violation] {
+            assert_eq!(exit_code(Some(code)), code);
+        }
+        assert_eq!(exit_code(None), 1);
     }
 }
