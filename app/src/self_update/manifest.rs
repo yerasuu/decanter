@@ -91,7 +91,7 @@ impl fmt::Display for Sha256Digest {
 pub(super) struct TreePath(String);
 
 impl TreePath {
-    fn parse(text: &str) -> Result<Self, String> {
+    pub(super) fn parse(text: &str) -> Result<Self, String> {
         if text.is_empty() || text.len() > MAX_PATH || !text.split('/').all(is_plain_name) {
             return Err(format!("path {text:?} isn't a plain relative path"));
         }

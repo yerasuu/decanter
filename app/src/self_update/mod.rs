@@ -382,6 +382,7 @@ async fn install_files(
     crate::platform::create_private_dir(&root)
         .await
         .map_err(|err| write_error(&root, &err))?;
+    let claim = files::Claim::take(&root).await?;
     let base = files::base(&root);
     tracing::info!(tag, root = %root.display(), base = ?base, "installing decanter release file by file");
     let plan = tokio::task::spawn_blocking(move || files::plan(manifest, base.as_deref()))
@@ -410,7 +411,7 @@ async fn install_files(
         })
         .await
     };
-    let launcher = files::build(plan, &root, fetch).await?;
+    let launcher = files::build(plan, &root, &claim, fetch).await?;
     progress(done, Some(done));
     Ok(Some(launcher))
 }

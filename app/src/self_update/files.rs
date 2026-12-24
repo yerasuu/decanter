@@ -8,6 +8,7 @@
 
 use std::io::{self, Read as _, Write as _};
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use sha2::{Digest as _, Sha256};
 use zstd::zstd_safe::{DCtx, DParameter, InBuffer, OutBuffer};
@@ -21,6 +22,41 @@ const CURRENT: &str = "current";
 const BUFFER: usize = 1024 * 1024;
 /// The release patches are made with `--long=31` (scripts/release-manifest).
 const WINDOW_LOG_MAX: u32 = 31;
+const CLAIM_POLL: Duration = Duration::from_millis(200);
+
+/// The versions folder, this decanter's to install into until dropped: a second one would delete the
+/// staging folder, or prune the release, the first is still building. Not the lock of decanter's own
+/// folder (`trial::State`), which every start waits for.
+pub(super) struct Claim {
+    _lock: std::fs::File,
+}
+
+impl Claim {
+    /// Waits while another decanter installs. Taken before planning, since what that one installs
+    /// changes the files a plan reuses.
+    pub(super) async fn take(root: &Path) -> Result<Self, InstallError> {
+        let versions = root.join(VERSIONS);
+        platform::create_private_dir(&versions)
+            .await
+            .map_err(|err| write_error(&versions, &err))?;
+        let lock = std::fs::File::open(&versions).map_err(|err| write_error(&versions, &err))?;
+        let mut is_waiting = false;
+        loop {
+            match lock.try_lock() {
+                Ok(()) => return Ok(Self { _lock: lock }),
+                Err(std::fs::TryLockError::WouldBlock) => {
+                    if !is_waiting {
+                        is_waiting = true;
+                        tracing::info!(versions = %versions.display(), "another decanter is installing a release, waiting for it");
+                    }
+                    // Polled, since a thread blocked on the lock would keep decanter from quitting.
+                    tokio::time::sleep(CLAIM_POLL).await;
+                }
+                Err(std::fs::TryLockError::Error(err)) => return Err(write_error(&versions, &err)),
+            }
+        }
+    }
+}
 
 /// One release asset the build needs. `is_planned` when [`Plan::download`]
 /// counted it at `limit` bytes; a fallback after a failed patch wasn't.
@@ -122,10 +158,11 @@ fn source(file: &File, base: &Path) -> Source {
 /// returning the launcher to restart into. Until `current` is switched any
 /// failure leaves everything as it was, and the caller installs the whole
 /// AppImage instead; after it, old versions that can't be pruned are only
-/// logged.
+/// logged. `_claim` must be of the same `root`.
 pub(super) async fn build(
     plan: Plan,
     root: &Path,
+    _claim: &Claim,
     mut fetch: impl AsyncFnMut(Asset<'_>) -> Result<Vec<u8>, InstallError>,
 ) -> Result<PathBuf, InstallError> {
     let tag = plan.manifest.tag.as_str();
@@ -136,9 +173,6 @@ pub(super) async fn build(
         tracing::info!(tag, "release already installed file by file");
         return Ok(version.join(LAUNCHER));
     }
-    platform::create_private_dir(&versions)
-        .await
-        .map_err(|err| write_error(&versions, &err))?;
     let staging = versions.join(format!(".{tag}.partial"));
     remove_entry(&staging)
         .await
@@ -582,4 +616,56 @@ pub(super) fn newer(root: &Path, running: (u64, u64, u64)) -> Option<Installed> 
         version: installed,
         launcher,
     })
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod tests {
+    use super::super::manifest::TreePath;
+    use super::*;
+
+    const CONTENT: &[u8] = b"#!/bin/sh\n";
+
+    async fn install(root: &Path, tag: &str) -> Result<PathBuf, InstallError> {
+        let claim = Claim::take(root).await?;
+        let packed = zstd::encode_all(CONTENT, 1).map_err(|err| write_error(root, &err))?;
+        let manifest = Manifest {
+            tag: tag.to_owned(),
+            files: vec![File {
+                path: TreePath::parse(LAUNCHER).map_err(InstallError::BadManifest)?,
+                mode: 0o755,
+                size: u64::try_from(CONTENT.len()).unwrap_or_default(),
+                sha256: Sha256Digest::new(Sha256::digest(CONTENT).into()),
+                object_size: u64::try_from(packed.len()).unwrap_or_default(),
+                patches: Vec::new(),
+            }],
+            links: Vec::new(),
+        };
+        let fetch = async |_: Asset<'_>| {
+            // Long enough for the other install to reach its own staging.
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            Ok(packed.clone())
+        };
+        build(plan(manifest, None), root, &claim, fetch).await
+    }
+
+    #[tokio::test]
+    async fn two_decanters_installing_at_once_both_finish() -> Result<(), InstallError> {
+        for (name, tags) in [("same", ["v9.0.0", "v9.0.0"]), ("other", ["v9.0.0", "v9.0.1"])] {
+            let root = std::env::temp_dir().join(format!("decanter-claim-{name}-{}", std::process::id()));
+            platform::create_private_dir(&root)
+                .await
+                .map_err(|err| write_error(&root, &err))?;
+            let (first, second) = tokio::join!(install(&root, tags[0]), async {
+                tokio::time::sleep(Duration::from_millis(50)).await;
+                install(&root, tags[1]).await
+            });
+            let is_whole = root.join(CURRENT).join(LAUNCHER).is_file();
+            remove_entry(&root).await.map_err(|err| write_error(&root, &err))?;
+
+            first?;
+            second?;
+            assert!(is_whole);
+        }
+        Ok(())
+    }
 }
