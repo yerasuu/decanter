@@ -2,10 +2,10 @@
 //! Syncing a save folder the user chose against the game's GOG cloud storage.
 //!
 //! GOG documents none of it; `docs/gog-cloud-saves-behaviour-spec.md` records what the service
-//! does and states the design followed here (its section 4): the only memory a decision reads is the
-//! `last_sync` instant decanter already keeps per game, every path is decided before anything
-//! moves, and a conflict on any path moves nothing at all. Which contents were already compared is
-//! kept too, and only saves downloading them again.
+//! does and states the design followed here (its section 4): what changed is told by comparing both
+//! sides with what the last sync left alike, never by a clock, since this device's and GOG's need not
+//! agree; every path is decided before anything moves, and a conflict on any path moves nothing at
+//! all. Which contents were already compared is kept too, and only saves downloading them again.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fs::{self, File, OpenOptions};
@@ -17,7 +17,7 @@ use core::time::Duration;
 
 use anyhow::Context as _;
 use decanter_core::secrets::Secret;
-use decanter_core::{ComparedSave, Db, Storefront, platform};
+use decanter_core::{ComparedSave, Db, Storefront, SyncedSave, SyncedSaves, platform};
 use flate2::read::GzDecoder;
 use flate2::{Compression, GzBuilder};
 use jiff::Timestamp;
@@ -163,6 +163,127 @@ impl Verified {
     }
 }
 
+/// One save as a sync left it, alike on both sides.
+struct Agreed {
+    /// The local file's own time, in Unix seconds.
+    modified: i64,
+    cloud_hash: String,
+    /// `None` for an upload of that same sync, whose time GOG doesn't answer with; the next sync
+    /// fills it in.
+    listed: Option<Timestamp>,
+}
+
+/// By path below the save folder.
+type Alike = BTreeMap<String, Agreed>;
+
+impl Agreed {
+    /// `None` when the listing gave no hash, which leaves a later upload nothing to be told apart by.
+    fn with(remote: &Remote, modified: i64) -> Option<Self> {
+        Some(Self {
+            modified,
+            cloud_hash: remote.hash.clone()?,
+            listed: remote.modified,
+        })
+    }
+
+    fn is_cloud(&self, remote: &Remote) -> bool {
+        remote.hash.as_ref() == Some(&self.cloud_hash) && (self.listed.is_none() || self.listed == remote.modified)
+    }
+}
+
+/// What the two sides are compared with to tell which one changed. A save is deleted on one side only
+/// when it is known here and the other side still is as it was.
+enum Base {
+    /// Never synced, or not with this folder: everything counts as changed.
+    Unknown,
+    /// The last sync was of a decanter that kept nothing but its instant, by this device's clock.
+    /// That may be off from GOG's, so it can only tell a cloud save apart as the newer one.
+    Instant(i64),
+    Synced(Alike),
+}
+
+impl Base {
+    /// [`Base::Unknown`] too when the library's database can't be read.
+    fn load(account_id: &str, product_id: &str, root: &Path, last_sync: Option<i64>) -> Self {
+        let Some(instant) = last_sync else {
+            return Self::Unknown;
+        };
+        Db::open_active()
+            .and_then(|db| Self::read(&db, account_id, product_id, root, instant))
+            .unwrap_or_else(|err| {
+                tracing::warn!(product_id, error = %err, "cannot read what the last cloud saves sync left, deleting nothing in this one");
+                Self::Unknown
+            })
+    }
+
+    fn read(db: &Db, account_id: &str, product_id: &str, root: &Path, instant: i64) -> decanter_core::Result<Self> {
+        let Some(synced) = db.synced_saves(account_id, Storefront::Gog, product_id)? else {
+            return Ok(Self::Instant(instant));
+        };
+        if Path::new(&synced.folder) != root {
+            tracing::info!(
+                product_id,
+                synced = synced.folder,
+                root = %root.display(),
+                "the last cloud saves sync was with another folder, deleting nothing in this one"
+            );
+            return Ok(Self::Unknown);
+        }
+        let mut alike = Alike::new();
+        for file in synced.files {
+            let Ok(listed) = file.cloud_modified.map(|time| time.parse()).transpose() else {
+                tracing::warn!(
+                    product_id,
+                    path = file.path,
+                    "a synced cloud save has an unreadable time, ignoring it"
+                );
+                continue;
+            };
+            let agreed = Agreed {
+                modified: file.local_modified,
+                cloud_hash: file.cloud_hash,
+                listed,
+            };
+            alike.insert(file.path, agreed);
+        }
+        Ok(Self::Synced(alike))
+    }
+
+    fn is_local_changed(&self, relative: &str, file: &LocalFile) -> bool {
+        match self {
+            Self::Unknown => true,
+            Self::Instant(synced) => file.modified > *synced,
+            Self::Synced(alike) => alike
+                .get(relative)
+                .is_none_or(|agreed| agreed.modified != file.modified),
+        }
+    }
+
+    fn is_cloud_changed(&self, relative: &str, remote: &Remote) -> bool {
+        match self {
+            Self::Unknown => true,
+            Self::Instant(synced) => remote.modified.is_none_or(|modified| modified.as_second() > *synced),
+            Self::Synced(alike) => alike.get(relative).is_none_or(|agreed| !agreed.is_cloud(remote)),
+        }
+    }
+}
+
+/// Replaces what was kept of the game's last sync. Failing only leaves an older one to compare with,
+/// by which more reads as changed, never less.
+fn keep(db: &Db, account_id: &str, product_id: &str, root: &Path, alike: Alike) -> decanter_core::Result<()> {
+    let files = alike
+        .into_iter()
+        .map(|(path, agreed)| SyncedSave {
+            path,
+            local_modified: agreed.modified,
+            cloud_hash: agreed.cloud_hash,
+            cloud_modified: agreed.listed.map(|time| time.to_string()),
+        })
+        .collect();
+    let folder = root.display().to_string();
+    db.record_synced_saves(account_id, Storefront::Gog, product_id, &SyncedSaves { folder, files })
+}
+
 #[derive(Debug, Clone)]
 #[non_exhaustive]
 pub struct CloudFile {
@@ -175,7 +296,7 @@ pub struct CloudFile {
 pub enum SyncAction {
     Upload,
     Download,
-    /// The two sides disagree on a path in a way `last_sync` cannot settle; nothing was moved.
+    /// The two sides disagree on a path in a way the last sync cannot settle; nothing was moved.
     Conflict,
     None,
 }
@@ -265,21 +386,28 @@ enum Step<'cloud> {
     /// Equal content whose local time is set to the cloud's, so that it no longer reads as changed.
     Touch {
         relative: String,
+        remote: &'cloud Remote,
         modified: SystemTime,
     },
 }
 
 enum Plan<'cloud> {
-    Steps(Vec<Step<'cloud>>),
-    Conflict { relative: String },
+    Steps {
+        steps: Vec<Step<'cloud>>,
+        /// The saves found alike already, which no step touches.
+        alike: Alike,
+    },
+    Conflict {
+        relative: String,
+    },
 }
 
 /// Syncs `local_root` with the cloud storage of `product_id`'s build for this platform.
 ///
 /// With `force`, every file that differs is sent that way and nothing is deleted. Without it each
-/// path goes the way that changed since `last_sync`, a path only one side still has is deleted on
-/// the other when it did not change since `last_sync` (never without a `last_sync`), and a path
-/// both sides changed, or that differs with neither having changed, makes the whole sync a
+/// path goes the way that changed since the last sync with `local_root`, a path only one side still
+/// has is deleted on the other when it did not change since then (never when `last_sync`, the
+/// instant of that sync, is absent), and a path both sides changed, or that differs with neither having changed, makes the whole sync a
 /// [`SyncAction::Conflict`] that moves nothing. The first failure aborts the sync; what already
 /// moved stays moved.
 ///
@@ -327,14 +455,15 @@ pub async fn sync(
         Some(direction) => forced(direction, &local, &cloud).await?,
         None => {
             let mut verified = Verified::load(account_id, product_id);
-            let plan = decided(&store, &mut verified, &local, &cloud, last_sync, started).await;
+            let base = Base::load(account_id, product_id, local_root, last_sync);
+            let plan = decided(&store, &mut verified, &local, &cloud, &base, started).await;
             // Before a failure is passed on, since what was compared until then still holds.
             verified.save(account_id, product_id);
             plan?
         }
     };
-    let steps = match plan {
-        Plan::Steps(steps) => steps,
+    let (steps, mut alike) = match plan {
+        Plan::Steps { steps, alike } => (steps, alike),
         Plan::Conflict { relative } => {
             tracing::info!(product_id, relative, "cloud saves conflict, nothing moved");
             return Ok(SyncOutcome {
@@ -346,9 +475,12 @@ pub async fn sync(
         }
     };
 
-    let moved = run(&store, local_root, steps).await?;
+    let moved = run(&store, local_root, steps, &mut alike).await?;
     if moved.is_cloud_changed {
         commit(&store).await;
+    }
+    if let Err(err) = Db::open_active().and_then(|db| keep(&db, account_id, product_id, local_root, alike)) {
+        tracing::warn!(product_id, error = %err, "cannot record what this cloud saves sync left, the next one compares with an earlier one");
     }
     let action = match force {
         Some(ForceDirection::Upload) => SyncAction::Upload,
@@ -680,6 +812,7 @@ async fn forced<'cloud>(
     cloud: &'cloud Cloud,
 ) -> Result<Plan<'cloud>> {
     let mut steps = Vec::new();
+    let mut alike = Alike::new();
     match direction {
         ForceDirection::Upload => {
             for (relative, file) in local {
@@ -687,6 +820,7 @@ async fn forced<'cloud>(
                 if let Some(remote) = listed
                     && is_same_by_hash(file, remote).await?
                 {
+                    alike.extend(Agreed::with(remote, file.modified).map(|agreed| (relative.clone(), agreed)));
                     continue;
                 }
                 steps.push(Step::Upload {
@@ -700,6 +834,7 @@ async fn forced<'cloud>(
                 if let Some(file) = local.get(relative)
                     && is_same_by_hash(file, remote).await?
                 {
+                    alike.extend(Agreed::with(remote, file.modified).map(|agreed| (relative.clone(), agreed)));
                     continue;
                 }
                 steps.push(Step::Download {
@@ -709,30 +844,27 @@ async fn forced<'cloud>(
             }
         }
     }
-    Ok(Plan::Steps(steps))
+    Ok(Plan::Steps { steps, alike })
 }
 
-/// Every path decided against `last_sync` (spec 4.3), stopping at the first conflict.
+/// Every path decided against `base` (spec 4.3), stopping at the first conflict.
 async fn decided<'cloud>(
     store: &Store<'_>,
     verified: &mut Verified,
     local: &BTreeMap<String, LocalFile>,
     cloud: &'cloud Cloud,
-    last_sync: Option<i64>,
+    base: &Base,
     started: i64,
 ) -> Result<Plan<'cloud>> {
     // An emptied or recreated folder (a reset prefix, a move) is not the user deleting every save.
-    let last_sync = last_sync.filter(|_| !local.is_empty());
-    let is_local_changed = |file: &LocalFile| last_sync.is_none_or(|synced| file.modified > synced);
-    let is_cloud_changed = |remote: &Remote| match (last_sync, remote.modified) {
-        (Some(synced), Some(modified)) => modified.as_second() > synced,
-        (None, _) | (_, None) => true,
-    };
+    let base = if local.is_empty() { &Base::Unknown } else { base };
+    let is_known = matches!(base, Base::Synced(_));
     let paths: BTreeSet<&String> = local.keys().chain(cloud.files.keys()).collect();
     let mut steps = Vec::new();
+    let mut alike = Alike::new();
     for relative in paths {
         let step = match (local.get(relative), cloud.files.get(relative)) {
-            (Some(file), None) if is_local_changed(file) => Step::Upload {
+            (Some(file), None) if base.is_local_changed(relative, file) => Step::Upload {
                 relative: relative.clone(),
                 name: upload_name(cloud, relative, None)?,
             },
@@ -744,23 +876,33 @@ async fn decided<'cloud>(
                 );
                 continue;
             }
-            (Some(_), None) => Step::DeleteLocal {
+            (Some(_), None) if is_known => Step::DeleteLocal {
                 relative: relative.clone(),
             },
-            (None, Some(remote)) if is_cloud_changed(remote) => Step::Download {
+            (Some(_), None) => Step::Upload {
                 relative: relative.clone(),
-                remote,
+                name: upload_name(cloud, relative, None)?,
             },
-            (None, Some(remote)) => Step::DeleteCloud {
+            (None, Some(remote)) if is_known && !base.is_cloud_changed(relative, remote) => Step::DeleteCloud {
                 relative: relative.clone(),
                 name: &remote.name,
             },
+            (None, Some(remote)) => Step::Download {
+                relative: relative.clone(),
+                remote,
+            },
             (Some(file), Some(remote)) => {
                 if is_same_by_hash(file, remote).await? {
+                    alike.extend(Agreed::with(remote, file.modified).map(|agreed| (relative.clone(), agreed)));
                     continue;
                 }
-                match (is_local_changed(file), is_cloud_changed(remote)) {
-                    (true, false) => Step::Upload {
+                match (
+                    base.is_local_changed(relative, file),
+                    base.is_cloud_changed(relative, remote),
+                ) {
+                    // By the instant alone a newer cloud save can read as unchanged, and this would
+                    // overwrite it.
+                    (true, false) if is_known => Step::Upload {
                         relative: relative.clone(),
                         name: remote.name.clone(),
                     },
@@ -768,7 +910,7 @@ async fn decided<'cloud>(
                         relative: relative.clone(),
                         remote,
                     },
-                    (true, true) | (false, false) => {
+                    (true, true | false) | (false, false) => {
                         let Some(modified) = equal_content(verified, file, remote, download(store, remote)).await?
                         else {
                             return Ok(Plan::Conflict {
@@ -779,6 +921,7 @@ async fn decided<'cloud>(
                         // reading as changed next time.
                         Step::Touch {
                             relative: relative.clone(),
+                            remote,
                             modified: system_time(modified.map_or(started, Timestamp::as_second)),
                         }
                     }
@@ -788,7 +931,7 @@ async fn decided<'cloud>(
         };
         steps.push(step);
     }
-    Ok(Plan::Steps(steps))
+    Ok(Plan::Steps { steps, alike })
 }
 
 /// The bucket name a local file goes up as: the name its cloud entry or tombstone already has,
@@ -930,8 +1073,9 @@ struct Moved {
     is_local_changed: bool,
 }
 
-/// Carries out `steps` in order, stopping at the first that fails.
-async fn run(store: &Store<'_>, root: &Path, steps: Vec<Step<'_>>) -> Result<Moved> {
+/// Carries out `steps` in order, stopping at the first that fails, and adds each save they leave alike
+/// on both sides to `alike`.
+async fn run(store: &Store<'_>, root: &Path, steps: Vec<Step<'_>>, alike: &mut Alike) -> Result<Moved> {
     let &Store {
         http,
         bucket,
@@ -941,7 +1085,8 @@ async fn run(store: &Store<'_>, root: &Path, steps: Vec<Step<'_>>) -> Result<Mov
     for step in steps {
         match step {
             Step::Upload { relative, name } => {
-                upload(store, &local_path(root, &relative), &name).await?;
+                let uploaded = upload(store, &local_path(root, &relative), &name).await?;
+                alike.insert(relative, uploaded);
                 moved.uploaded = moved.uploaded.saturating_add(1);
                 moved.is_cloud_changed = true;
             }
@@ -949,12 +1094,13 @@ async fn run(store: &Store<'_>, root: &Path, steps: Vec<Step<'_>>) -> Result<Mov
                 let (body, recorded) = download(store, remote).await?;
                 let modified = recorded.map_or_else(SystemTime::now, |time| system_time(time.as_second()));
                 let path = written_path(local_path(root, &relative));
-                blocking(move || write_atomically(&path, &body, modified))
+                let written = blocking(move || write_atomically(&path, &body, modified))
                     .await
                     .inspect_err(|err| {
                         tracing::error!(product_id, relative, error = %format_args!("{err:#}"), "downloading cloud save failed, aborting sync");
                     })
                     .with_context(|| format!("writing the downloaded save {relative}"))?;
+                alike.extend(Agreed::with(remote, unix_seconds(written)).map(|agreed| (relative, agreed)));
                 moved.downloaded = moved.downloaded.saturating_add(1);
                 moved.is_local_changed = true;
             }
@@ -982,18 +1128,24 @@ async fn run(store: &Store<'_>, root: &Path, steps: Vec<Step<'_>>) -> Result<Mov
                 })?;
                 moved.is_cloud_changed = true;
             }
-            Step::Touch { relative, modified } => {
+            Step::Touch {
+                relative,
+                remote,
+                modified,
+            } => {
                 let path = local_path(root, &relative);
-                blocking(move || {
+                let written = blocking(move || {
                     let file = OpenOptions::new().write(true).open(&path)?;
                     file.set_modified(modified)?;
-                    file.sync_all()
+                    file.sync_all()?;
+                    file.metadata()?.modified()
                 })
                 .await
                 .inspect_err(|err| {
                     tracing::error!(product_id, relative, error = %format_args!("{err:#}"), "downloading cloud save failed, aborting sync");
                 })
                 .with_context(|| format!("setting the time of the save {relative}"))?;
+                alike.extend(Agreed::with(remote, unix_seconds(written)).map(|agreed| (relative, agreed)));
             }
         }
     }
@@ -1009,7 +1161,7 @@ fn written_path(path: PathBuf) -> PathBuf {
     }
 }
 
-async fn upload(store: &Store<'_>, path: &Path, name: &str) -> Result<()> {
+async fn upload(store: &Store<'_>, path: &Path, name: &str) -> Result<Agreed> {
     let &Store {
         http,
         bucket,
@@ -1025,17 +1177,25 @@ async fn upload(store: &Store<'_>, path: &Path, name: &str) -> Result<()> {
         tracing::error!(product_id, name, error = %format_args!("{err:#}"), "reading save file to upload failed, aborting sync");
     })
     .with_context(|| format!("reading the save file {}", path.display()))?;
-    let modified = Timestamp::from_second(unix_seconds(mtime))
+    let agreed = Agreed {
+        modified: unix_seconds(mtime),
+        cloud_hash: format!("{:x}", md5::compute(&gzipped)),
+        listed: None,
+    };
+    let modified = Timestamp::from_second(agreed.modified)
         .ok()
         .with_context(|| format!("the save file {} has a time out of range", path.display()))?;
-    http.cloud_upload(bucket, name, gzipped, modified).await.map_err(|err| {
-        if is_refusal(&err) {
-            tracing::error!(product_id, name, error = %err, "gog rejected cloud save upload, aborting sync");
-        } else {
-            tracing::error!(product_id, name, error = %err, "uploading cloud save failed, aborting sync");
-        }
-        session::failed(&format!("GOG cloud save upload of {name} failed"), err)
-    })
+    http.cloud_upload(bucket, name, gzipped, modified)
+        .await
+        .map_err(|err| {
+            if is_refusal(&err) {
+                tracing::error!(product_id, name, error = %err, "gog rejected cloud save upload, aborting sync");
+            } else {
+                tracing::error!(product_id, name, error = %err, "uploading cloud save failed, aborting sync");
+            }
+            session::failed(&format!("GOG cloud save upload of {name} failed"), err)
+        })?;
+    Ok(agreed)
 }
 
 /// A failed commit undoes nothing already stored, so it only warns.
@@ -1063,8 +1223,8 @@ where
 
 /// Replaces `target` with `body` through a fsynced sibling renamed over it, its time set before the
 /// rename, so that the file never exists half written or with the wrong time; a failure leaves the
-/// old file as it was.
-fn write_atomically(target: &Path, body: &[u8], modified: SystemTime) -> io::Result<()> {
+/// old file as it was. Returns the time as the file system kept it, which may be coarser.
+fn write_atomically(target: &Path, body: &[u8], modified: SystemTime) -> io::Result<SystemTime> {
     let (Some(dir), Some(file_name)) = (target.parent(), target.file_name()) else {
         return Err(io::Error::new(io::ErrorKind::InvalidInput, "save path has no folder"));
     };
@@ -1083,16 +1243,21 @@ fn write_atomically(target: &Path, body: &[u8], modified: SystemTime) -> io::Res
         .and_then(|mut file| {
             file.write_all(body)?;
             file.set_modified(modified)?;
-            file.sync_all()
-        });
-    if let Err(err) = written.and_then(|()| fs::rename(&partial, target)) {
-        drop(fs::remove_file(&partial));
-        return Err(err);
-    }
+            file.sync_all()?;
+            file.metadata()?.modified()
+        })
+        .and_then(|kept| fs::rename(&partial, target).map(|()| kept));
+    let kept = match written {
+        Ok(kept) => kept,
+        Err(err) => {
+            drop(fs::remove_file(&partial));
+            return Err(err);
+        }
+    };
     // Windows opens no folder as a file to sync; NTFS journals the rename itself.
     #[cfg(unix)]
     File::open(dir)?.sync_all()?;
-    Ok(())
+    Ok(kept)
 }
 
 #[cfg(test)]
@@ -1113,7 +1278,7 @@ mod tests {
                 "slot.sav".to_owned(),
                 Remote {
                     name: "__default/slot.sav".to_owned(),
-                    hash: None,
+                    hash: Some("slot.sav".to_owned()),
                     modified: Timestamp::from_second(50).ok(),
                 },
             )]),
@@ -1126,11 +1291,11 @@ mod tests {
             &mut Verified::default(),
             &BTreeMap::new(),
             &cloud,
-            Some(100),
+            &synced(&[("slot.sav", 50, 50)]),
             200,
         )
         .await?;
-        assert!(matches!(plan, Plan::Steps(steps) if matches!(steps.as_slice(), [Step::Download { .. }])));
+        assert!(matches!(plan, Plan::Steps { steps, .. } if matches!(steps.as_slice(), [Step::Download { .. }])));
         Ok(())
     }
 
@@ -1259,6 +1424,25 @@ mod tests {
         }
     }
 
+    /// Each save with its local time and the time the cloud listed it at.
+    fn alike(files: &[(&str, i64, i64)]) -> Alike {
+        files
+            .iter()
+            .map(|&(relative, modified, listed)| {
+                let agreed = Agreed {
+                    modified,
+                    cloud_hash: relative.to_owned(),
+                    listed: Timestamp::from_second(listed).ok(),
+                };
+                (relative.to_owned(), agreed)
+            })
+            .collect()
+    }
+
+    fn synced(files: &[(&str, i64, i64)]) -> Base {
+        Base::Synced(alike(files))
+    }
+
     fn cloud_of(files: &[(&str, Option<i64>)]) -> Cloud {
         Cloud {
             files: files
@@ -1266,7 +1450,7 @@ mod tests {
                 .map(|&(relative, modified)| {
                     let remote = Remote {
                         name: format!("saves/{relative}"),
-                        hash: None,
+                        hash: Some(relative.to_owned()),
                         modified: modified.and_then(|second| Timestamp::from_second(second).ok()),
                     };
                     (relative.to_owned(), remote)
@@ -1295,7 +1479,8 @@ mod tests {
         Ok(())
     }
 
-    async fn steps(local: &[(&str, i64)], cloud: &Cloud, last_sync: Option<i64>) -> Result<Vec<String>> {
+    /// The steps for local files holding their own name, whose gzip no cloud hash of these tests is of.
+    async fn steps(local: &[(&str, i64)], cloud: &Cloud, base: &Base) -> Result<Vec<String>> {
         let http = Sessionless::new()?;
         let bucket = Bucket::new("1", "2", Secret::from("token".to_owned()))?;
         let store = Store {
@@ -1303,17 +1488,17 @@ mod tests {
             bucket: &bucket,
             product_id: "3",
         };
-        let local: BTreeMap<String, LocalFile> = local
-            .iter()
-            .map(|&(relative, modified)| {
-                let file = LocalFile {
-                    path: PathBuf::from(relative),
-                    modified,
-                };
-                (relative.to_owned(), file)
-            })
-            .collect();
-        let Plan::Steps(steps) = decided(&store, &mut Verified::default(), &local, cloud, last_sync, 200).await? else {
+        let dir = std::env::temp_dir().join(format!("decanter-steps-{}", uuid::Uuid::new_v4().simple()));
+        fs::create_dir_all(&dir)?;
+        let mut files = BTreeMap::new();
+        for &(relative, modified) in local {
+            let path = dir.join(relative);
+            fs::write(&path, relative)?;
+            files.insert(relative.to_owned(), LocalFile { path, modified });
+        }
+        let plan = decided(&store, &mut Verified::default(), &files, cloud, base, 200).await;
+        fs::remove_dir_all(&dir)?;
+        let Plan::Steps { steps, .. } = plan? else {
             anyhow::bail!("conflict");
         };
         Ok(steps
@@ -1335,16 +1520,23 @@ mod tests {
             ("cloud-new", Some(150)),
             ("cloud-untimed", None),
             ("local-changed", Some(50)),
-            ("local-deleted", Some(100)),
+            ("local-deleted", Some(50)),
         ]);
         let local = [
             ("cloud-changed", 50),
-            ("cloud-deleted", 100),
+            ("cloud-deleted", 50),
             ("local-changed", 101),
             ("local-new", 150),
         ];
+        let base = synced(&[
+            ("cloud-changed", 50, 50),
+            ("cloud-deleted", 50, 50),
+            ("cloud-untimed", 50, 50),
+            ("local-changed", 50, 50),
+            ("local-deleted", 50, 50),
+        ]);
         assert_eq!(
-            steps(&local, &cloud, Some(100)).await?,
+            steps(&local, &cloud, &base).await?,
             [
                 "download cloud-changed",
                 "delete local cloud-deleted",
@@ -1359,15 +1551,65 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn nothing_is_deleted_without_a_last_sync_or_a_bucket() -> Result<()> {
+    async fn nothing_is_deleted_without_what_the_last_sync_left_or_a_bucket() -> Result<()> {
         let mut cloud = cloud_of(&[("cloud-only", Some(50))]);
-        assert_eq!(
-            steps(&[("local-only", 50)], &cloud, None).await?,
-            ["download cloud-only", "upload local-only"]
-        );
+        for base in [Base::Unknown, Base::Instant(100)] {
+            assert_eq!(
+                steps(&[("local-only", 50)], &cloud, &base).await?,
+                ["download cloud-only", "upload local-only"]
+            );
+        }
         cloud.files.clear();
         cloud.is_missing = true;
-        assert!(steps(&[("local-only", 50)], &cloud, Some(100)).await?.is_empty());
+        let base = synced(&[("local-only", 50, 50)]);
+        assert!(steps(&[("local-only", 50)], &cloud, &base).await?.is_empty());
+        Ok(())
+    }
+
+    /// The server took the last sync at 100, and this device's clock, 1000 seconds ahead, recorded 1100.
+    #[tokio::test]
+    async fn a_clock_off_from_the_servers_loses_no_save() -> Result<()> {
+        const RECORDED: i64 = 1100;
+        let base = std::env::temp_dir().join(format!("decanter-clock-{}", std::process::id()));
+        fs::create_dir_all(&base)?;
+        let (root, db) = (base.join("saves"), Db::open(base.join("decanter.db"))?);
+        let read = |root: &Path| Base::read(&db, "1", "3", root, RECORDED);
+        let unrecorded = read(&root)?;
+        keep(
+            &db,
+            "1",
+            "3",
+            &root,
+            alike(&[("deleted-here", 1050, 50), ("played-on", 1050, 50)]),
+        )?;
+        let (recorded, elsewhere) = (read(&root)?, read(&base.join("other"))?);
+        fs::remove_dir_all(&base)?;
+
+        // Another device saved at 150; the clock here was then put right and the game saved at 500.
+        let cloud = cloud_of(&[("deleted-here", Some(50)), ("other-device", Some(150))]);
+        let local = [("new-here", 500)];
+        assert_eq!(
+            steps(&local, &cloud, &recorded).await?,
+            ["delete cloud deleted-here", "upload new-here", "download other-device"]
+        );
+        for unknown in [unrecorded, elsewhere] {
+            assert_eq!(
+                steps(&local, &cloud, &unknown).await?,
+                ["download deleted-here", "upload new-here", "download other-device"]
+            );
+        }
+        // Played on both devices: a conflict, not an upload over the other one's.
+        let played = LocalFile {
+            path: PathBuf::new(),
+            modified: 1200,
+        };
+        let both = cloud_of(&[("played-on", Some(150))]);
+        assert!(recorded.is_local_changed("played-on", &played));
+        assert!(
+            both.files
+                .get("played-on")
+                .is_some_and(|remote| recorded.is_cloud_changed("played-on", remote))
+        );
         Ok(())
     }
 }

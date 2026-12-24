@@ -21,6 +21,7 @@ mod playtime;
 mod settings;
 mod steam_compat;
 mod steam_shortcuts;
+mod synced_saves;
 mod user_stats;
 
 use std::path::{Path, PathBuf};
@@ -35,6 +36,7 @@ pub use self::{
     playtime::Playtime,
     settings::UpdateMode,
     steam_compat::{SteamAutomatic, SteamMark},
+    synced_saves::{SyncedSave, SyncedSaves},
     user_stats::{StatDefinition, StatKind, StatValue, UserStat},
 };
 
@@ -265,6 +267,25 @@ CREATE TABLE IF NOT EXISTS compared_saves (
     PRIMARY KEY (account_id, storefront, product_id, name)
 );
 
+CREATE TABLE IF NOT EXISTS save_syncs (
+    account_id      TEXT NOT NULL,
+    storefront      INTEGER NOT NULL,
+    product_id      TEXT NOT NULL,
+    folder          TEXT NOT NULL,
+    PRIMARY KEY (account_id, storefront, product_id)
+);
+
+CREATE TABLE IF NOT EXISTS synced_saves (
+    account_id      TEXT NOT NULL,
+    storefront      INTEGER NOT NULL,
+    product_id      TEXT NOT NULL,
+    path            TEXT NOT NULL,
+    local_modified  INTEGER NOT NULL,
+    cloud_hash      TEXT NOT NULL,
+    cloud_modified  TEXT,
+    PRIMARY KEY (account_id, storefront, product_id, path)
+);
+
 DROP TABLE IF EXISTS ps_scan_dirs;
 DROP TABLE IF EXISTS game_links;
 ";
@@ -272,7 +293,7 @@ DROP TABLE IF EXISTS game_links;
 /// Stamped in `PRAGMA user_version` once [`Db::open`] has migrated a file, so the next open of
 /// the same file skips the migration. Bump it whenever `SCHEMA` or a migration below changes,
 /// otherwise existing databases never run the new step.
-const SCHEMA_VERSION: i64 = 17;
+const SCHEMA_VERSION: i64 = 18;
 
 pub struct Db {
     pub(crate) conn: Connection,
@@ -506,6 +527,8 @@ mod tests {
                  ALTER TABLE games_cache DROP COLUMN store_slug;
                  ALTER TABLE hidden DROP COLUMN origin;
                  DROP TABLE compared_saves;
+                 DROP TABLE save_syncs;
+                 DROP TABLE synced_saves;
                  PRAGMA user_version = 1;",
             )?;
             let start = Barrier::new(OPENERS);
@@ -526,6 +549,8 @@ mod tests {
             assert!(has_column(&migrated.conn, "games_cache", "store_slug")?);
             assert!(has_column(&migrated.conn, "hidden", "origin")?);
             assert!(table_exists(&migrated.conn, "compared_saves")?);
+            assert!(table_exists(&migrated.conn, "save_syncs")?);
+            assert!(table_exists(&migrated.conn, "synced_saves")?);
         }
         std::fs::remove_dir_all(&base)?;
         assert_eq!(failures, Vec::<String>::new());

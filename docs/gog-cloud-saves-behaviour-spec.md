@@ -230,9 +230,12 @@ undo the sync.
 
 ## 4. Decanter's sync design
 
-This section is decanter's own design, stated as behaviour. It uses one piece of persistent state per game, the
-`last_sync` instant in Unix seconds that decanter's own bookkeeping already records (`game.cloud_save_last_sync`),
-and no per-file memory that a decision depends on. What 4.4 already compared is kept only to save a download.
+This section is decanter's own design, stated as behaviour. A decision depends on the *base*: what the last sync left
+alike on both sides, kept in the library's database (`save_syncs`, the folder synced; `synced_saves`, per path the
+local file's time and the cloud object's hash and listed time). No decision compares a clock with another: the
+listing's times are GOG's and a file's are this device's, and a clock off by an hour would read a newer save as
+unchanged. The `last_sync` instant decanter records per game (`game.cloud_save_last_sync`) is shown to the user and
+says whether there is a base at all. What 4.4 already compared is kept only to save a download.
 
 ### 4.1 Inputs
 
@@ -241,15 +244,21 @@ and no per-file memory that a decision depends on. What 4.4 already compared is 
   partial download of this very sync) are ignored, and so are files that are not regular files.
 - The cloud listing (2.1) with tombstones (2.5) removed. Entries whose names are unsafe (2.6) are dropped with a
   warning and counted, never fatal.
-- `last_sync`, absent for a game never synced, and an optional forced direction.
+- `last_sync`, absent for a game never synced, the base, and an optional forced direction. The base does not count
+  when `last_sync` is absent, when it is of another folder than the local root, or when the local root holds no file:
+  what is missing there was not deleted by the user.
 
 ### 4.2 Definitions
 
 For a path present in a side:
 
-- *local changed* = local mtime is later than `last_sync` (whole seconds), or `last_sync` is absent;
-- *cloud changed* = the listing's `last_modified` is later than `last_sync`, or is unparseable, or `last_sync` is
-  absent.
+- *local changed* = the local mtime (whole seconds) is not the base's, or the base lacks the path;
+- *cloud changed* = the listing's `hash` or `last_modified` is not the base's, or the base lacks the path. The time of
+  an object this device uploaded is unknown until the next listing, and only its hash is compared until then.
+
+A game last synced by a decanter that kept no base has only `last_sync`: once, both are told by it as they were then
+(later than `last_sync` is changed), but nothing is deleted, and *only local changed* counts as a conflict instead of
+an upload over a cloud save that may be newer.
 
 ### 4.3 Per-path decision
 
@@ -262,7 +271,7 @@ Compute the union of paths of both sides, in a stable order.
 | present | present, same content (4.4) | nothing |
 | present | present, different | only local changed: **upload**; only cloud changed: **download**; both changed: **conflict**; neither changed: **conflict** (the sides disagree without either having moved since the last sync, so the record cannot say which is right) |
 
-- A lone deletion needs `last_sync`: without it nothing is ever deleted, only uploaded and downloaded.
+- A lone deletion needs the path in the base: without it nothing is ever deleted, only uploaded and downloaded.
 - A path that exists on both sides and is unchanged on both and equal is not listed anywhere.
 
 ### 4.4 "Same content"
@@ -297,10 +306,12 @@ Never decide anything else from a hash alone.
   downloads and local deletions happened, *none* if nothing moved, and when both directions occurred (distinct
   files changed on each side) both are performed and the action reported is upload. Counts of uploaded and
   downloaded files are in the outcome.
-- `last_sync` of the outcome is the instant the sync began (read before scanning and listing), in Unix seconds,
-  so a file the user saves during the sync is still seen as changed next time.
+- `last_sync` of the outcome is the instant the sync began (read before scanning and listing), in Unix seconds.
+- The base is replaced by the paths the sync leaves alike: those found equal, uploaded (with the time of the file read
+  for it, so one the game saves during the sync still reads as changed next time) and downloaded. A path only one side
+  has afterwards, as a forced direction leaves, is not in it.
 - The first failure aborts the sync (no retry loop, no skipping). Files already moved stay moved; the outcome is
-  an error and `last_sync` is not recorded.
+  an error and neither `last_sync` nor the base is recorded.
 - After a sync with at least one upload or cloud deletion, send the commit (2.7).
 
 ### 4.6 Order of work
@@ -354,8 +365,8 @@ section 2.1); the rewriter confirms by reading `user_stats.rs`.
   token exchange, the client secret and refresh token in the query). A JSON decode error of a token answer
   reports only a position, never a fragment of the body (the `has_secrets` mode of `Call` in `api/client/http.rs`).
   Object names may be logged as data; bodies never.
-- **Lone-deletion detection** when only one side changed since `last_sync` (4.3); no deletion without a
-  `last_sync`; a deletion failure aborts the sync.
+- **Lone-deletion detection** when only one side changed since the last sync (4.3); no deletion without a
+  base; a deletion failure aborts the sync.
 - **Bookkeeping.** `SyncOutcome` as in 5.1; `last_sync` is the instant the sync started; nothing is recorded for a
   conflict or an error.
 - **Abort on first failure**, with a distinct, specific log line per failing step (token, listing, read, upload,

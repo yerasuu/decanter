@@ -36,7 +36,7 @@ pub use catalog::{Game, GameSystem, InstallState, Storefront, UnknownStorefront}
 pub use collections::Collection;
 pub use db::{
     CachedAchievement, CachedGame, ComparedSave, Db, Error, HookDiagnostic, Playtime, Result, StatDefinition, StatKind,
-    StatValue, SteamAutomatic, SteamMark, StoredLaunchOptions, UpdateMode, UserStat,
+    StatValue, SteamAutomatic, SteamMark, StoredLaunchOptions, SyncedSave, SyncedSaves, UpdateMode, UserStat,
 };
 pub use disk::disk_usage;
 pub use fingerprint::install_fingerprint;
