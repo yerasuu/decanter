@@ -32,3 +32,22 @@ pub fn sanitize_relative_path(path: &str) -> Option<PathBuf> {
     }
     Some(sanitized)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_relative_path_keeps_only_its_names() {
+        assert_eq!(sanitize_relative_path("a/b"), Some(PathBuf::from("a/b")));
+        assert_eq!(sanitize_relative_path("./a/./b/"), Some(PathBuf::from("a/b")));
+        assert_eq!(sanitize_relative_path("a//b"), Some(PathBuf::from("a/b")));
+    }
+
+    #[test]
+    fn a_path_that_climbs_is_absolute_or_names_nothing_is_refused() {
+        for bad in ["", ".", "./.", "..", "../a", "a/..", "a/../../b", "/", "/etc/passwd"] {
+            assert_eq!(sanitize_relative_path(bad), None, "{bad:?}");
+        }
+    }
+}

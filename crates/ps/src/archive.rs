@@ -327,3 +327,111 @@ fn check_extracted(staging: &Path, dir: &Path, files: &BTreeMap<String, u64>) ->
         Err(Error::Layout(format!("{found} of the {} files it lists", files.len())))
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const LIMITS: Limits = Limits {
+        entries: 4,
+        unpacked_bytes: 100,
+        file_bytes: 60,
+    };
+
+    /// `entries` as `tar -t` and `tar -tv` list them: each name, its kind and its size.
+    fn listing(entries: &[(&str, char, u64)], top: Top<'_>) -> Result<Listing, Error> {
+        let names: String = entries.iter().map(|(name, ..)| format!("{name}\n")).collect();
+        let kinds: String = entries
+            .iter()
+            .map(|(name, kind, size)| format!("{kind}rw-r--r--  0 0      0  {size} Jan  1 00:00 {name}\n"))
+            .collect();
+        check_listing(&names, &kinds, top, Names::Plain, LIMITS)
+    }
+
+    #[test]
+    fn one_folder_of_plain_files_is_listed() -> Result<(), Error> {
+        let (folder, files) = listing(&[("top/", 'd', 0), ("top/a/b", '-', 60)], Top::AnyFolder)?;
+        assert_eq!(folder.as_deref(), Some("top"));
+        assert_eq!(files, BTreeMap::from([("a/b".to_owned(), 60)]));
+        let (folder, files) = listing(&[("ninja.exe", '-', 1)], Top::Flat)?;
+        assert_eq!(folder, None);
+        assert_eq!(files.len(), 1);
+        Ok(())
+    }
+
+    #[test]
+    fn a_hostile_listing_is_refused() {
+        let cases: [&[(&str, char, u64)]; 14] = [
+            &[],
+            &[("top/link", 'l', 0)],
+            &[("top/pipe", 'p', 0)],
+            &[("top/a/", '-', 1)],
+            &[("../a", '-', 1)],
+            &[("/etc/passwd", '-', 1)],
+            &[("top/../a", '-', 1)],
+            &[("top/a\\..\\b", '-', 1)],
+            &[("top/a", '-', 1), ("other/b", '-', 1)],
+            &[("top/a", '-', 1), ("top/A", '-', 1)],
+            &[("loose", '-', 1)],
+            &[("top/a", '-', 61)],
+            &[("top/a", '-', 60), ("top/b", '-', 41)],
+            &[
+                ("top/1", '-', 1),
+                ("top/2", '-', 1),
+                ("top/3", '-', 1),
+                ("top/4", '-', 1),
+                ("top/5", '-', 1),
+            ],
+        ];
+        for case in cases {
+            assert!(listing(case, Top::AnyFolder).is_err(), "{case:?}");
+        }
+        assert!(listing(&[("other/a", '-', 1)], Top::Folder("top")).is_err());
+        assert!(listing(&[("d/", 'd', 0)], Top::Flat).is_err());
+    }
+
+    #[test]
+    fn listings_that_disagree_or_hide_a_size_are_refused() {
+        let check = |names, kinds| check_listing(names, kinds, Top::Flat, Names::Plain, LIMITS);
+        assert!(check("a\nb\n", "-rw 0 0 0 1\n").is_err());
+        assert!(check("a\n", "-rw 0 0 0 many\n").is_err());
+        assert!(check("a\n", "-rw\n").is_err());
+        assert!(check("a\n", "\n").is_err());
+    }
+
+    #[test]
+    fn a_component_means_the_same_to_tar_and_windows() {
+        for good in ["a", "libc++.so", "COM10", "console", ".hidden"] {
+            assert!(valid_component(good, Names::Plain), "{good:?}");
+        }
+        let long = "a".repeat(MAX_NAME_BYTES + 1);
+        for bad in [
+            "",
+            ".",
+            "..",
+            "a.",
+            "a/b",
+            "a\\b",
+            "C:",
+            "a:stream",
+            "a b",
+            "a@b",
+            "ñ",
+            "a\n",
+            "NUL",
+            "nul.txt",
+            "Com1",
+            "LPT9.log",
+            "aux.tar.gz",
+            &long,
+        ] {
+            assert!(!valid_component(bad, Names::Plain), "{bad:?}");
+        }
+        for good in ["Unix Makefiles.html", "sr@latin"] {
+            assert!(valid_component(good, Names::Toolchain), "{good:?}");
+        }
+        for bad in [" a", "a ", "con .txt", "a:b"] {
+            assert!(!valid_component(bad, Names::Toolchain), "{bad:?}");
+        }
+    }
+}

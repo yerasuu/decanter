@@ -376,4 +376,48 @@ mod tests {
     fn endless_nesting_is_refused_rather_than_overflowing() {
         assert!(from_str(&"a{".repeat(100_000)).is_err());
     }
+
+    #[test]
+    fn hostile_strings_survive_a_round_trip() -> Result<(), Error> {
+        let mut inner = Value::block();
+        for text in [
+            "",
+            "\"",
+            "\\",
+            "a\\\"b",
+            "C:\\Games\\",
+            "}",
+            "{",
+            "\" }",
+            "// not a comment",
+            "line\nbreak\r\ttab",
+            "ñ \u{1f3ae}",
+            "[$WIN32]",
+        ] {
+            inner.insert(text, text);
+        }
+        let mut root = Value::block();
+        root.insert("\"}\\", inner);
+        root.insert("empty", Value::block());
+        assert_eq!(from_str(&to_string("a\"b\\", &root))?, ("a\"b\\".to_owned(), root));
+        Ok(())
+    }
+
+    #[test]
+    fn unfinished_or_unbalanced_input_is_refused() {
+        for bad in [
+            "",
+            "  // nothing",
+            "a",
+            "a {",
+            "a { b }",
+            "a { b c",
+            "}",
+            "{",
+            "a }",
+            "a { { } }",
+        ] {
+            assert!(from_str(bad).is_err(), "{bad:?}");
+        }
+    }
 }

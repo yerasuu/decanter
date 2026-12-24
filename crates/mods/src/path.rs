@@ -163,3 +163,39 @@ pub(crate) fn id_component(text: &str) -> Result<&str> {
     }
     Ok(text)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_mod_path_can_only_land_inside_its_folder() {
+        let longest = "a/".repeat(MAX_COMPONENTS - 1) + "a";
+        for good in ["Data/a.esp", "..a/b..", ".hidden", "é/ñ", &longest] {
+            assert!(ModPath::parse(good).is_ok_and(|path| path.as_str() == good), "{good:?}");
+        }
+        let too_deep = "a/".repeat(MAX_COMPONENTS) + "a";
+        let too_long = "a".repeat(MAX_PATH_BYTES + 1);
+        for bad in [
+            "",
+            ".",
+            "..",
+            "/a",
+            "a/",
+            "a//b",
+            "a/./b",
+            "a/../b",
+            "a\\b",
+            "..\\..\\a",
+            "C:",
+            "a/c:x",
+            "a\0b",
+            "a\nb",
+            "a\u{7f}b",
+            &too_deep,
+            &too_long,
+        ] {
+            assert!(ModPath::parse(bad).is_err(), "{bad:?}");
+        }
+    }
+}

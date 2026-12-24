@@ -228,4 +228,31 @@ mod tests {
         assert!(matches!(fetched, Ok(Err(Error::TooLarge { .. }))));
         Ok(())
     }
+
+    #[test]
+    fn a_checksum_line_answers_only_for_its_own_asset() {
+        let sum = "0123456789abcdef".repeat(4);
+        for name in ["a.tar", "*a.tar", "./a.tar", "*./a.tar"] {
+            assert_eq!(
+                checksum_of(&format!("{sum}  {name}\n"), "a.tar"),
+                Some(sum.clone()),
+                "{name:?}"
+            );
+        }
+        let short = sum.get(1..).unwrap_or_default();
+        for line in [
+            String::new(),
+            sum.clone(),
+            format!("{sum}  b.tar"),
+            format!("{sum}  ../a.tar"),
+            format!("{sum}  dir/a.tar"),
+            format!("{sum}  a.tar extra"),
+            format!("{short}  a.tar"),
+            format!("{sum}0  a.tar"),
+            format!("{}  a.tar", sum.to_uppercase()),
+            format!("{}  a.tar", "g".repeat(64)),
+        ] {
+            assert_eq!(checksum_of(&line, "a.tar"), None, "{line:?}");
+        }
+    }
 }

@@ -112,3 +112,40 @@ impl ManifestPath {
 pub fn ancestors(folded: &str) -> impl Iterator<Item = &str> {
     folded.match_indices('/').filter_map(|(end, _)| folded.get(..end))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn both_separators_become_slashes() {
+        assert_eq!(
+            ManifestPath::parse("a\\b/c").map(|path| path.as_str().to_owned()),
+            Ok("a/b/c".to_owned())
+        );
+    }
+
+    #[test]
+    fn every_way_out_of_the_install_is_refused() {
+        let long = "a/".repeat(MAX_PATH_LEN / 2) + "a";
+        let wide = "a".repeat(MAX_COMPONENT_LEN + 1);
+        for (raw, fault) in [
+            ("", PathFault::Empty),
+            (long.as_str(), PathFault::TooLong),
+            (wide.as_str(), PathFault::ComponentTooLong),
+            ("a\0b", PathFault::ControlCharacter),
+            ("a\nb", PathFault::ControlCharacter),
+            ("C:\\x", PathFault::Colon),
+            ("file:stream", PathFault::Colon),
+            ("/etc/passwd", PathFault::Absolute),
+            ("\\\\server\\share", PathFault::Absolute),
+            ("a//b", PathFault::EmptyComponent),
+            ("a\\", PathFault::EmptyComponent),
+            ("..\\..\\.bashrc", PathFault::DotComponent),
+            ("a/../b", PathFault::DotComponent),
+            ("./a", PathFault::DotComponent),
+        ] {
+            assert_eq!(ManifestPath::parse(raw), Err(fault), "{raw:?}");
+        }
+    }
+}

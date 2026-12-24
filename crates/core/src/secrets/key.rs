@@ -264,3 +264,62 @@ impl SecretKey {
         Ok(())
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_key_comes_back_from_its_entry_name() -> Result<(), StoreError> {
+        for key in [
+            SecretKey::gog_session("46899977096215655")?,
+            SecretKey::amazon_session("amzn1.account.A-b_c")?,
+            SecretKey::epic_session("0123456789abcdef0123456789abcdef")?,
+            SecretKey::shadnet("Player_1-a", ShadnetSecret::Password)?,
+            SecretKey::shadnet("Player_1-a", ShadnetSecret::Token)?,
+            SecretKey::STEAMGRIDDB,
+            SecretKey::MODIO,
+            SecretKey::NEXUS,
+        ] {
+            assert_eq!(SecretKey::from_entry(&key.entry()).as_ref(), Some(&key), "{key:?}");
+            if let Some(legacy) = key.legacy_entry() {
+                assert_eq!(SecretKey::from_entry(&legacy), Some(key));
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn ids_that_would_split_or_forge_an_entry_name_are_refused() {
+        for bad in ["", "a/b", "../a", "a\\b", "a b", "a\0", "a\n", "ñ"] {
+            assert!(SecretKey::gog_session(bad).is_err(), "{bad:?}");
+            assert!(SecretKey::amazon_session(bad).is_err(), "{bad:?}");
+            assert!(SecretKey::epic_session(bad).is_err(), "{bad:?}");
+            assert!(SecretKey::shadnet(bad, ShadnetSecret::Token).is_err(), "{bad:?}");
+        }
+        assert!(SecretKey::gog_session(&"1".repeat(ACCOUNT_ID_MAX_LEN + 1)).is_err());
+        assert!(SecretKey::amazon_session(&"a".repeat(AMAZON_ID_MAX_LEN + 1)).is_err());
+        assert!(SecretKey::epic_session(&"a".repeat(EPIC_ID_MAX_LEN + 1)).is_err());
+        assert!(SecretKey::shadnet("ab", ShadnetSecret::Token).is_err());
+    }
+
+    #[test]
+    fn a_name_nothing_writes_stands_for_no_key() {
+        let gog = Storefront::Gog.as_str_name();
+        let forged = [
+            String::new(),
+            "/".to_owned(),
+            "steamgriddb".to_owned(),
+            "modio/api_key/more".to_owned(),
+            "shadnet/../password".to_owned(),
+            "shadnet/player/other".to_owned(),
+            format!("/{gog}"),
+            format!("letters/{gog}"),
+            format!("1/2/{gog}"),
+            "1/STOREFRONT_UNKNOWN".to_owned(),
+        ];
+        for name in forged {
+            assert_eq!(SecretKey::from_entry(&name), None, "{name:?}");
+        }
+    }
+}

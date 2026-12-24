@@ -350,3 +350,193 @@ fn attach_patches(files: &mut [File], patches: Vec<RawPatch>) -> Result<(), Stri
     }
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    use serde_json::{Value, json};
+
+    const TAG: &str = "v1.2.3";
+
+    fn digest(fill: char) -> String {
+        fill.to_string().repeat(64)
+    }
+
+    fn file(path: &str, fill: char) -> Value {
+        let sha256 = digest(fill);
+        json!({
+            "path": path,
+            "mode": "755",
+            "size": 10,
+            "sha256": sha256,
+            "object": format!("obj-{sha256}.zst"),
+            "object_size": 20,
+        })
+    }
+
+    fn patch(path: &str, from: char, to: char) -> Value {
+        let (from, to) = (digest(from), digest(to));
+        let asset = format!(
+            "patch-{}-{}.zst",
+            from.get(..16).unwrap_or_default(),
+            to.get(..16).unwrap_or_default()
+        );
+        json!({"path": path, "from_sha256": from, "to_sha256": to, "asset": asset, "size": 5})
+    }
+
+    fn release() -> Value {
+        json!({
+            "version": FORMAT,
+            "tag": TAG,
+            "arch": std::env::consts::ARCH,
+            "files": [file(LAUNCHER, 'a'), file("usr/bin/decanter", 'b')],
+            "links": [{"path": "usr/decanter", "target": "bin/decanter"}],
+            "patches": [patch("usr/bin/decanter", 'c', 'b')],
+        })
+    }
+
+    fn check(manifest: Value) -> Result<Manifest, String> {
+        validate(serde_json::from_value(manifest).map_err(|err| err.to_string())?, TAG)
+    }
+
+    fn changed(pointer: &str, value: Value) -> Result<Value, String> {
+        let mut manifest = release();
+        *manifest.pointer_mut(pointer).ok_or(pointer)? = value;
+        Ok(manifest)
+    }
+
+    #[test]
+    fn a_well_formed_manifest_is_accepted() -> Result<(), String> {
+        let manifest = check(release())?;
+        assert_eq!(manifest.files.len(), 2);
+        assert_eq!(manifest.links.len(), 1);
+        assert_eq!(manifest.files.iter().map(|file| file.patches.len()).sum::<usize>(), 1);
+        Ok(())
+    }
+
+    #[test]
+    fn every_hostile_field_refuses_the_whole_manifest() -> Result<(), String> {
+        let cases = [
+            ("/version", json!(FORMAT + 1)),
+            ("/tag", json!("v0.0.1")),
+            ("/arch", json!("sparc")),
+            ("/files/1/path", json!("../../.bashrc")),
+            ("/files/1/path", json!("/etc/passwd")),
+            ("/files/1/path", json!(LAUNCHER)),
+            ("/files/1/mode", json!("4755")),
+            ("/files/1/size", json!(MAX_FILE + 1)),
+            ("/files/1/size", json!(u64::MAX)),
+            ("/files/1/sha256", json!(digest('B'))),
+            ("/files/1/object", json!("../obj.zst")),
+            ("/files/1/object_size", json!(0)),
+            ("/files/1/object_size", json!(u64::MAX)),
+            ("/links/0/target", json!("../../outside")),
+            ("/links/0/target", json!("/etc")),
+            ("/links/0/path", json!("usr/bin")),
+            ("/patches/0/path", json!("usr/bin/other")),
+            ("/patches/0/from_sha256", json!("zz")),
+            ("/patches/0/from_sha256", json!(digest('b'))),
+            ("/patches/0/to_sha256", json!(digest('d'))),
+            ("/patches/0/asset", json!("../patch.zst")),
+            ("/patches/0/size", json!(0)),
+            ("/patches/0/size", json!(MAX_FILE + 1)),
+            ("/files/0/mode", json!("644")),
+            ("/files/0/path", json!("NotTheLauncher")),
+        ];
+        for (pointer, value) in cases {
+            assert!(check(changed(pointer, value.clone())?).is_err(), "{pointer} = {value}");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn too_many_entries_or_too_large_a_tree_are_refused() -> Result<(), String> {
+        let links = vec![json!({"path": "l", "target": "AppRun"}); MAX_ENTRIES];
+        assert!(check(changed("/links", json!(links))?).is_err_and(|err| err.contains("entries")));
+        let files: Vec<Value> = (0..5)
+            .map(|index| {
+                let mut entry = file(&format!("big{index}"), 'e');
+                if let Some(size) = entry.get_mut("size") {
+                    *size = json!(MAX_FILE);
+                }
+                entry
+            })
+            .collect();
+        assert!(check(changed("/files", json!(files))?).is_err_and(|err| err.contains("in all")));
+        Ok(())
+    }
+
+    #[test]
+    fn tree_paths_are_plain_and_relative() {
+        for good in [LAUNCHER, "usr/lib/libstdc++.so.6", ".DirIcon", "a/b@1=2,~"] {
+            assert!(TreePath::parse(good).is_ok(), "{good:?}");
+        }
+        let long_name = "a".repeat(MAX_NAME + 1);
+        let long_path = "a/".repeat(MAX_PATH / 2) + "a";
+        for bad in [
+            "", ".", "..", "/a", "a/", "a//b", "a/../b", "a/./b", "a\\b", "C:", "a b", "a\nb", "a\0b", "ñ", &long_name,
+            &long_path,
+        ] {
+            assert!(TreePath::parse(bad).is_err(), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn link_targets_stay_inside_the_tree() {
+        assert!(stays_inside("a", 0));
+        assert!(stays_inside("../a", 1));
+        assert!(stays_inside("../../a/b", 2));
+        let long = "a/".repeat(MAX_PATH / 2) + "a";
+        for (target, depth) in [
+            ("", 1),
+            ("..", 1),
+            ("../..", 2),
+            ("../a", 0),
+            ("../../a", 1),
+            ("a/../b", 3),
+            ("/a", 3),
+            ("a/", 3),
+            ("./a", 3),
+            ("..\\a", 3),
+            (long.as_str(), 3),
+        ] {
+            assert!(!stays_inside(target, depth), "{target:?} at {depth}");
+        }
+    }
+
+    #[test]
+    fn only_plain_owner_readable_modes_parse() {
+        assert_eq!(parse_mode("644"), Some(0o644));
+        assert_eq!(parse_mode("0755"), Some(0o755));
+        for bad in [
+            "", "4755", "2755", "1755", "775", "757", "044", "000", "00644", "8", "rwx", "-644", " 644",
+        ] {
+            assert_eq!(parse_mode(bad), None, "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn a_path_is_listed_once_and_never_also_a_folder() -> Result<(), String> {
+        let link = |path: &str| {
+            Ok::<_, String>(Link {
+                path: TreePath::parse(path)?,
+                target: String::from("x"),
+            })
+        };
+        check_layout(&[], &[link("a/b")?, link("a/c")?, link("ab")?])?;
+        for paths in [["a", "a"], ["a", "a/b"], ["a/b/c", "a/b"]] {
+            let links = [link(paths[0])?, link(paths[1])?];
+            assert!(check_layout(&[], &links).is_err(), "{paths:?}");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_refused_patch_leaves_an_error() -> Result<(), String> {
+        let mut files = check(release())?.files;
+        let raw: RawPatch = serde_json::from_value(patch("missing", 'c', 'b')).map_err(|err| err.to_string())?;
+        assert!(attach_patches(&mut files, vec![raw]).is_err());
+        Ok(())
+    }
+}

@@ -1194,4 +1194,14 @@ mod tests {
         assert_ne!(new, old);
         Ok(())
     }
+
+    #[test]
+    fn a_safe_component_is_one_name_that_cannot_climb() {
+        for good in ["123", "amzn1.adg.product.a", "..a", "a b"] {
+            assert_eq!(safe_component(good), Some(good));
+        }
+        for bad in ["", ".", "..", "/", "a/b", "../a", "a\\b", "..\\a", "a\0b"] {
+            assert_eq!(safe_component(bad), None, "{bad:?}");
+        }
+    }
 }

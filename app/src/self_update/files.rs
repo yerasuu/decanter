@@ -668,4 +668,68 @@ mod tests {
         }
         Ok(())
     }
+
+    fn decoded(packed: &[u8], prefix: Option<&[u8]>, size: usize) -> Result<Vec<u8>, InstallError> {
+        let out = std::env::temp_dir().join(format!("decanter-decode-{}", uuid::Uuid::new_v4().simple()));
+        let size = u64::try_from(size).unwrap_or(u64::MAX);
+        let digest = decode(packed, prefix, size, &out);
+        let written = std::fs::read(&out);
+        drop(std::fs::remove_file(&out));
+        let digest = digest?;
+        let written = written.map_err(|err| write_error(&out, &err))?;
+        check(&out, digest, Sha256Digest::new(Sha256::digest(&written).into()))?;
+        Ok(written)
+    }
+
+    #[test]
+    fn only_a_single_frame_of_the_listed_size_decodes() -> Result<(), InstallError> {
+        let packed = zstd::encode_all(CONTENT, 1).map_err(|err| write_error(Path::new("packed"), &err))?;
+        assert_eq!(decoded(&packed, None, CONTENT.len())?, CONTENT);
+
+        let truncated = packed.get(..packed.len() - 1).unwrap_or_default();
+        let followed = [packed.as_slice(), b"x"].concat();
+        let doubled = [packed.as_slice(), packed.as_slice()].concat();
+        // A frame header asking for a 4 GiB window.
+        let huge_window = [0x28, 0xB5, 0x2F, 0xFD, 0x00, 0xB0, 0x01, 0x00, 0x00];
+        for (name, bytes, size) in [
+            ("longer than listed", packed.as_slice(), CONTENT.len() - 1),
+            ("shorter than listed", packed.as_slice(), CONTENT.len() + 1),
+            ("truncated", truncated, CONTENT.len()),
+            ("empty", &[], CONTENT.len()),
+            ("not zstd", CONTENT, CONTENT.len()),
+            ("data after the frame", followed.as_slice(), CONTENT.len()),
+            ("a second frame", doubled.as_slice(), CONTENT.len() * 2),
+            ("window too large", &huge_window, 0),
+        ] {
+            assert!(decoded(bytes, None, size).is_err(), "{name}");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_patch_rebuilds_the_file_only_against_its_own_base() -> Result<(), InstallError> {
+        let zstd_error = |err: io::Error| write_error(Path::new("patch"), &err);
+        let old: Vec<u8> = (0..=u8::MAX).cycle().take(4096).collect();
+        let new = [old.as_slice(), b"new"].concat();
+        let mut encoder = zstd::Encoder::with_ref_prefix(Vec::new(), 1, &old).map_err(zstd_error)?;
+        encoder.write_all(&new).map_err(zstd_error)?;
+        let packed = encoder.finish().map_err(zstd_error)?;
+
+        assert_eq!(decoded(&packed, Some(&old), new.len())?, new);
+        assert!(!decoded(&packed, None, new.len()).is_ok_and(|built| built == new));
+        Ok(())
+    }
+
+    #[test]
+    fn an_existing_file_is_never_written_over() -> Result<(), InstallError> {
+        let out = std::env::temp_dir().join(format!("decanter-decode-kept-{}", std::process::id()));
+        std::fs::write(&out, b"kept").map_err(|err| write_error(&out, &err))?;
+        let packed = zstd::encode_all(CONTENT, 1).map_err(|err| write_error(&out, &err))?;
+        let result = decode(&packed, None, u64::try_from(CONTENT.len()).unwrap_or_default(), &out);
+        let kept = std::fs::read(&out).map_err(|err| write_error(&out, &err))?;
+        std::fs::remove_file(&out).map_err(|err| write_error(&out, &err))?;
+        assert!(result.is_err());
+        assert_eq!(kept, b"kept");
+        Ok(())
+    }
 }

@@ -158,3 +158,50 @@ fn library() -> Option<PathBuf> {
         decanter_core::bootstrap::Location::Legacy(_) | decanter_core::bootstrap::Location::Unconfigured => None,
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn what_would_expand_or_end_a_quoted_word_is_not_plain() {
+        for good in ["", "a b", "/home/x/Games (1)/it's; & | < > * ?", "ñ"] {
+            assert!(is_plain(good), "{good:?}");
+        }
+        for bad in [
+            "\"",
+            "a\"; rm -rf ~; \"",
+            "$HOME",
+            "$(id)",
+            "`id`",
+            "a\nb",
+            "a\rb",
+            "a\0b",
+            "a\tb",
+        ] {
+            assert!(!is_plain(bad), "{bad:?}");
+        }
+        assert_eq!(is_plain("a\\b"), cfg!(windows));
+    }
+
+    #[test]
+    fn only_ids_and_plain_paths_go_unquoted() {
+        assert_eq!(steam_arg("--library=/a/b_c.d:e+f,g"), "--library=/a/b_c.d:e+f,g");
+        for arg in [
+            "",
+            "a b",
+            "a;b",
+            "a&b",
+            "a|b",
+            "a*",
+            "~",
+            "#",
+            "(x)",
+            "'",
+            "%command%",
+            "ñ",
+        ] {
+            assert_eq!(steam_arg(arg), format!("\"{arg}\""), "{arg:?}");
+        }
+    }
+}

@@ -839,3 +839,85 @@ mod os {
         fs::set_permissions(path, permissions)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn raw(name: &str, is_dir: bool, size: u64, packed: Option<u64>) -> RawEntry {
+        RawEntry {
+            name: name.to_owned(),
+            is_dir,
+            size,
+            packed,
+        }
+    }
+
+    fn file(name: &str) -> RawEntry {
+        raw(name, false, 1, None)
+    }
+
+    #[test]
+    fn entry_names_take_either_separator_and_never_leave_the_mod() -> Result<()> {
+        assert_eq!(entry_path("Data\\a.esp")?.as_str(), "Data/a.esp");
+        assert_eq!(entry_path("Data/")?.as_str(), "Data");
+        for bad in [
+            "",
+            "/",
+            "/etc/passwd",
+            "\\Windows",
+            "\\\\server\\share",
+            "..",
+            "../a",
+            "a\\..\\..\\b",
+            "C:\\x",
+            "a//b",
+            "a//",
+            "a\0",
+        ] {
+            assert!(entry_path(bad).is_err(), "{bad:?}");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn folders_are_left_out_and_files_sorted() -> Result<()> {
+        let entries = check_entries(vec![file("b"), raw("a/", true, 0, None), file("a/c")])?;
+        let paths: Vec<&str> = entries.iter().map(|entry| entry.path.as_str()).collect();
+        assert_eq!(paths, ["a/c", "b"]);
+        Ok(())
+    }
+
+    #[test]
+    fn one_bad_entry_refuses_the_archive() {
+        for bad in [
+            vec![file("ok"), file("../escape")],
+            vec![file("ok"), raw("../", true, 0, None)],
+            vec![file("Data/a"), file("data/A")],
+            vec![file("a"), file("a")],
+            vec![raw("bomb", false, RATIO_FLOOR * 2, Some(1))],
+            vec![raw("big", false, MAX_MOD_BYTES + 1, None)],
+            vec![raw("half", false, u64::MAX, None), raw("other", false, u64::MAX, None)],
+            vec![raw("only/", true, 0, None)],
+            Vec::new(),
+        ] {
+            let names: Vec<String> = bad.iter().map(|entry| entry.name.clone()).collect();
+            assert!(check_entries(bad).is_err(), "{names:?}");
+        }
+    }
+
+    #[test]
+    fn the_entry_cap_counts_folders_too() {
+        let folders = (0..=MAX_ENTRIES).map(|_| raw("d/", true, 0, None)).collect();
+        assert!(matches!(check_entries(folders), Err(Error::TooManyEntries)));
+    }
+
+    #[test]
+    fn only_a_large_entry_past_the_ratio_is_a_bomb() {
+        assert!(check_ratio("zeros", RATIO_FLOOR, 0).is_ok());
+        assert!(check_ratio("edge", MAX_RATIO * RATIO_FLOOR, RATIO_FLOOR).is_ok());
+        assert!(check_ratio("over", MAX_RATIO * RATIO_FLOOR + 1, RATIO_FLOOR).is_err());
+        assert!(check_ratio("empty", RATIO_FLOOR + 1, 0).is_err());
+        assert!(check_ratio("huge", u64::MAX, u64::MAX).is_ok());
+    }
+}

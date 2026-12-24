@@ -1092,4 +1092,163 @@ mod tests {
         assert_eq!(unfollowed?.held.len(), 3);
         Ok(())
     }
+
+    #[test]
+    fn only_paths_that_stay_below_their_folder_are_safe() {
+        for good in ["slot.sav", "a/b/c", "..a", "a..", "ab:c", "save 1"] {
+            assert!(is_safe_relative(good), "{good:?}");
+        }
+        for bad in [
+            "",
+            ".",
+            "..",
+            "/",
+            "/etc/passwd",
+            "a/",
+            "a//b",
+            "./a",
+            "a/./b",
+            "../a",
+            "a/../../b",
+            "a\\b",
+            "..\\a",
+            "a\0b",
+            "C:",
+            "c:/x",
+            "a/D:evil",
+        ] {
+            assert!(!is_safe_relative(bad), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn a_bucket_name_splits_only_when_both_parts_are_safe() {
+        assert_eq!(split_name("slot.sav"), Some((None, "slot.sav")));
+        assert_eq!(split_name("saves/a/slot.sav"), Some((Some("saves"), "a/slot.sav")));
+        for bad in [
+            "",
+            "/slot.sav",
+            "saves/",
+            "../slot.sav",
+            "saves/../../slot.sav",
+            "C:/slot.sav",
+            "saves//etc/passwd",
+            "saves\\slot.sav",
+            "saves/slot.sav.decanter-partial",
+        ] {
+            assert_eq!(split_name(bad), None, "{bad:?}");
+        }
+    }
+
+    fn cloud_of(files: &[(&str, Option<i64>)]) -> Cloud {
+        Cloud {
+            files: files
+                .iter()
+                .map(|&(relative, modified)| {
+                    let remote = Remote {
+                        name: format!("saves/{relative}"),
+                        hash: None,
+                        modified: modified.and_then(|second| Timestamp::from_second(second).ok()),
+                    };
+                    (relative.to_owned(), remote)
+                })
+                .collect(),
+            tombstoned: BTreeMap::new(),
+            locations: BTreeSet::from(["saves".to_owned()]),
+            is_missing: false,
+        }
+    }
+
+    #[test]
+    fn a_new_save_goes_up_under_the_name_the_bucket_already_uses() -> Result<()> {
+        let mut cloud = cloud_of(&[("listed", None)]);
+        cloud.tombstoned.insert("gone".to_owned(), "old/gone".to_owned());
+        assert_eq!(
+            upload_name(&cloud, "listed", cloud.files.get("listed"))?,
+            "saves/listed"
+        );
+        assert_eq!(upload_name(&cloud, "gone", None)?, "old/gone");
+        assert_eq!(upload_name(&cloud, "new", None)?, "saves/new");
+        cloud.locations.clear();
+        assert_eq!(upload_name(&cloud, "new", None)?, "__default/new");
+        cloud.locations = BTreeSet::from(["one".to_owned(), "two".to_owned()]);
+        assert!(upload_name(&cloud, "new", None).is_err());
+        Ok(())
+    }
+
+    async fn steps(local: &[(&str, i64)], cloud: &Cloud, last_sync: Option<i64>) -> Result<Vec<String>> {
+        let http = Sessionless::new()?;
+        let bucket = Bucket::new("1", "2", Secret::from("token".to_owned()))?;
+        let store = Store {
+            http: &http,
+            bucket: &bucket,
+            product_id: "3",
+        };
+        let local: BTreeMap<String, LocalFile> = local
+            .iter()
+            .map(|&(relative, modified)| {
+                let file = LocalFile {
+                    path: PathBuf::from(relative),
+                    modified,
+                };
+                (relative.to_owned(), file)
+            })
+            .collect();
+        let Plan::Steps(steps) = decided(&store, &local, cloud, last_sync, 200).await? else {
+            anyhow::bail!("conflict");
+        };
+        Ok(steps
+            .iter()
+            .map(|step| match step {
+                Step::Upload { relative, .. } => format!("upload {relative}"),
+                Step::Download { relative, .. } => format!("download {relative}"),
+                Step::DeleteLocal { relative } => format!("delete local {relative}"),
+                Step::DeleteCloud { relative, .. } => format!("delete cloud {relative}"),
+                Step::Touch { relative, .. } => format!("touch {relative}"),
+            })
+            .collect())
+    }
+
+    #[tokio::test]
+    async fn each_path_goes_the_way_that_changed_since_the_last_sync() -> Result<()> {
+        let cloud = cloud_of(&[
+            ("cloud-changed", Some(150)),
+            ("cloud-new", Some(150)),
+            ("cloud-untimed", None),
+            ("local-changed", Some(50)),
+            ("local-deleted", Some(100)),
+        ]);
+        let local = [
+            ("cloud-changed", 50),
+            ("cloud-deleted", 100),
+            ("local-changed", 101),
+            ("local-new", 150),
+        ];
+        assert_eq!(
+            steps(&local, &cloud, Some(100)).await?,
+            [
+                "download cloud-changed",
+                "delete local cloud-deleted",
+                "download cloud-new",
+                "download cloud-untimed",
+                "upload local-changed",
+                "delete cloud local-deleted",
+                "upload local-new",
+            ]
+        );
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn nothing_is_deleted_without_a_last_sync_or_a_bucket() -> Result<()> {
+        let mut cloud = cloud_of(&[("cloud-only", Some(50))]);
+        assert_eq!(
+            steps(&[("local-only", 50)], &cloud, None).await?,
+            ["download cloud-only", "upload local-only"]
+        );
+        cloud.files.clear();
+        cloud.is_missing = true;
+        assert!(steps(&[("local-only", 50)], &cloud, Some(100)).await?.is_empty());
+        Ok(())
+    }
 }
