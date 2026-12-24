@@ -116,6 +116,7 @@ library.detail.uninstall.confirm_uninstall: 삭제 확인
 library.detail.uninstall.remove: 제거
 library.detail.uninstall.confirm_remove: 제거 확인
 library.detail.uninstall.paused_download: '일시 중지된 다운로드(%{title}, %{size})도 함께 삭제됩니다'
+library.detail.uninstall.running: '게임이 실행 중입니다. 제거하기 전에 종료하세요.'
 library.detail.install.button: 설치
 library.detail.install.unavailable: GOG에서 이 에디션의 다운로드를 제공하지 않습니다
 library.detail.install.failed: '설치 실패: %{error}'
@@ -160,8 +161,10 @@ library.menu.install_many: "게임 %{count}개 설치"
 library.menu.uninstall_many: "게임 %{count}개 제거"
 library.menu.uninstall_many_confirm: "제거"
 library.menu.uninstall_many_close: "닫기"
-library.menu.uninstall_many_note: "각 게임을 따로 제거하는 것과 같습니다. 게임 파일과 일시 중지된 다운로드가 삭제됩니다. 저장 데이터, 클라우드 데이터, 모드는 건드리지 않습니다."
+library.menu.uninstall_many_note: '각 게임을 따로 제거하는 것과 같습니다. 게임 파일과 일시 중지된 다운로드가 삭제되며, GOG 게임은 Wine 프리픽스와 그 안에만 있는 저장 데이터도 삭제됩니다. 클라우드 데이터와 모드는 건드리지 않습니다.'
 library.menu.uninstall_many_failed: "게임 %{count}개를 제거하지 못했습니다:"
+library.menu.uninstall_many_downloading: '다운로드 중입니다. 먼저 다운로드를 취소하거나 끝날 때까지 기다리세요.'
+library.menu.uninstall_many_moving: '다른 라이브러리 폴더로 이동하는 중입니다.'
 library.menu.steam_add_many: "게임 %{count}개를 Steam에 추가"
 library.menu.steam_remove_many: "게임 %{count}개를 Steam에서 제거"
 library.menu.play: 플레이

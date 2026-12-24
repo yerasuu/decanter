@@ -466,7 +466,7 @@ impl Render for DetailView {
 
 /// Every DLC of `product_id`, as `(product id, title)`. All of them ride
 /// along with the game, the way Steam installs them.
-fn dlcs_of<'games>(
+pub(super) fn dlcs_of<'games>(
     games: &'games [LibraryEntry],
     product_id: &'games str,
 ) -> impl Iterator<Item = (String, String)> + 'games {

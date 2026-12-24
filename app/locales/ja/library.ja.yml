@@ -116,6 +116,7 @@ library.detail.uninstall.confirm_uninstall: "アンインストールを確定"
 library.detail.uninstall.remove: "削除"
 library.detail.uninstall.confirm_remove: "削除を確定"
 library.detail.uninstall.paused_download: "一時停止中の %{title} のダウンロード(%{size})も削除されます"
+library.detail.uninstall.running: 'ゲームの実行中です。アンインストールする前にゲームを終了してください。'
 library.detail.install.button: "インストール"
 library.detail.install.unavailable: "GOG はこのエディションのダウンロードを提供していません"
 library.detail.install.failed: "インストールに失敗しました: %{error}"
@@ -160,8 +161,10 @@ library.menu.install_many: "%{count} 本のゲームをインストール"
 library.menu.uninstall_many: "%{count} 本のゲームをアンインストール"
 library.menu.uninstall_many_confirm: "アンインストール"
 library.menu.uninstall_many_close: "閉じる"
-library.menu.uninstall_many_note: "各ゲームを個別にアンインストールするのと同じです。ゲームのファイルと一時停止中のダウンロードが削除されます。セーブデータ、クラウドデータ、Mod には触れません。"
+library.menu.uninstall_many_note: '各ゲームを個別にアンインストールするのと同じです。ゲームのファイルと一時停止中のダウンロードが削除され、GOG のゲームでは Wine プレフィックスも、そこにしかないセーブデータごと削除されます。クラウドデータと Mod には触れません。'
 library.menu.uninstall_many_failed: "%{count} 本のゲームをアンインストールできませんでした:"
+library.menu.uninstall_many_downloading: 'ダウンロード中です。先にダウンロードをキャンセルするか、完了するまでお待ちください。'
+library.menu.uninstall_many_moving: '別のライブラリフォルダーへ移動中です。'
 library.menu.steam_add_many: "%{count} 本のゲームを Steam に追加"
 library.menu.steam_remove_many: "%{count} 本のゲームを Steam から削除"
 library.menu.play: "プレイ"

@@ -680,6 +680,9 @@ async fn install_dlcs(
 /// say) and of its DLC, which the confirmation the user answered named each
 /// with its size (#1316). Then its play tree for the account goes and, when `mods` says so, its
 /// mods; the game's mods folder is found before its record goes.
+///
+/// Refused while the game runs, whichever decanter process started it: its prefix goes first, with
+/// the saves in it.
 pub async fn uninstall(
     account_id: String,
     product_id: String,
@@ -687,6 +690,8 @@ pub async fn uninstall(
     state: AppState,
     cx: &mut AsyncApp,
 ) -> Result<(), Text> {
+    // Held to the end, so that the game can't be started while its files go.
+    let _claim = claim_stopped(&account_id, &product_id).await?;
     let game_mods = crate::core::installed_game(&account_id, &product_id)
         .as_ref()
         .and_then(crate::mods::for_game);
@@ -695,6 +700,21 @@ pub async fn uninstall(
         .await
         .inspect_err(|err| tracing::error!(account_id, error = %err, "mods not removed with the game"))
         .map_err(Text::verbatim)
+}
+
+/// The session of a game nothing runs, or why it can't be uninstalled now.
+async fn claim_stopped(account_id: &str, product_id: &str) -> Result<Option<crate::running::Claim>, Text> {
+    let (account, product) = (account_id.to_owned(), product_id.to_owned());
+    let claimed = tokio::task::spawn_blocking(move || {
+        let claim = crate::running::claim(crate::running::Game::pc(&account, &product)).ok()?;
+        (!crate::launch::is_running(&account, &product)).then_some(claim)
+    })
+    .await
+    .map_err(Text::verbatim)?;
+    claimed.ok_or_else(|| {
+        tracing::info!(account_id, product_id, "not uninstalled, the game is running");
+        Text::new("library.detail.uninstall.running")
+    })
 }
 
 async fn uninstall_store(

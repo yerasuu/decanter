@@ -116,6 +116,7 @@ library.detail.uninstall.confirm_uninstall: Confirmar desinstalação
 library.detail.uninstall.remove: Remover
 library.detail.uninstall.confirm_remove: Confirmar remoção
 library.detail.uninstall.paused_download: 'O download pausado de %{title} (%{size}) também será excluído'
+library.detail.uninstall.running: 'O jogo está em execução: feche-o antes de desinstalá-lo.'
 library.detail.install.button: INSTALAR
 library.detail.install.unavailable: A GOG não oferece download desta edição
 library.detail.install.failed: 'A instalação falhou: %{error}'
@@ -160,8 +161,10 @@ library.menu.install_many: Instalar %{count} jogos
 library.menu.uninstall_many: "Desinstalar %{count} jogos"
 library.menu.uninstall_many_confirm: "Desinstalar"
 library.menu.uninstall_many_close: "Fechar"
-library.menu.uninstall_many_note: "Igual a desinstalar cada um separadamente: os arquivos dos jogos e seus downloads pausados são excluídos. Saves, dados na nuvem e mods não são tocados."
+library.menu.uninstall_many_note: 'Igual a desinstalar cada um separadamente: os arquivos dos jogos e seus downloads pausados são excluídos, e também o prefixo Wine dos jogos da GOG, com os saves que só estão nele. Dados na nuvem e mods não são tocados.'
 library.menu.uninstall_many_failed: "Não foi possível desinstalar %{count} jogos:"
+library.menu.uninstall_many_downloading: 'Está sendo baixado: cancele o download ou espere que termine.'
+library.menu.uninstall_many_moving: 'Está sendo movido para outra pasta da biblioteca.'
 library.menu.steam_add_many: "Adicionar %{count} jogos à Steam"
 library.menu.steam_remove_many: "Remover %{count} jogos da Steam"
 library.menu.play: Jogar

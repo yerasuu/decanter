@@ -279,11 +279,13 @@ impl LibraryView {
         cx.observe(&state.session, |_, _, cx| cx.notify()).detach();
         let model = cx.new(LibraryModel::new);
         cx.observe(&model, |_, _, cx| cx.notify()).detach();
-        // The game menu's Play/Stop reads what is running when it is drawn; watched only while a popup
-        // is open so that a download's progress doesn't redraw the whole library.
+        // The game menu's Play/Stop reads what is running when it is drawn, and the question before
+        // uninstalling a selection its paused downloads; watched only while one of them is open so
+        // that a download's progress doesn't redraw the whole library.
         let popup_model = model.clone();
         cx.observe(&state.background, move |_, _, cx| {
-            if popup_model.read(cx).popup.is_some() {
+            let model = popup_model.read(cx);
+            if model.popup.is_some() || model.uninstall.is_some() {
                 cx.notify();
             }
         })

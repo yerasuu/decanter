@@ -40,7 +40,7 @@ impl DetailView {
             cx,
         ))
         .children(
-            (!is_moving)
+            (!is_moving && !bar_state.running)
                 .then(|| self.uninstall_action(game, &bar_state.dlcs, cx))
                 .into_iter()
                 .flatten(),

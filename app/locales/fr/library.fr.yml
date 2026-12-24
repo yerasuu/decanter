@@ -116,6 +116,7 @@ library.detail.uninstall.confirm_uninstall: Confirmer la désinstallation
 library.detail.uninstall.remove: Retirer
 library.detail.uninstall.confirm_remove: Confirmer le retrait
 library.detail.uninstall.paused_download: Le téléchargement en pause de %{title} (%{size}) sera aussi supprimé
+library.detail.uninstall.running: 'Le jeu est en cours d’exécution : fermez-le avant de le désinstaller.'
 library.detail.install.button: INSTALLER
 library.detail.install.unavailable: GOG ne propose aucun téléchargement pour cette édition
 library.detail.install.failed: 'Échec de l’installation : %{error}'
@@ -160,8 +161,10 @@ library.menu.install_many: Installer %{count} jeux
 library.menu.uninstall_many: "Désinstaller %{count} jeux"
 library.menu.uninstall_many_confirm: "Désinstaller"
 library.menu.uninstall_many_close: "Fermer"
-library.menu.uninstall_many_note: "Comme désinstaller chaque jeu séparément : les fichiers des jeux et leurs téléchargements en pause sont supprimés. Les sauvegardes, les données cloud et les mods ne sont pas touchés."
+library.menu.uninstall_many_note: 'Comme désinstaller chaque jeu séparément : les fichiers des jeux et leurs téléchargements en pause sont supprimés, ainsi que le préfixe Wine des jeux GOG, avec les sauvegardes qui ne se trouvent que là. Les données cloud et les mods ne sont pas touchés.'
 library.menu.uninstall_many_failed: "%{count} jeux n'ont pas pu être désinstallés :"
+library.menu.uninstall_many_downloading: 'Il est en cours de téléchargement : annulez le téléchargement ou attendez qu’il se termine.'
+library.menu.uninstall_many_moving: 'Il est en cours de déplacement vers un autre dossier de la bibliothèque.'
 library.menu.steam_add_many: "Ajouter %{count} jeux à Steam"
 library.menu.steam_remove_many: "Retirer %{count} jeux de Steam"
 library.menu.play: Jouer

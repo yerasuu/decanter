@@ -9,12 +9,13 @@ use gpui::{AnyElement, App, Context, Entity, Window, div, prelude::*, px};
 use rust_i18n::t;
 
 use super::actions::bump_organisation;
+use super::detail::dlcs_of;
 use super::install::{self, InstallRequest};
 use super::install_dialog::{dialog_frame, dialog_header};
 use super::{LibraryModel, LibraryView};
 use crate::i18n::Text;
 use crate::mods::OnUninstall;
-use crate::state::{AppState, InstallStatus};
+use crate::state::{AppState, Background, InstallStatus, MoveKey};
 use crate::theme;
 use crate::widgets::{ButtonKind, button, menu};
 
@@ -90,6 +91,80 @@ pub struct Target {
     account_id: String,
     product_id: String,
     title: String,
+    /// Its DLC as `(id, title)`, whose paused downloads go with it.
+    dlcs: Vec<(String, String)>,
+    /// Uninstalling an Epic game deletes the DLC installed into its folder with it.
+    has_epic_dlc: bool,
+}
+
+/// Why a game can't be uninstalled now, as the key of the text that says so.
+fn blocker<'id>(
+    background: &Background,
+    is_moving: bool,
+    account_id: &str,
+    product_id: &'id str,
+    dlc_ids: impl IntoIterator<Item = &'id str>,
+) -> Option<&'static str> {
+    if background.running.contains(product_id) {
+        return Some("library.detail.uninstall.running");
+    }
+    if is_moving {
+        return Some("library.menu.uninstall_many_moving");
+    }
+    // Stopping a download is a cancel, which asks its own question.
+    let is_downloading = std::iter::once(product_id).chain(dlc_ids).any(|id| {
+        background
+            .status(account_id, id)
+            .is_some_and(|status| status.is_live() || matches!(status, InstallStatus::Elsewhere { .. }))
+    });
+    is_downloading.then_some("library.menu.uninstall_many_downloading")
+}
+
+fn blocker_now<'id>(
+    account_id: &str,
+    product_id: &'id str,
+    dlc_ids: impl IntoIterator<Item = &'id str>,
+    cx: &App,
+) -> Option<&'static str> {
+    let state = AppState::get(cx);
+    let key = MoveKey::Game {
+        account_id: account_id.to_owned(),
+        game_id: product_id.to_owned(),
+    };
+    let is_moving = state.moves.read(cx).live(&key).is_some();
+    blocker(state.background.read(cx), is_moving, account_id, product_id, dlc_ids)
+}
+
+fn uninstallable<'games>(
+    product_ids: &'games [String],
+    cx: &'games App,
+) -> impl Iterator<Item = &'games decanter_gog::LibraryEntry> + 'games {
+    let games = &AppState::get(cx).library.read(cx).games;
+    selected(product_ids, cx)
+        .filter(|entry| is_managed_store(entry.game.storefront) && is_installed(entry))
+        .filter(move |entry| {
+            let dlc_ids = games
+                .iter()
+                .filter(|dlc| dlc.parent_id.as_ref() == Some(&entry.game.id))
+                .map(|dlc| dlc.game.id.as_str());
+            blocker_now(&entry.game.account_id, &entry.game.id, dlc_ids, cx).is_none()
+        })
+}
+
+/// Reads the record of each Epic game, for its installed DLC.
+fn targets(product_ids: &[String], cx: &App) -> Vec<Target> {
+    let games = &AppState::get(cx).library.read(cx).games;
+    uninstallable(product_ids, cx)
+        .map(|entry| Target {
+            account_id: entry.game.account_id.clone(),
+            product_id: entry.game.id.clone(),
+            title: entry.game.title.clone(),
+            dlcs: dlcs_of(games, &entry.game.id).collect(),
+            has_epic_dlc: entry.game.storefront == Storefront::EpicGames
+                && crate::core::installed_game(&entry.game.account_id, &entry.game.id)
+                    .is_some_and(|installed| !installed.dlcs.is_empty()),
+        })
+        .collect()
 }
 
 enum Phase {
@@ -105,49 +180,63 @@ pub struct Uninstall {
     phase: Phase,
 }
 
-/// Desinstalar for the selected games that are installed. A game with a download running is left
-/// out: stopping it is a cancel, which asks its own question.
+/// Desinstalar for the selected games that are installed and that nothing holds ([`blocker`]). They
+/// are looked up again when it is pressed, since the menu may have been open for a while.
 pub fn uninstall_item(
     product_ids: &[String],
     close: &menu::Dismiss,
     model: &Entity<LibraryModel>,
     cx: &App,
 ) -> Option<AnyElement> {
-    let background = AppState::get(cx).background.read(cx);
-    let targets: Vec<Target> = selected(product_ids, cx)
-        .filter(|entry| is_managed_store(entry.game.storefront) && is_installed(entry))
-        .filter(|entry| {
-            !background
-                .status(&entry.game.account_id, &entry.game.id)
-                .is_some_and(InstallStatus::is_live)
-        })
-        .map(|entry| Target {
-            account_id: entry.game.account_id.clone(),
-            product_id: entry.game.id.clone(),
-            title: entry.game.title.clone(),
-        })
-        .collect();
-    if targets.is_empty() {
+    let count = uninstallable(product_ids, cx).count();
+    if count == 0 {
         return None;
     }
-    let label = t!("library.menu.uninstall_many", count = targets.len());
+    let label = t!("library.menu.uninstall_many", count = count);
     let (close, model) = (Rc::clone(close), model.clone());
+    let product_ids = product_ids.to_vec();
     Some(
         menu::item("menu-uninstall-many", false)
             .on_click(move |_, window, cx| {
-                let targets = targets.clone();
-                model.update(cx, |model, cx| {
-                    model.uninstall = Some(Uninstall {
-                        targets,
-                        phase: Phase::Asking,
+                let targets = targets(&product_ids, cx);
+                if !targets.is_empty() {
+                    model.update(cx, |model, cx| {
+                        model.uninstall = Some(Uninstall {
+                            targets,
+                            phase: Phase::Asking,
+                        });
+                        cx.notify();
                     });
-                    cx.notify();
-                });
+                }
                 close(window, cx);
             })
             .child(label)
             .into_any_element(),
     )
+}
+
+/// The game's title, and what goes with it, as the question for a single game names it.
+fn target_lines(target: &Target, background: &Background) -> gpui::Div {
+    let paused = std::iter::once((target.product_id.as_str(), target.title.as_str()))
+        .chain(target.dlcs.iter().map(|(id, title)| (id.as_str(), title.as_str())))
+        .filter_map(|(id, title)| {
+            let status = background.status(&target.account_id, id)?;
+            matches!(status, InstallStatus::Paused { .. }).then(|| {
+                theme::muted(t!(
+                    "library.detail.uninstall.paused_download",
+                    title = title,
+                    size = crate::format::bytes(status.bytes_downloaded())
+                ))
+            })
+        });
+    div()
+        .flex()
+        .flex_col()
+        .child(target.title.clone())
+        .children(paused)
+        .when(target.has_epic_dlc, |lines| {
+            lines.child(theme::muted(t!("epic.dlc.uninstall_with_game")))
+        })
 }
 
 /// The confirmation modal, with its progress and its failures once it has run.
@@ -156,6 +245,7 @@ pub fn uninstall_modal(
     window: &Window,
     cx: &mut Context<LibraryView>,
 ) -> Option<AnyElement> {
+    let background = AppState::get(cx).background.read(cx);
     let model_read = model.read(cx);
     let uninstall = model_read.uninstall.as_ref()?;
     let running = matches!(uninstall.phase, Phase::Running);
@@ -192,7 +282,7 @@ pub fn uninstall_modal(
             };
             let cancel = Rc::clone(&close);
             body = body
-                .children(uninstall.targets.iter().map(|target| div().child(target.title.clone())))
+                .children(uninstall.targets.iter().map(|target| target_lines(target, background)))
                 .child(theme::muted(t!("library.menu.uninstall_many_note")))
                 .child(
                     div()
@@ -272,6 +362,21 @@ fn run(model: &Entity<LibraryModel>, cx: &mut App) {
     cx.spawn(async move |cx| {
         let mut failures = Vec::new();
         for target in targets {
+            // Asked again for each: the question may have waited, and so did the games before it.
+            let blocker = cx.update(|cx| {
+                let dlc_ids = target.dlcs.iter().map(|(id, _)| id.as_str());
+                blocker_now(&target.account_id, &target.product_id, dlc_ids, cx)
+            });
+            if let Some(reason) = blocker {
+                tracing::info!(
+                    account_id = %target.account_id,
+                    product_id = %target.product_id,
+                    reason,
+                    "a selected game was not uninstalled"
+                );
+                failures.push((target.title, Text::new(reason)));
+                continue;
+            }
             let result = install::uninstall(
                 target.account_id.clone(),
                 target.product_id.clone(),
@@ -397,4 +502,58 @@ fn steam_item(
         })
         .child(label)
         .into_any_element()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::state::{Download, DownloadKey, DownloadKind};
+
+    fn downloading(product_id: &str, status: InstallStatus) -> Background {
+        let mut background = Background::default();
+        background.installing.insert(
+            DownloadKey::new("account", product_id),
+            Download {
+                title: String::new(),
+                kind: DownloadKind::Update,
+                run: 0,
+                status,
+                root: None,
+                reused: None,
+            },
+        );
+        background
+    }
+
+    #[test]
+    fn a_game_in_use_is_not_uninstalled() {
+        let blocked = |background: &Background, is_moving| blocker(background, is_moving, "account", "game", ["dlc"]);
+        let mut running = Background::default();
+        running.running.insert("game".to_owned());
+        assert_eq!(blocked(&running, false), Some("library.detail.uninstall.running"));
+        assert_eq!(
+            blocked(&Background::default(), true),
+            Some("library.menu.uninstall_many_moving")
+        );
+        for product_id in ["game", "dlc"] {
+            let queued = downloading(product_id, InstallStatus::Queued);
+            assert_eq!(blocked(&queued, false), Some("library.menu.uninstall_many_downloading"));
+        }
+        assert_eq!(blocked(&Background::default(), false), None);
+    }
+
+    #[test]
+    fn a_paused_download_goes_with_its_game() {
+        let paused = downloading(
+            "dlc",
+            InstallStatus::Paused {
+                reason: decanter_gog::PauseReason::User,
+                room: None,
+                bytes_done: 1,
+                total_bytes: None,
+                since: None,
+            },
+        );
+        assert_eq!(blocker(&paused, false, "account", "game", ["dlc"]), None);
+    }
 }
