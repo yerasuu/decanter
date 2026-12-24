@@ -232,7 +232,7 @@ undo the sync.
 
 This section is decanter's own design, stated as behaviour. It uses one piece of persistent state per game, the
 `last_sync` instant in Unix seconds that decanter's own bookkeeping already records (`game.cloud_save_last_sync`),
-and no per-file memory.
+and no per-file memory that a decision depends on. What 4.4 already compared is kept only to save a download.
 
 ### 4.1 Inputs
 
@@ -276,8 +276,9 @@ Decanter treats content as the same when any of these hold, in this order of cos
    reports (true for objects decanter itself uploaded);
 3. only when the decision would otherwise be *conflict*: the cloud object is downloaded to memory and compared
    byte for byte with the local file. Equal means no conflict and no transfer (the local mtime is then set to
-   the cloud's time). A pair proved equal this way is remembered while decanter runs, keyed by the listed hash
-   and time and the md5 of the local file's own gzip, so that the same object is not downloaded again.
+   the cloud's time). A pair proved equal this way is kept in the library's database (`compared_saves`), one row
+   per account, product and cloud name with the listed hash and time and the md5 of the local file's own gzip;
+   a difference in any of them means comparing again. An entry listed with no hash or no readable time is not kept.
 
 Never decide anything else from a hash alone.
 

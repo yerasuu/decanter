@@ -32,7 +32,7 @@ type Groups = BTreeMap<PathBuf, Vec<String>>;
 type ProfileRoot = (String, Option<String>);
 
 /// Rows keyed by the account (or, for external games, the profile) owning them.
-const OWNER_TABLES: [&str; 8] = [
+const OWNER_TABLES: [&str; 9] = [
     "games_cache",
     "achievement_cache",
     "hook_diagnostics",
@@ -41,6 +41,7 @@ const OWNER_TABLES: [&str; 8] = [
     "hidden",
     "shown_in_hidden_folders",
     "steam_shortcuts",
+    "compared_saves",
 ];
 
 /// Rows keyed by the profile itself.

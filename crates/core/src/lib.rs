@@ -35,8 +35,8 @@ pub use cache::{cache_group, default_cache_root, game_cache_dir, shader_cache_en
 pub use catalog::{Game, GameSystem, InstallState, Storefront, UnknownStorefront};
 pub use collections::Collection;
 pub use db::{
-    CachedAchievement, CachedGame, Db, Error, HookDiagnostic, Playtime, Result, StatDefinition, StatKind, StatValue,
-    SteamAutomatic, SteamMark, StoredLaunchOptions, UpdateMode, UserStat,
+    CachedAchievement, CachedGame, ComparedSave, Db, Error, HookDiagnostic, Playtime, Result, StatDefinition, StatKind,
+    StatValue, SteamAutomatic, SteamMark, StoredLaunchOptions, UpdateMode, UserStat,
 };
 pub use disk::disk_usage;
 pub use fingerprint::install_fingerprint;

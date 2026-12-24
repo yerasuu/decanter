@@ -7,6 +7,7 @@
 //! straight off its manifests — this store never duplicates it.
 
 mod achievements;
+mod compared_saves;
 mod dismissed_folders;
 mod dump_sizes;
 mod favorites;
@@ -28,6 +29,7 @@ use rusqlite::{Connection, OpenFlags, Transaction, TransactionBehavior};
 
 pub use self::{
     achievements::{CachedAchievement, HookDiagnostic},
+    compared_saves::ComparedSave,
     games::CachedGame,
     launch_options::StoredLaunchOptions,
     playtime::Playtime,
@@ -251,6 +253,18 @@ CREATE TABLE IF NOT EXISTS dismissed_folders (
     PRIMARY KEY (profile_id, path)
 );
 
+CREATE TABLE IF NOT EXISTS compared_saves (
+    account_id      TEXT NOT NULL,
+    storefront      INTEGER NOT NULL,
+    product_id      TEXT NOT NULL,
+    name            TEXT NOT NULL,
+    cloud_hash      TEXT NOT NULL,
+    cloud_modified  TEXT NOT NULL,
+    local_hash      TEXT NOT NULL,
+    file_modified   TEXT,
+    PRIMARY KEY (account_id, storefront, product_id, name)
+);
+
 DROP TABLE IF EXISTS ps_scan_dirs;
 DROP TABLE IF EXISTS game_links;
 ";
@@ -258,7 +272,7 @@ DROP TABLE IF EXISTS game_links;
 /// Stamped in `PRAGMA user_version` once [`Db::open`] has migrated a file, so the next open of
 /// the same file skips the migration. Bump it whenever `SCHEMA` or a migration below changes,
 /// otherwise existing databases never run the new step.
-const SCHEMA_VERSION: i64 = 16;
+const SCHEMA_VERSION: i64 = 17;
 
 pub struct Db {
     pub(crate) conn: Connection,
@@ -491,6 +505,7 @@ mod tests {
                 "ALTER TABLE games_cache DROP COLUMN has_macos_build;
                  ALTER TABLE games_cache DROP COLUMN store_slug;
                  ALTER TABLE hidden DROP COLUMN origin;
+                 DROP TABLE compared_saves;
                  PRAGMA user_version = 1;",
             )?;
             let start = Barrier::new(OPENERS);
@@ -510,6 +525,7 @@ mod tests {
             let migrated = Db::open(&path)?;
             assert!(has_column(&migrated.conn, "games_cache", "store_slug")?);
             assert!(has_column(&migrated.conn, "hidden", "origin")?);
+            assert!(table_exists(&migrated.conn, "compared_saves")?);
         }
         std::fs::remove_dir_all(&base)?;
         assert_eq!(failures, Vec::<String>::new());

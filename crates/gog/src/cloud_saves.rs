@@ -2,22 +2,22 @@
 //! Syncing a save folder the user chose against the game's GOG cloud storage.
 //!
 //! GOG documents none of it; `docs/gog-cloud-saves-behaviour-spec.md` records what the service
-//! does and states the design followed here (its section 4): the only memory kept on disk is the
+//! does and states the design followed here (its section 4): the only memory a decision reads is the
 //! `last_sync` instant decanter already keeps per game, every path is decided before anything
-//! moves, and a conflict on any path moves nothing at all.
+//! moves, and a conflict on any path moves nothing at all. Which contents were already compared is
+//! kept too, and only saves downloading them again.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read as _, Write as _};
 use std::path::{Component, Path, PathBuf};
-use std::sync::{LazyLock, PoisonError, RwLock};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use core::time::Duration;
 
 use anyhow::Context as _;
-use decanter_core::platform;
 use decanter_core::secrets::Secret;
+use decanter_core::{ComparedSave, Db, Storefront, platform};
 use flate2::read::GzDecoder;
 use flate2::{Compression, GzBuilder};
 use jiff::Timestamp;
@@ -47,19 +47,121 @@ const MAX_SAVE_FILE: usize = 256 << 20;
 /// upload, so that its md5 matches what the listing reports for it (spec 2.3).
 const GZIP_LEVEL: u32 = 6;
 
-/// What a download has already proved equal, so that it is asked for once: an object Galaxy wrote
-/// never hashes like decanter's own gzip of the same content. The listed time is part of the key so
-/// that an answer never outlives the upload it was read from.
-type Verified = RwLock<HashMap<VerifiedKey, Option<Timestamp>>>;
-
-#[derive(PartialEq, Eq, Hash)]
-struct VerifiedKey {
-    cloud_hash: String,
-    listed: Option<Timestamp>,
-    local_hash: String,
+/// What a download has already proved equal, by cloud name, so that it is asked for once: an object
+/// Galaxy wrote never hashes like decanter's own gzip of the same content. Kept in the database
+/// between runs, and only ever saves a download: without it the content is compared again.
+#[derive(Default)]
+struct Verified {
+    known: HashMap<String, Equal>,
+    /// Names proved equal since the load.
+    fresh: BTreeSet<String>,
 }
 
-static VERIFIED: LazyLock<Verified> = LazyLock::new(Verified::default);
+/// The two sides of one comparison. The listed time is part of it so that an answer never outlives
+/// the upload it was read from.
+struct Equal {
+    cloud_hash: String,
+    listed: Timestamp,
+    local_hash: String,
+    /// The file's own time, as the download gave it.
+    modified: Option<Timestamp>,
+}
+
+impl Verified {
+    /// Nothing when the library's database can't be read.
+    fn load(account_id: &str, product_id: &str) -> Self {
+        Db::open_active()
+            .and_then(|db| Self::read(&db, account_id, product_id))
+            .inspect_err(|err| {
+                tracing::warn!(product_id, error = %err, "cannot read which cloud saves were compared, comparing them again");
+            })
+            .unwrap_or_default()
+    }
+
+    fn save(&self, account_id: &str, product_id: &str) {
+        if self.fresh.is_empty() {
+            return;
+        }
+        if let Err(err) = Db::open_active().and_then(|db| self.write(&db, account_id, product_id)) {
+            tracing::warn!(product_id, error = %err, "cannot record which cloud saves were compared, the next sync compares them again");
+        }
+    }
+
+    fn read(db: &Db, account_id: &str, product_id: &str) -> decanter_core::Result<Self> {
+        let saves = db.compared_saves(account_id, Storefront::Gog, product_id)?;
+        let mut known = HashMap::with_capacity(saves.len());
+        for save in saves {
+            let modified = save.file_modified.map(|time| time.parse()).transpose();
+            let (Ok(listed), Ok(modified)) = (save.cloud_modified.parse(), modified) else {
+                tracing::warn!(
+                    product_id,
+                    name = save.name,
+                    "a compared cloud save has an unreadable time, ignoring it"
+                );
+                continue;
+            };
+            known.insert(
+                save.name,
+                Equal {
+                    cloud_hash: save.cloud_hash,
+                    listed,
+                    local_hash: save.local_hash,
+                    modified,
+                },
+            );
+        }
+        Ok(Self {
+            known,
+            fresh: BTreeSet::new(),
+        })
+    }
+
+    fn write(&self, db: &Db, account_id: &str, product_id: &str) -> decanter_core::Result<()> {
+        let saves: Vec<_> = self
+            .fresh
+            .iter()
+            .filter_map(|name| {
+                self.known.get(name).map(|equal| ComparedSave {
+                    name: name.clone(),
+                    cloud_hash: equal.cloud_hash.clone(),
+                    cloud_modified: equal.listed.to_string(),
+                    local_hash: equal.local_hash.clone(),
+                    file_modified: equal.modified.map(|time| time.to_string()),
+                })
+            })
+            .collect();
+        db.record_compared_saves(account_id, Storefront::Gog, product_id, &saves)
+    }
+
+    /// The file's own time, only while neither side changed since they were compared.
+    fn get(&self, remote: &Remote, local_hash: &str) -> Option<Option<Timestamp>> {
+        self.known
+            .get(&remote.name)
+            .filter(|equal| {
+                remote.hash.as_ref() == Some(&equal.cloud_hash)
+                    && remote.modified == Some(equal.listed)
+                    && equal.local_hash == local_hash
+            })
+            .map(|equal| equal.modified)
+    }
+
+    /// Not kept when the listing gave no hash or no readable time, which leave a later upload
+    /// nothing to be told apart by.
+    fn insert(&mut self, remote: &Remote, local_hash: String, modified: Option<Timestamp>) {
+        if let (Some(cloud_hash), Some(listed)) = (remote.hash.clone(), remote.modified) {
+            self.known.insert(
+                remote.name.clone(),
+                Equal {
+                    cloud_hash,
+                    listed,
+                    local_hash,
+                    modified,
+                },
+            );
+            self.fresh.insert(remote.name.clone());
+        }
+    }
+}
 
 #[derive(Debug, Clone)]
 #[non_exhaustive]
@@ -223,7 +325,13 @@ pub async fn sync(
 
     let plan = match force {
         Some(direction) => forced(direction, &local, &cloud).await?,
-        None => decided(&store, &local, &cloud, last_sync, started).await?,
+        None => {
+            let mut verified = Verified::load(account_id, product_id);
+            let plan = decided(&store, &mut verified, &local, &cloud, last_sync, started).await;
+            // Before a failure is passed on, since what was compared until then still holds.
+            verified.save(account_id, product_id);
+            plan?
+        }
     };
     let steps = match plan {
         Plan::Steps(steps) => steps,
@@ -607,6 +715,7 @@ async fn forced<'cloud>(
 /// Every path decided against `last_sync` (spec 4.3), stopping at the first conflict.
 async fn decided<'cloud>(
     store: &Store<'_>,
+    verified: &mut Verified,
     local: &BTreeMap<String, LocalFile>,
     cloud: &'cloud Cloud,
     last_sync: Option<i64>,
@@ -660,7 +769,7 @@ async fn decided<'cloud>(
                         remote,
                     },
                     (true, true) | (false, false) => {
-                        let Some(modified) = equal_content(&VERIFIED, file, remote, download(store, remote)).await?
+                        let Some(modified) = equal_content(verified, file, remote, download(store, remote)).await?
                         else {
                             return Ok(Plan::Conflict {
                                 relative: relative.clone(),
@@ -725,7 +834,7 @@ async fn is_same_by_hash(file: &LocalFile, remote: &Remote) -> Result<bool> {
 /// is already in `verified`: `Some` with the cloud's recorded time (`None` when it has none) when
 /// they are equal, `None` when they differ.
 async fn equal_content(
-    verified: &Verified,
+    verified: &mut Verified,
     file: &LocalFile,
     remote: &Remote,
     fetch: impl Future<Output = Result<(Vec<u8>, Option<Timestamp>)>>,
@@ -741,31 +850,14 @@ async fn equal_content(
         tracing::error!(path = %file.path.display(), error = %format_args!("{err:#}"), "reading save file to upload failed, aborting sync");
     })
     .with_context(|| format!("reading the save file {}", file.path.display()))?;
-    let key = remote.hash.clone().map(|cloud_hash| VerifiedKey {
-        cloud_hash,
-        listed: remote.modified,
-        local_hash,
-    });
-    let known = key.as_ref().and_then(|pair| {
-        verified
-            .read()
-            .unwrap_or_else(PoisonError::into_inner)
-            .get(pair)
-            .copied()
-    });
-    if known.is_some() {
-        return Ok(known);
+    if let Some(known) = verified.get(remote, &local_hash) {
+        return Ok(Some(known));
     }
     let (body, modified) = fetch.await?;
     if local != body {
         return Ok(None);
     }
-    if let Some(pair) = key {
-        verified
-            .write()
-            .unwrap_or_else(PoisonError::into_inner)
-            .insert(pair, modified);
-    }
+    verified.insert(remote, local_hash, modified);
     Ok(Some(modified))
 }
 
@@ -1029,41 +1121,68 @@ mod tests {
             locations: BTreeSet::new(),
             is_missing: false,
         };
-        let plan = decided(&store, &BTreeMap::new(), &cloud, Some(100), 200).await?;
+        let plan = decided(
+            &store,
+            &mut Verified::default(),
+            &BTreeMap::new(),
+            &cloud,
+            Some(100),
+            200,
+        )
+        .await?;
         assert!(matches!(plan, Plan::Steps(steps) if matches!(steps.as_slice(), [Step::Download { .. }])));
         Ok(())
     }
 
     #[tokio::test]
-    async fn content_already_compared_is_not_downloaded_again() -> Result<()> {
-        let path = std::env::temp_dir().join(format!("decanter-equal-{}", std::process::id()));
+    async fn content_already_compared_is_not_downloaded_again_after_a_restart() -> Result<()> {
+        let base = std::env::temp_dir().join(format!("decanter-equal-{}", std::process::id()));
+        fs::create_dir_all(&base)?;
+        let (path, database) = (base.join("slot.sav"), base.join("decanter.db"));
         fs::write(&path, b"save")?;
         let file = LocalFile {
             path: path.clone(),
             modified: 50,
         };
-        let remote = Remote {
-            name: "__default/slot.sav".to_owned(),
-            hash: Some("written by another client".to_owned()),
-            modified: Timestamp::from_second(50).ok(),
+        let remote = |hash: &str, listed: &str| -> Result<Remote> {
+            Ok(Remote {
+                name: "__default/slot.sav".to_owned(),
+                hash: Some(hash.to_owned()),
+                modified: Some(listed.parse()?),
+            })
         };
-        let verified = Verified::default();
+        let recorded = Timestamp::from_second(40).ok();
         let mut downloads = 0_usize;
-        let mut answers = Vec::new();
-        for _ in 0..2 {
-            let fetch = async {
+        // Each pass is another run of decanter: only the database is left of the one before.
+        let mut compare = async |account: &str, remote: &Remote, body: &[u8]| -> Result<_> {
+            let db = Db::open(&database)?;
+            let mut verified = Verified::read(&db, account, "3")?;
+            let before = downloads;
+            let equal = equal_content(&mut verified, &file, remote, async {
                 downloads = downloads.saturating_add(1);
-                Ok((b"save".to_vec(), remote.modified))
-            };
-            answers.push(equal_content(&verified, &file, &remote, fetch).await?);
-        }
-        fs::write(&path, b"changed")?;
-        let changed = equal_content(&verified, &file, &remote, async { Ok((b"save".to_vec(), None)) }).await?;
-        fs::remove_file(&path)?;
+                Ok((body.to_vec(), recorded))
+            })
+            .await?;
+            verified.write(&db, account, "3")?;
+            Ok((equal, downloads > before))
+        };
 
-        assert_eq!(downloads, 1);
-        assert_eq!(answers, [Some(remote.modified), Some(remote.modified)]);
-        assert_eq!(changed, None);
+        let listed = remote("theirs", "2026-01-01T00:00:00.1Z")?;
+        let first = compare("1", &listed, b"save").await?;
+        let again = compare("1", &listed, b"save").await?;
+        let other_account = compare("2", &listed, b"save").await?;
+        let uploaded_again = compare("1", &remote("theirs", "2026-01-01T00:00:00.2Z")?, b"save").await?;
+        let other_content = compare("1", &remote("newer", "2026-01-01T00:00:00.2Z")?, b"other").await?;
+        fs::write(&path, b"changed")?;
+        let changed_here = compare("1", &remote("theirs", "2026-01-01T00:00:00.2Z")?, b"save").await?;
+        fs::remove_dir_all(&base)?;
+
+        assert_eq!(first, (Some(recorded), true));
+        assert_eq!(again, (Some(recorded), false));
+        assert_eq!(other_account, (Some(recorded), true));
+        assert_eq!(uploaded_again, (Some(recorded), true));
+        assert_eq!(other_content, (None, true));
+        assert_eq!(changed_here, (None, true));
         Ok(())
     }
 
@@ -1194,7 +1313,7 @@ mod tests {
                 (relative.to_owned(), file)
             })
             .collect();
-        let Plan::Steps(steps) = decided(&store, &local, cloud, last_sync, 200).await? else {
+        let Plan::Steps(steps) = decided(&store, &mut Verified::default(), &local, cloud, last_sync, 200).await? else {
             anyhow::bail!("conflict");
         };
         Ok(steps
