@@ -334,8 +334,12 @@ pub async fn start(
     };
     let saves_view = play.as_ref().and_then(|play| play.saves_view(&game));
     let saves_game = saves_view.as_ref().unwrap_or(&game);
+    let linked_saves = saves_view
+        .as_ref()
+        .and(game.cloud_save_path.as_deref())
+        .map(std::path::Path::new);
 
-    let cloud_save_checkpoint = sync_cloud_saves_before_launch(&account_id, saves_game).await;
+    let cloud_save_checkpoint = sync_cloud_saves_before_launch(&account_id, saves_game, linked_saves).await;
     let achievement_log = planned.achievement_log.take();
     // Held until the game exits; every return before that releases it.
     let galaxy = galaxy_service(&account_id, &game).await;
@@ -385,7 +389,7 @@ pub async fn start(
         "game session ended"
     );
 
-    sync_cloud_saves_after_exit(&account_id, saves_game, cloud_save_checkpoint).await;
+    sync_cloud_saves_after_exit(&account_id, saves_game, linked_saves, cloud_save_checkpoint).await;
     record_last_played(&account_id, &game);
     apply_hook_log(&account_id, &game, achievement_log.as_deref()).await;
     Some(elapsed)
@@ -577,7 +581,11 @@ async fn apply_hook_log(account_id: &str, game: &InstalledGame, achievement_log:
 /// reusing the stale value at exit would tell the classifier a session's
 /// worth of files "changed since" a timestamp cloud saves already knows
 /// about, and re-push them for nothing.
-pub(crate) async fn sync_cloud_saves_before_launch(account_id: &str, game: &InstalledGame) -> Option<i64> {
+pub(crate) async fn sync_cloud_saves_before_launch(
+    account_id: &str,
+    game: &InstalledGame,
+    linked: Option<&std::path::Path>,
+) -> Option<i64> {
     if game.storefront == decanter_core::Storefront::EpicGames {
         return crate::epic_saves::before_launch(account_id, game).await;
     }
@@ -588,6 +596,7 @@ pub(crate) async fn sync_cloud_saves_before_launch(account_id: &str, game: &Inst
         account_id,
         &game.game_id,
         std::path::Path::new(local_root),
+        linked,
         game.cloud_save_last_sync,
         None,
     )
@@ -617,7 +626,12 @@ pub(crate) async fn sync_cloud_saves_before_launch(account_id: &str, game: &Inst
 /// Pushes local changes up once a session ends, mirroring
 /// [`sync_cloud_saves_before_launch`]. `checkpoint` is that call's return
 /// value, not `game.cloud_save_last_sync` — see its doc for why.
-pub(crate) async fn sync_cloud_saves_after_exit(account_id: &str, game: &InstalledGame, checkpoint: Option<i64>) {
+pub(crate) async fn sync_cloud_saves_after_exit(
+    account_id: &str,
+    game: &InstalledGame,
+    linked: Option<&std::path::Path>,
+    checkpoint: Option<i64>,
+) {
     if game.storefront == decanter_core::Storefront::EpicGames {
         return crate::epic_saves::after_exit(account_id, game, checkpoint).await;
     }
@@ -628,6 +642,7 @@ pub(crate) async fn sync_cloud_saves_after_exit(account_id: &str, game: &Install
         account_id,
         &game.game_id,
         std::path::Path::new(local_root),
+        linked,
         checkpoint,
         None,
     )

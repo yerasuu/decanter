@@ -46,8 +46,12 @@ pub async fn play(
     planned.facts.push(("run", "decanter launch".to_owned()));
     let saves_view = play.as_ref().and_then(|play| play.saves_view(game));
     let saves_game = saves_view.as_ref().unwrap_or(game);
+    let linked_saves = saves_view
+        .as_ref()
+        .and(game.cloud_save_path.as_deref())
+        .map(std::path::Path::new);
 
-    let checkpoint = super::sync_cloud_saves_before_launch(account_id, saves_game).await;
+    let checkpoint = super::sync_cloud_saves_before_launch(account_id, saves_game, linked_saves).await;
     let achievement_log = planned.achievement_log.take();
     let galaxy = super::galaxy_service(account_id, game).await;
     let notes = if kind == Kind::Umu {
@@ -117,7 +121,7 @@ pub async fn play(
         "game session ended"
     );
 
-    super::sync_cloud_saves_after_exit(account_id, saves_game, checkpoint).await;
+    super::sync_cloud_saves_after_exit(account_id, saves_game, linked_saves, checkpoint).await;
     super::record_last_played(account_id, game);
     super::apply_hook_log(account_id, game, achievement_log.as_deref()).await;
     drop(play);

@@ -410,6 +410,7 @@ async fn run_cloud_sync(
             &account_id,
             &product_id,
             std::path::Path::new(&local_root),
+            None,
             last_sync,
             force
         )

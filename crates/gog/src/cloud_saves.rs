@@ -176,6 +176,7 @@ pub async fn sync(
     account_id: &str,
     product_id: &str,
     local_root: &Path,
+    linked: Option<&Path>,
     last_sync: Option<i64>,
     force: Option<ForceDirection>,
 ) -> Result<SyncOutcome> {
@@ -194,7 +195,7 @@ pub async fn sync(
     let bucket = Bucket::new(&game.user_id, &game.client_id, game.access_token)
         .map_err(|err| session::failed("GOG cloud saves session is unusable", err))?;
 
-    let local = scan(local_root).await.inspect_err(|err| {
+    let Scan { files: local, held, .. } = scan(local_root, linked).await.inspect_err(|err| {
         tracing::error!(product_id, error = %format_args!("{err:#}"), "scanning local save files failed, aborting sync");
     })?;
     let store = Store {
@@ -202,7 +203,8 @@ pub async fn sync(
         bucket: &bucket,
         product_id,
     };
-    let cloud = list(&store).await?;
+    let mut cloud = list(&store).await?;
+    cloud.files.retain(|relative, _| !held.contains(relative));
 
     let plan = match force {
         Some(direction) => forced(direction, &local, &cloud).await?,
@@ -440,21 +442,41 @@ fn local_path(root: &Path, relative: &str) -> PathBuf {
     path
 }
 
-async fn scan(root: &Path) -> Result<BTreeMap<String, LocalFile>> {
+struct Scan {
+    files: BTreeMap<String, LocalFile>,
+    skipped: usize,
+    /// Links that are not followed: what they name is neither here nor deleted, so neither side of
+    /// them is touched.
+    held: BTreeSet<String>,
+}
+
+async fn scan(root: &Path, linked: Option<&Path>) -> Result<Scan> {
     let owned = root.to_path_buf();
-    let (files, skipped) = spawn_blocking(move || scan_blocking(&owned))
+    let linked = linked.map(Path::to_path_buf);
+    let scanned = spawn_blocking(move || scan_blocking(&owned, linked.as_deref()))
         .await
         .context("save scan worker task panicked")?
         .context("scanning the save folder")?;
-    if skipped > 0 {
-        tracing::warn!(skipped, "save files whose names cannot be cloud names, skipped");
+    if scanned.skipped > 0 {
+        tracing::warn!(
+            skipped = scanned.skipped,
+            "save files whose names cannot be cloud names, skipped"
+        );
     }
-    Ok(files)
+    if !scanned.held.is_empty() {
+        tracing::warn!(
+            held = scanned.held.len(),
+            "links in the save folder, neither synced nor deleted"
+        );
+    }
+    Ok(scanned)
 }
 
-/// Every regular file below `root` by its `/`-separated path, symlinks and partial downloads left
-/// out, and how many were skipped for a name that cannot be a cloud name.
-fn scan_blocking(root: &Path) -> io::Result<(BTreeMap<String, LocalFile>, usize)> {
+/// Every save below `root` by its `/`-separated path, partial downloads left out. A link counts as
+/// the file it names only when that is inside `linked`, the folder a modded game's view points into.
+fn scan_blocking(root: &Path, linked: Option<&Path>) -> io::Result<Scan> {
+    let linked = linked.and_then(|folder| fs::canonicalize(folder).ok());
+    let mut held = BTreeSet::new();
     let mut files = BTreeMap::new();
     let mut skipped = 0_usize;
     let mut pending = vec![root.to_path_buf()];
@@ -467,7 +489,7 @@ fn scan_blocking(root: &Path) -> io::Result<(BTreeMap<String, LocalFile>, usize)
                 pending.push(path);
                 continue;
             }
-            if !kind.is_file() {
+            if !kind.is_file() && !kind.is_symlink() {
                 continue;
             }
             let Some(relative) = relative_name(root, &path) else {
@@ -477,11 +499,23 @@ fn scan_blocking(root: &Path) -> io::Result<(BTreeMap<String, LocalFile>, usize)
             if relative.ends_with(PARTIAL_SUFFIX) {
                 continue;
             }
-            let modified = unix_seconds(entry.metadata()?.modified()?);
+            let metadata = if kind.is_symlink() {
+                let target = fs::canonicalize(&path).ok().filter(|target| {
+                    linked.as_ref().is_some_and(|folder| target.starts_with(folder)) && target.is_file()
+                });
+                let Some(target) = target else {
+                    held.insert(relative);
+                    continue;
+                };
+                fs::metadata(target)?
+            } else {
+                entry.metadata()?
+            };
+            let modified = unix_seconds(metadata.modified()?);
             files.insert(relative, LocalFile { path, modified });
         }
     }
-    Ok((files, skipped))
+    Ok(Scan { files, skipped, held })
 }
 
 fn relative_name(root: &Path, path: &Path) -> Option<String> {
@@ -563,6 +597,8 @@ async fn decided<'cloud>(
     last_sync: Option<i64>,
     started: i64,
 ) -> Result<Plan<'cloud>> {
+    // An emptied or recreated folder (a reset prefix, a move) is not the user deleting every save.
+    let last_sync = last_sync.filter(|_| !local.is_empty());
     let is_local_changed = |file: &LocalFile| last_sync.is_none_or(|synced| file.modified > synced);
     let is_cloud_changed = |remote: &Remote| match (last_sync, remote.modified) {
         (Some(synced), Some(modified)) => modified.as_second() > synced,
@@ -770,7 +806,7 @@ async fn run(store: &Store<'_>, root: &Path, steps: Vec<Step<'_>>) -> Result<Mov
             Step::Download { relative, remote } => {
                 let (body, recorded) = download(store, remote).await?;
                 let modified = recorded.map_or_else(SystemTime::now, |time| system_time(time.as_second()));
-                let path = local_path(root, &relative);
+                let path = written_path(local_path(root, &relative));
                 blocking(move || write_atomically(&path, &body, modified))
                     .await
                     .inspect_err(|err| {
@@ -781,7 +817,7 @@ async fn run(store: &Store<'_>, root: &Path, steps: Vec<Step<'_>>) -> Result<Mov
                 moved.is_local_changed = true;
             }
             Step::DeleteLocal { relative } => {
-                let path = local_path(root, &relative);
+                let path = written_path(local_path(root, &relative));
                 blocking(move || match fs::remove_file(&path) {
                     Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(()),
                     removed => removed,
@@ -820,6 +856,15 @@ async fn run(store: &Store<'_>, root: &Path, steps: Vec<Step<'_>>) -> Result<Mov
         }
     }
     Ok(moved)
+}
+
+/// The file a followed link names, so that a change goes to the real save folder and the link stays.
+/// Held links never reach a step.
+fn written_path(path: PathBuf) -> PathBuf {
+    match fs::canonicalize(&path) {
+        Ok(target) if path.is_symlink() => target,
+        Ok(_) | Err(_) => path,
+    }
 }
 
 async fn upload(store: &Store<'_>, path: &Path, name: &str) -> Result<()> {
@@ -906,4 +951,62 @@ fn write_atomically(target: &Path, body: &[u8], modified: SystemTime) -> io::Res
     #[cfg(unix)]
     File::open(dir)?.sync_all()?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn an_empty_save_folder_deletes_nothing_in_the_cloud() -> Result<()> {
+        let http = Sessionless::new()?;
+        let bucket = Bucket::new("1", "2", Secret::from("token".to_owned()))?;
+        let store = Store {
+            http: &http,
+            bucket: &bucket,
+            product_id: "3",
+        };
+        let cloud = Cloud {
+            files: BTreeMap::from([(
+                "slot.sav".to_owned(),
+                Remote {
+                    name: "__default/slot.sav".to_owned(),
+                    hash: None,
+                    modified: Timestamp::from_second(50).ok(),
+                },
+            )]),
+            tombstoned: BTreeMap::new(),
+            locations: BTreeSet::new(),
+            is_missing: false,
+        };
+        let plan = decided(&store, &BTreeMap::new(), &cloud, Some(100), 200).await?;
+        assert!(matches!(plan, Plan::Steps(steps) if matches!(steps.as_slice(), [Step::Download { .. }])));
+        Ok(())
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn links_into_the_linked_folder_are_saves_and_others_are_held() -> io::Result<()> {
+        use std::os::unix::fs::symlink;
+
+        let base = std::env::temp_dir().join(format!("decanter-scan-{}", std::process::id()));
+        let (view, real) = (base.join("view"), base.join("real"));
+        fs::create_dir_all(&view)?;
+        fs::create_dir_all(&real)?;
+        fs::write(real.join("slot.sav"), b"save")?;
+        fs::write(base.join("secret"), b"secret")?;
+        symlink(real.join("slot.sav"), view.join("slot.sav"))?;
+        symlink(base.join("secret"), view.join("outside"))?;
+        symlink(base.join("gone"), view.join("broken"))?;
+
+        let followed = scan_blocking(&view, Some(&real));
+        let unfollowed = scan_blocking(&view, None);
+        fs::remove_dir_all(&base)?;
+
+        let followed = followed?;
+        assert_eq!(followed.files.keys().collect::<Vec<_>>(), ["slot.sav"]);
+        assert_eq!(followed.held.iter().collect::<Vec<_>>(), ["broken", "outside"]);
+        assert_eq!(unfollowed?.held.len(), 3);
+        Ok(())
+    }
 }
