@@ -1,6 +1,7 @@
 //! Moving an installed game from one library folder to another — Steam's
 //! "Move install folder" — files, prefix and manifest together, since a
-//! game lives whole in one folder (see `decanter_core::Library`).
+//! game lives whole in one folder (see `decanter_core::Library`). Its mods,
+//! what it wrote with them on and the saves set aside go too.
 //!
 //! Files and prefix go through the same transfer an imported prefix does:
 //! a rename on one disk, otherwise an rsync into a staging directory that
@@ -17,8 +18,8 @@ use crate::external::transfer::{self, Mode, Progress};
 use crate::i18n::Text;
 
 /// Moves `game_id` (of `account_id`, which for an external game is its
-/// profile) into the library folder `to`, along with any game a launcher
-/// in its prefix installed. Blocking: on another disk every byte is
+/// profile) into the library folder `to`, along with its mods and any game a
+/// launcher in its prefix installed. Blocking: on another disk every byte is
 /// copied.
 pub fn move_game(account_id: &str, game_id: &str, to: &Path, progress: &Progress) -> Result<(), Text> {
     let library = crate::achv_try!(crate::core::library_for_account(account_id));
@@ -39,6 +40,11 @@ pub fn move_game(account_id: &str, game_id: &str, to: &Path, progress: &Progress
     if crate::launch::is_running(account_id, game_id) {
         return Err(Text::new("storage.errors.running"));
     }
+    // Held to the end, since a save written while its folder is copied would go with the original.
+    let _claim = crate::achv_try!(
+        crate::running::claim(crate::running::Game::pc(account_id, game_id))
+            .map_err(|_busy| Text::new("storage.errors.running"))
+    );
     move_between(&library, game, &from, to, progress)
 }
 
@@ -77,6 +83,13 @@ fn move_between(
     let prefix = |root: &Path| root.join("compatdata").join(&account_id).join(&game_id);
     let mut folders: Vec<Folder> = Vec::new();
     folders.extend(files.map(|files| (files, to.join("common").join(&game.install_dir))));
+    // From where the install was, also when an earlier move left them behind.
+    let mods = crate::mods::in_root(from, &game).zip(crate::mods::in_root(to, &game));
+    if let Some((old, new)) = &mods {
+        folders.extend(crate::achv_try!(
+            old.folders_beside_install(new).map_err(Text::verbatim)
+        ));
+    }
     folders.push((prefix(from), prefix(to)));
     for (_, target) in &folders {
         if target.exists() && std::fs::read_dir(target).is_ok_and(|mut entries| entries.next().is_some()) {
@@ -86,14 +99,19 @@ fn move_between(
     }
     tracing::info!(account_id, game_id, from = %from.display(), to = %to.display(), "moving game to another library folder");
 
-    crate::achv_try!(move_folders(&folders, progress).map_err(|err| err.localized()));
-    let records = match copy_records(&game, from, to) {
-        Ok(records) => records,
-        Err(err) => {
-            put_back(&folders);
-            return Err(err);
+    let ready = mods.as_ref().map_or(Ok(()), |(old, _)| old.unlink_play_trees());
+    let moved = ready
+        .map_err(Text::verbatim)
+        .and_then(|()| move_folders(&folders, progress).map_err(|err| err.localized()))
+        .and_then(|()| copy_records(&game, from, to).inspect_err(|_| put_back(&folders)));
+    if let Some((old, new)) = &mods {
+        let mods = if moved.is_ok() { new } else { old };
+        if let Err(err) = mods.link_saves_again() {
+            // The next launch links it, or keeps the saves apart and asks.
+            tracing::warn!(account_id, game_id, %err, "could not link the game's save folder after the move");
         }
-    };
+    }
+    let records = crate::achv_try!(moved);
 
     // External games, and the games their launchers installed, record an
     // absolute executable path; one inside the prefix moved with it.
@@ -382,6 +400,8 @@ mod tests {
     use std::fs;
     use std::os::unix::fs::PermissionsExt as _;
 
+    use decanter_mods::{Installed, SaveFolder};
+
     use super::*;
 
     type Tested = Result<(), Box<dyn Error>>;
@@ -489,5 +509,118 @@ mod tests {
         assert!(lab.from.join("compatdata/1/2/system.reg").is_file());
         assert!(!lab.to.join("common/Game").exists());
         Ok(())
+    }
+
+    fn installed(saves: Option<&Path>) -> Installed<'_> {
+        Installed {
+            build_id: "A",
+            saves,
+            program: None,
+        }
+    }
+
+    /// The game with a mod on and played, its save folder linked, saves set aside and, for account 9,
+    /// saves only its play tree has.
+    fn modded(name: &str) -> Result<Lab, Box<dyn Error>> {
+        let lab = Lab::new(name, Storefront::Gog, "")?;
+        let saves = lab.from.join("common/Game/Saves");
+        put(&saves.join("before.sav"), "before")?;
+        put(&lab.base.join("added/mod.txt"), "mod")?;
+        let mods = lab.mods(&lab.from)?;
+        for account in ["1", "9"] {
+            mods.import_folder(&lab.base.join("added"), account, true)?;
+        }
+        let root = mods.prepare("1", installed(Some(&saves)))?.ok_or("no play tree")?.root;
+        put(&root.join("Saves/new.sav"), "new")?;
+        put(&root.join("game.cfg"), "config")?;
+        let other = mods.prepare("9", installed(None))?.ok_or("no play tree")?.root;
+        put(&other.join("Saves/only.sav"), "only")?;
+        put(&lab.from.join("decanter/kept-saves/gog/2/1-100/slot.sav"), "aside")?;
+        put(&lab.to.join("decanter/kept-saves/gog/2/9-50/slot.sav"), "there")?;
+        Ok(lab)
+    }
+
+    impl Lab {
+        fn mods(&self, root: &Path) -> Result<decanter_mods::GameMods, Box<dyn Error>> {
+            let game = movable(&self.library, "1", "2").ok_or("not movable")?;
+            Ok(crate::mods::in_root(root, &game).ok_or("no mods folder")?)
+        }
+
+        /// Everything of the game is in `root`, and the play tree leads to its saves there.
+        fn expect_whole_in(&self, root: &Path) -> Tested {
+            let mods = self.mods(root)?;
+            let saves = root.join("common/Game/Saves");
+            let play = mods.play_root("1")?.ok_or("no play tree")?;
+            assert_eq!(play.join("Saves").canonicalize()?, saves.canonicalize()?);
+            assert_eq!(read(&saves.join("before.sav")).as_deref(), Some("before"));
+            assert_eq!(read(&saves.join("new.sav")).as_deref(), Some("new"));
+            assert_eq!(read(&play.join("game.cfg")).as_deref(), Some("config"));
+            assert_eq!(read(&play.join("mod.txt")).as_deref(), Some("mod"));
+            let other = mods.play_root("9")?.ok_or("no play tree")?;
+            assert_eq!(read(&other.join("Saves/only.sav")).as_deref(), Some("only"));
+            assert_eq!(
+                read(&root.join("decanter/kept-saves/gog/2/1-100/slot.sav")).as_deref(),
+                Some("aside")
+            );
+            assert_eq!(
+                read(&self.to.join("decanter/kept-saves/gog/2/9-50/slot.sav")).as_deref(),
+                Some("there")
+            );
+            let prepared = mods.prepare("1", installed(Some(&saves)))?.ok_or("no play tree")?;
+            assert_eq!(prepared.saves, SaveFolder::Linked(saves));
+            assert_eq!(prepared.mods.len(), 1);
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn a_moved_game_takes_its_mods_and_every_save() -> Tested {
+        let lab = modded("modded")?;
+        lab.move_it()?;
+        lab.expect_whole_in(&lab.to)?;
+        assert!(!lab.from.join("decanter/mods/gog/2").exists());
+        assert!(!lab.from.join("decanter/kept-saves/gog/2/1-100").exists());
+        Ok(())
+    }
+
+    /// A folder that can't be renamed out of its parent is copied and then emptied, as one going to
+    /// another disk is.
+    #[test]
+    fn a_modded_game_that_has_to_be_copied_loses_no_save() -> Tested {
+        let lab = modded("copied")?;
+        let parents = ["common", "decanter/mods/gog"].map(|parent| lab.from.join(parent));
+        let set_mode = |mode| {
+            parents
+                .iter()
+                .try_for_each(|parent| fs::set_permissions(parent, fs::Permissions::from_mode(mode)))
+        };
+        set_mode(0o555)?;
+        let moved = lab.move_it();
+        set_mode(0o755)?;
+        moved?;
+        assert!(!lab.from.join("common/Game/game.exe").exists());
+        lab.expect_whole_in(&lab.to)
+    }
+
+    #[test]
+    fn a_modded_game_whose_move_fails_is_whole_where_it_was() -> Tested {
+        let lab = modded("modded-undone")?;
+        let closed = lab.to.join("compatdata/1");
+        fs::create_dir_all(&closed)?;
+        fs::set_permissions(&closed, fs::Permissions::from_mode(0o555))?;
+        let failed = lab.move_it().is_err();
+        fs::set_permissions(&closed, fs::Permissions::from_mode(0o755))?;
+        assert!(failed);
+        lab.expect_whole_in(&lab.from)
+    }
+
+    #[test]
+    fn mods_already_in_the_destination_are_never_replaced() -> Tested {
+        let lab = modded("occupied")?;
+        let there = lab.to.join("decanter/mods/gog/2/profiles/9.toml");
+        put(&there, "kept")?;
+        assert!(lab.move_it().is_err());
+        assert_eq!(read(&there).as_deref(), Some("kept"));
+        lab.expect_whole_in(&lab.from)
     }
 }

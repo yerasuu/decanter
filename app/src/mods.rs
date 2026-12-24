@@ -18,13 +18,10 @@ const SHARE_VARIABLE: &str = "PRESSURE_VESSEL_FILESYSTEMS_RW";
 /// under `common/<InstallDir>` with a manifest of their own, or of a Steam entry Steam has
 /// installed. External games get mods later (design, open question 6), so they have none.
 pub fn for_game(game: &InstalledGame) -> Option<GameMods> {
-    let store = match game.storefront {
-        Storefront::Gog => Store::Gog,
-        Storefront::AmazonGames => Store::Amazon,
-        Storefront::EpicGames => Store::Epic,
-        Storefront::Steam => return for_steam(game),
-        _ => return None,
-    };
+    if game.storefront == Storefront::Steam {
+        return for_steam(game);
+    }
+    let store = store_of(game.storefront)?;
     let library = match crate::core::library_for_account(&game.account_id) {
         Ok(library) => library,
         Err(err) => {
@@ -36,6 +33,23 @@ pub fn for_game(game: &InstalledGame) -> Option<GameMods> {
     GameMods::new(&install, store, &game.game_id)
         .inspect_err(|err| tracing::warn!(game_id = %game.game_id, %err, "no mods folder for the game"))
         .ok()
+}
+
+/// Whose games have their mods beside an install of decanter's own.
+const fn store_of(storefront: Storefront) -> Option<Store> {
+    match storefront {
+        Storefront::Gog => Some(Store::Gog),
+        Storefront::AmazonGames => Some(Store::Amazon),
+        Storefront::EpicGames => Some(Store::Epic),
+        _ => None,
+    }
+}
+
+/// The mods folder `game` has while its install is in the library folder `root`, whether either is
+/// there or not.
+pub fn in_root(root: &Path, game: &InstalledGame) -> Option<GameMods> {
+    let install = root.join("common").join(&game.install_dir);
+    GameMods::new(&install, store_of(game.storefront)?, &game.game_id).ok()
 }
 
 /// A Steam entry's mods, kept in the decanter library root that files the entry since the Steam

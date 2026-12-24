@@ -20,7 +20,7 @@ use crate::tree::{self, Prepared};
 use crate::{Error, Result, import};
 
 const PROFILES: &str = "profiles";
-const PLAY: &str = "play";
+pub(crate) const PLAY: &str = "play";
 pub(crate) const INCOMING: &str = "incoming";
 
 #[derive(Clone, Copy)]

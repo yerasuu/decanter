@@ -393,6 +393,10 @@ Under the library root that holds the install (`<root>/common/<InstallDir>`):
     there are never taken as deleted when the install's folder is synced later (`Base::read` in
     `crates/gog/src/cloud_saves.rs` and `crates/epic/src/saves/base.rs`). An Epic snapshot is the whole folder, so
     the ones in the install the game has not touched go in it too (`SaveFolder::played_in`).
+- Moving the game to another library folder (`app/src/relocate.rs`) takes this folder and the game's sets of
+  `kept-saves` along with the install (`GameMods::folders_beside_install`); it is refused while the game runs, or when the
+  destination already has a mods folder for the game. The relative links stay valid; on Windows the hard links and the
+  junction are removed before the move, and `GameMods::link_saves_again` makes the junction again after it.
 - The game starts from the play tree once an account has turned a mod on, and keeps starting from it with every mod
   off, since it may hold the game's files. With no mod ever on there is no play tree and nothing changes.
 - Verify, repair and update read and write only `common/<InstallDir>`: a mod never writes into the install. This holds

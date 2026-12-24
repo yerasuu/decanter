@@ -8,6 +8,7 @@
 //! folders only once empty, so a pass cut short leaves each save in one place or the other.
 
 mod plan;
+mod relocate;
 
 use std::collections::{BTreeMap, HashSet};
 use std::fs::{self, File};
@@ -512,14 +513,7 @@ impl GameMods {
     }
 
     fn new_kept_folder(&self, account: &str) -> Result<PathBuf> {
-        // <root>/decanter/mods/<store>/<game id>, whose last two name the game here too.
-        let (Some(game), Some(store)) = (self.dir.file_name(), self.dir.parent().and_then(Path::file_name)) else {
-            return Err(Error::NotAnInstall(self.dir.display().to_string()));
-        };
-        let Some(decanter) = self.dir.ancestors().nth(3) else {
-            return Err(Error::NotAnInstall(self.dir.display().to_string()));
-        };
-        let parent = decanter.join(KEPT).join(store).join(game);
+        let parent = self.kept_dir()?;
         fs::create_dir_all(&parent).map_err(Error::io(&parent))?;
         let account = id_component(account)?;
         let now = SystemTime::now()
@@ -568,15 +562,15 @@ mod tests {
     use crate::game::Store;
     use crate::tree::Prepared;
 
-    type Tested = core::result::Result<(), Box<dyn StdError>>;
+    pub(super) type Tested = core::result::Result<(), Box<dyn StdError>>;
 
     /// A library with a game, its saves in `Saves` and a mod turned on for account `1`; deleted when
     /// dropped, so also by a test that fails.
-    struct Lab {
-        base: PathBuf,
-        install: PathBuf,
-        saves: PathBuf,
-        mods: GameMods,
+    pub(super) struct Lab {
+        pub(super) base: PathBuf,
+        pub(super) install: PathBuf,
+        pub(super) saves: PathBuf,
+        pub(super) mods: GameMods,
     }
 
     impl Drop for Lab {
@@ -588,7 +582,7 @@ mod tests {
     }
 
     impl Lab {
-        fn new(name: &str) -> core::result::Result<Self, Box<dyn StdError>> {
+        pub(super) fn new(name: &str) -> core::result::Result<Self, Box<dyn StdError>> {
             let base = std::env::temp_dir().join(format!("decanter-saves-{name}-{}", std::process::id()));
             let install = base.join("common/Game");
             let lab = Self {
@@ -604,7 +598,7 @@ mod tests {
             Ok(lab)
         }
 
-        fn add_mod(&self, account: &str, files: &[(&str, &str)]) -> Tested {
+        pub(super) fn add_mod(&self, account: &str, files: &[(&str, &str)]) -> Tested {
             let source = self.base.join(format!("added-{}", uuid::Uuid::new_v4()));
             for (path, text) in files {
                 put(&source.join(path), text)?;
@@ -613,7 +607,7 @@ mod tests {
             Ok(())
         }
 
-        fn with(saves: Option<&Path>) -> Installed<'_> {
+        pub(super) fn with(saves: Option<&Path>) -> Installed<'_> {
             Installed {
                 build_id: "A",
                 saves,
@@ -621,29 +615,33 @@ mod tests {
             }
         }
 
-        fn play(&self, account: &str, saves: Option<&Path>) -> core::result::Result<Prepared, Box<dyn StdError>> {
+        pub(super) fn play(
+            &self,
+            account: &str,
+            saves: Option<&Path>,
+        ) -> core::result::Result<Prepared, Box<dyn StdError>> {
             Ok(self.mods.prepare(account, Self::with(saves))?.ok_or("no play tree")?)
         }
 
         /// A play tree as made before its save folder was a link, or while that was not known.
-        fn old_tree(&self, account: &str) -> core::result::Result<PathBuf, Box<dyn StdError>> {
+        pub(super) fn old_tree(&self, account: &str) -> core::result::Result<PathBuf, Box<dyn StdError>> {
             let prepared = self.play(account, None)?;
             assert_eq!(prepared.saves, SaveFolder::Elsewhere);
             Ok(prepared.root.join("Saves"))
         }
     }
 
-    fn put(path: &Path, text: &str) -> Tested {
+    pub(super) fn put(path: &Path, text: &str) -> Tested {
         fs::create_dir_all(path.parent().ok_or("parent")?)?;
         fs::write(path, text)?;
         Ok(())
     }
 
-    fn read(path: &Path) -> Option<String> {
+    pub(super) fn read(path: &Path) -> Option<String> {
         fs::read_to_string(path).ok()
     }
 
-    fn is_symlink(path: &Path) -> bool {
+    pub(super) fn is_symlink(path: &Path) -> bool {
         path.symlink_metadata()
             .is_ok_and(|metadata| metadata.file_type().is_symlink())
     }
