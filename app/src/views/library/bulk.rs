@@ -105,8 +105,9 @@ fn blocker<'id>(
     product_id: &'id str,
     dlc_ids: impl IntoIterator<Item = &'id str>,
 ) -> Option<&'static str> {
+    // Until its saves are synced, past the game's own exit.
     if background.running.contains(product_id) {
-        return Some("library.detail.uninstall.running");
+        return Some("common.game_busy");
     }
     if is_moving {
         return Some("library.menu.uninstall_many_moving");
@@ -530,7 +531,7 @@ mod tests {
         let blocked = |background: &Background, is_moving| blocker(background, is_moving, "account", "game", ["dlc"]);
         let mut running = Background::default();
         running.running.insert("game".to_owned());
-        assert_eq!(blocked(&running, false), Some("library.detail.uninstall.running"));
+        assert_eq!(blocked(&running, false), Some("common.game_busy"));
         assert_eq!(
             blocked(&Background::default(), true),
             Some("library.menu.uninstall_many_moving")

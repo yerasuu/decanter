@@ -6,6 +6,7 @@ common.queued: In Warteschlange…
 common.running: Läuft
 common.running_elsewhere: 'Läuft bereits, von einem anderen decanter gestartet (etwa einer Steam-Verknüpfung)'
 common.game_busy: 'Das Spiel wird gerade verwendet: Es läuft, oder seine Cloud-Spielstände werden synchronisiert. Versuche es danach erneut.'
+common.busy_elsewhere: 'Das Spiel wird gerade von einem anderen decanter verwendet (etwa einer Steam-Verknüpfung): Es läuft, oder seine Cloud-Spielstände werden synchronisiert. Versuche es danach erneut.'
 common.duration.hours_minutes: '%{hours} h %{minutes} min'
 common.duration.minutes: '%{minutes} min'
 common.duration.minutes_seconds: '%{minutes} min %{seconds} s'

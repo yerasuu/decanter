@@ -6,6 +6,7 @@ common.queued: "排队中…"
 common.running: "运行中"
 common.running_elsewhere: '已在运行，由另一个 decanter（例如 Steam 快捷方式）启动'
 common.game_busy: '游戏正在使用中：正在运行，或正在同步云存档。请在完成后重试。'
+common.busy_elsewhere: '另一个 decanter（例如 Steam 快捷方式）正在使用该游戏：正在运行，或正在同步云存档。请在完成后重试。'
 common.duration.hours_minutes: "%{hours}小时%{minutes}分钟"
 common.duration.minutes: "%{minutes}分钟"
 common.duration.minutes_seconds: "%{minutes}分%{seconds}秒"

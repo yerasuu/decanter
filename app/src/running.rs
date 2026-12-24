@@ -97,9 +97,9 @@ impl Drop for Claim {
     }
 }
 
-/// The game is already being played, by this process or another one.
+/// The game's session is held, by this process or another one: it is being played, or its saves are syncing.
 #[derive(Debug, thiserror::Error)]
-#[error("the game is already running (decanter process {})", pid.map_or_else(|| "unknown".to_owned(), |pid| pid.to_string()))]
+#[error("the game is running or its saves are syncing (decanter process {})", pid.map_or_else(|| "unknown".to_owned(), |pid| pid.to_string()))]
 pub struct Busy {
     pub pid: Option<u32>,
 }
@@ -109,7 +109,7 @@ impl Busy {
         if self.pid == Some(std::process::id()) {
             Text::new("common.game_busy")
         } else {
-            Text::new("common.running_elsewhere")
+            Text::new("common.busy_elsewhere")
         }
     }
 }
@@ -156,7 +156,7 @@ pub fn claim(game: Game) -> Result<Option<Claim>, Busy> {
         Ok(()) => {}
         Err(TryLockError::WouldBlock) => {
             let pid = read_holder(&holder_path).map(|holder| holder.pid);
-            tracing::info!(key, pid, "the game is already running, not starting it again");
+            tracing::info!(key, pid, "the game's session is already held");
             return Err(Busy { pid });
         }
         Err(TryLockError::Error(err)) => {
@@ -310,5 +310,18 @@ pub async fn watch(background: WeakEntity<Background>, cx: &mut AsyncApp) {
             return;
         }
         cx.update(|cx| crate::state::Ps::set_elsewhere(ps, cx));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_held_game_reads_as_running_or_syncing_whoever_holds_it() {
+        let own = std::process::id();
+        let texts = [Some(own), Some(own.wrapping_add(1)), None].map(|pid| Busy { pid }.localized());
+        let expected = ["common.game_busy", "common.busy_elsewhere", "common.busy_elsewhere"].map(Text::new);
+        assert_eq!(texts, expected);
     }
 }

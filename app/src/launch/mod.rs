@@ -314,7 +314,7 @@ pub async fn start(
     let claim = match crate::running::claim(crate::running::Game::pc(&account_id, &game.game_id)) {
         Ok(claim) => claim,
         Err(busy) => {
-            tracing::info!(game_id = %game.game_id, pid = busy.pid, "not launched, the game is already running");
+            tracing::info!(game_id = %game.game_id, pid = busy.pid, "not launched, the game is running or its saves are syncing");
             show_failure(&background, &game.game_id, &busy.localized().to_string(), cx);
             return None;
         }

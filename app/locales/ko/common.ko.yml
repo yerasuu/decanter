@@ -6,6 +6,7 @@ common.queued: 대기 중…
 common.running: 실행 중
 common.running_elsewhere: '다른 decanter(예: Steam 바로 가기)에서 시작되어 이미 실행 중입니다'
 common.game_busy: '게임이 사용 중입니다. 실행 중이거나 클라우드 세이브를 동기화하고 있습니다. 끝나면 다시 시도하세요.'
+common.busy_elsewhere: '다른 decanter(예: Steam 바로 가기)에서 게임을 사용 중입니다. 실행 중이거나 클라우드 세이브를 동기화하고 있습니다. 끝나면 다시 시도하세요.'
 common.duration.hours_minutes: '%{hours}시간 %{minutes}분'
 common.duration.minutes: '%{minutes}분'
 common.duration.minutes_seconds: '%{minutes}분 %{seconds}초'
