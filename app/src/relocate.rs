@@ -42,8 +42,7 @@ pub fn move_game(account_id: &str, game_id: &str, to: &Path, progress: &Progress
     }
     // Held to the end, since a save written while its folder is copied would go with the original.
     let _claim = crate::achv_try!(
-        crate::running::claim(crate::running::Game::pc(account_id, game_id))
-            .map_err(|_busy| Text::new("storage.errors.running"))
+        crate::running::claim(crate::running::Game::pc(account_id, game_id)).map_err(|busy| busy.localized())
     );
     let free = if crate::state::same_disk(&from, to) {
         None
@@ -535,6 +534,20 @@ mod tests {
                 assert!(!lab.from.join(record).exists(), "{record}");
             }
         }
+        Ok(())
+    }
+
+    #[test]
+    fn a_game_whose_saves_are_syncing_does_not_read_as_running() -> Tested {
+        let name = "relocate::tests::a_game_whose_saves_are_syncing_does_not_read_as_running";
+        let Some(base) = crate::own_library::enter(name)? else {
+            return Ok(());
+        };
+        crate::own_library::install(&Library::new(&base), Storefront::Gog, "1", "2", "")?;
+        let session = crate::running::claim(crate::running::Game::pc("1", "2"))?;
+        let refused = move_game("1", "2", &base.join("to"), &Progress::default());
+        assert_eq!(refused, Err(Text::new("common.game_busy")));
+        drop(session);
         Ok(())
     }
 
