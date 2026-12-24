@@ -60,6 +60,7 @@ use std::iter;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 
+use crate::atomic;
 use crate::catalog::Storefront;
 use crate::platform;
 use crate::vdf::{self, Value};
@@ -761,10 +762,7 @@ impl Library {
                 "unusable account or game id",
             ));
         };
-        if let Some(parent) = new.parent() {
-            fs::create_dir_all(parent)?;
-        }
-        fs::write(&new, vdf::to_string("AppState", &game.to_vdf()))?;
+        atomic::write(&new, vdf::to_string("AppState", &game.to_vdf()).as_bytes())?;
         if old != new {
             fs::remove_file(&old)?;
         }
@@ -845,7 +843,7 @@ impl Library {
                 }
             }
         }
-        match fs::write(&path, vdf::to_string("AppState", &game.to_vdf())) {
+        match atomic::write(&path, vdf::to_string("AppState", &game.to_vdf()).as_bytes()) {
             Ok(()) => {
                 // A milestone worth seeing at default level: an install
                 // just got recorded, unlike the routine per-scan reads above.
@@ -1146,6 +1144,36 @@ mod tests {
         assert_eq!(game.launch_executable.as_deref(), Some("/new/prefix/game.exe"));
         assert_eq!(game.cloud_save_path.as_deref(), Some("/new/prefix/Saves"));
         assert_eq!(game.cloud_save_last_sync, Some(100));
+        Ok(())
+    }
+
+    /// A hard link keeps the old bytes only when the new ones went to another file, which is what
+    /// leaves the old manifest whole after a failed write.
+    #[test]
+    fn a_manifest_is_replaced_and_never_written_over() -> Result<(), Box<dyn std::error::Error>> {
+        let base = std::env::temp_dir().join(format!("decanter-manifest-{}", std::process::id()));
+        let library = Library::new(&base);
+        let mut game = synced_game().ok_or("fixture")?;
+        library.write_manifest(&game)?;
+        let path = library
+            .manifest_path(&game.account_id, game.storefront, &game.game_id)
+            .ok_or("path")?;
+        let (written, relocated) = (base.join("written"), base.join("relocated"));
+        fs::hard_link(&path, &written)?;
+        game.build_id = "second".to_owned();
+        library.write_manifest(&game)?;
+        fs::hard_link(&path, &relocated)?;
+        game.build_id = "third".to_owned();
+        library.relocate_manifest(&game, &base)?;
+
+        let builds = [&written, &relocated, &path].map(|file| read_manifest_file(file).map(|found| found.build_id));
+        let files = path.parent().map(fs::read_dir).transpose()?.map(Iterator::count);
+        fs::remove_dir_all(&base)?;
+        assert_eq!(
+            builds.each_ref().map(Option::as_deref),
+            [Some(""), Some("second"), Some("third")]
+        );
+        assert_eq!(files, Some(1));
         Ok(())
     }
 }

@@ -540,7 +540,7 @@ async fn install_into(
             title,
             build_id: header.build_id.clone(),
         };
-        crate::achv_try!(record_dlc(library, parent, product_id, dlc, downloaded, file_count));
+        crate::achv_try!(record_dlc(library, &parent, product_id, dlc, downloaded, file_count));
         finish(journal, product_id).await;
         return Ok(());
     }
@@ -868,12 +868,23 @@ async fn finish(journal: Journal, product_id: &str) {
 
 fn record_dlc(
     library: &Library,
-    mut parent: InstalledGame,
+    parent: &InstalledGame,
     product_id: &str,
     dlc: InstalledDlc,
     downloaded: u64,
     file_count: usize,
 ) -> anyhow::Result<()> {
+    // Read again because the download took a while: a launch, a settings change or another DLC may
+    // have written the manifest since `parent` was read.
+    let mut parent = crate::achv_try!(
+        library
+            .read_manifest(&parent.account_id, parent.storefront, &parent.game_id)
+            .with_context(|| format!(
+                "the game of this DLC is no longer installed (product {})",
+                parent.game_id
+            ))
+            .inspect_err(|err| tracing::error!(product_id, error = %err, "recording the installed dlc failed"))
+    );
     parent.dlcs.insert(product_id.to_string(), dlc);
     // The DLC's bytes are in the same directory, so the game's
     // recorded size has to grow by them.
@@ -1054,6 +1065,63 @@ mod tests {
         std::fs::remove_dir_all(&root)?;
 
         assert!(failed && kept);
+        Ok(())
+    }
+
+    fn dlc(title: &str) -> InstalledDlc {
+        InstalledDlc {
+            title: title.to_owned(),
+            build_id: "1".to_owned(),
+        }
+    }
+
+    #[test]
+    fn a_dlc_keeps_what_its_game_recorded_during_the_download() -> anyhow::Result<()> {
+        let base = std::env::temp_dir().join(format!("decanter-record-dlc-{}", std::process::id()));
+        let library = Library::new(&base);
+        let before = InstalledGame {
+            account_id: "1".to_owned(),
+            storefront: Storefront::Gog,
+            game_id: "2".to_owned(),
+            name: "Game".to_owned(),
+            install_dir: "Game".to_owned(),
+            build_id: "1".to_owned(),
+            size_on_disk: Some(100),
+            size_fingerprint: None,
+            launch_executable: None,
+            last_played: None,
+            proton: None,
+            dlcs: std::collections::BTreeMap::new(),
+            folder_grant: None,
+            branch: None,
+            language: None,
+            cloud_save_path: None,
+            cloud_save_last_sync: None,
+            art: GameArt::default(),
+            umu_id: None,
+            umu_store: None,
+            prefix_of: None,
+        };
+        let mut meanwhile = before.clone();
+        meanwhile.last_played = Some(500);
+        meanwhile.size_on_disk = Some(150);
+        meanwhile.dlcs.insert("3".to_owned(), dlc("Other"));
+        library.write_manifest(&meanwhile)?;
+
+        let recorded = record_dlc(&library, &before, "4", dlc("New"), 10, 1);
+        let after = library.read_manifest("1", Storefront::Gog, "2");
+        library.remove_manifest("1", Storefront::Gog, "2")?;
+        let uninstalled = record_dlc(&library, &before, "4", dlc("New"), 10, 1);
+        let is_back = library.read_manifest("1", Storefront::Gog, "2").is_some();
+        std::fs::remove_dir_all(&base)?;
+
+        recorded?;
+        let after = after.context("the manifest is gone")?;
+        assert_eq!(after.last_played, Some(500));
+        assert_eq!(after.size_on_disk, Some(160));
+        assert_eq!(after.dlcs.keys().collect::<Vec<_>>(), ["3", "4"]);
+        assert!(uninstalled.is_err());
+        assert!(!is_back);
         Ok(())
     }
 }

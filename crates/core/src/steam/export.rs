@@ -25,6 +25,7 @@ use super::appid::{grid_appid, legacy_appid, legacy_grid_id};
 use super::binary_vdf::{self, Value};
 use super::process::SteamState;
 use super::{folders, paths, process};
+use crate::atomic;
 
 /// What a shortcut starts. Steam runs `exe` from `start_dir` with `launch_options` after it, the
 /// whole line through `/bin/sh -c` on Linux, so the options must hold nothing a shell expands.
@@ -495,16 +496,8 @@ fn read_shortcuts(path: &Path) -> io::Result<Value> {
     Ok(root)
 }
 
-/// Writes via a temp file + rename — atomic, so a crash mid-write can't
-/// leave a half-written file behind for Steam to read.
 fn write_shortcuts(path: &Path, root: &Value) -> io::Result<()> {
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent)?;
-    }
-    let bytes = binary_vdf::encode("shortcuts", root);
-    let tmp_path = path.with_extension("vdf.tmp");
-    fs::write(&tmp_path, &bytes)?;
-    fs::rename(&tmp_path, path)
+    atomic::write(path, &binary_vdf::encode("shortcuts", root))
 }
 
 /// Fields of an entry that Steam or the user changes after decanter wrote it, which a new sync of
@@ -689,5 +682,23 @@ fn remove_art(dir: &Path, stem: &str, suffix: &str) {
         if art_extension(&name, stem, suffix).is_some() {
             let _ = fs::remove_file(entry.path());
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_failed_write_leaves_nothing_beside_the_shortcuts() -> io::Result<()> {
+        let base = std::env::temp_dir().join(format!("decanter-shortcuts-{}", std::process::id()));
+        let path = base.join("shortcuts.vdf");
+        fs::create_dir_all(&path)?;
+        let written = write_shortcuts(&path, &Value::Map(Vec::new()));
+        let left = fs::read_dir(&base)?.count();
+        fs::remove_dir_all(&base)?;
+        assert!(written.is_err());
+        assert_eq!(left, 1);
+        Ok(())
     }
 }
