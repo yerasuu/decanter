@@ -5,7 +5,7 @@ common.loading: Carregando...
 common.queued: Na fila…
 common.running: Em execução
 common.running_elsewhere: 'Já está em execução, iniciado por outro decanter (um atalho da Steam, por exemplo)'
-common.game_busy: 'O jogo ainda está em uso: está em execução ou seus saves na nuvem ainda estão sincronizando após o fechamento. Tente de novo quando terminar.'
+common.game_busy: 'O jogo está em uso: está em execução ou seus saves na nuvem estão sincronizando. Tente de novo quando terminar.'
 common.duration.hours_minutes: '%{hours}h %{minutes}min'
 common.duration.minutes: '%{minutes}min'
 common.duration.minutes_seconds: '%{minutes}min %{seconds}s'

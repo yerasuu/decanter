@@ -401,6 +401,9 @@ Under the library root that holds the install (`<root>/common/<InstallDir>`):
     On Epic Games, which syncs the folder whole, a cloud with saves is always that conflict, unless both sides are
     within a minute of each other. Without it, the mods' saves in a folder a reinstall left empty would make every save
     missing there read as deleted, and the cloud would lose them.
+  - A sync asked for in *Propiedades* and the choice between two versions of the saves hold the game the same way, for
+    every account that shares the install; the sync reads the game's record once it holds it (`hold_saves` in
+    `app/src/mods.rs`), since the page may have been opened before a copy forgot the last sync.
   - Not linked: the install itself or the folder of the game's program (saves loose beside it), a folder the install
     has twice differing only in case, and one no link can be made for. Those saves stay in the play tree, where the cloud
     saves sync reads them, at a launch and by *Sincronizar ahora* alike; the run's log says why (`saves`). Saves synced

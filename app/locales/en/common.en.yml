@@ -5,7 +5,7 @@ common.loading: Loading...
 common.queued: Queued…
 common.running: Running
 common.running_elsewhere: 'Already running, started by another decanter (a Steam shortcut, say)'
-common.game_busy: 'The game is still in use: it is running, or its cloud saves are still syncing after it closed. Try again when it finishes.'
+common.game_busy: 'The game is in use: it is running, or its cloud saves are syncing. Try again when it finishes.'
 common.duration.hours_minutes: '%{hours}h %{minutes}m'
 common.duration.minutes: '%{minutes}m'
 common.duration.minutes_seconds: '%{minutes}m %{seconds}s'

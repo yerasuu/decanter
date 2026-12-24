@@ -6,9 +6,7 @@
 use std::rc::Rc;
 
 use decanter_core::InstalledGame;
-use decanter_epic::{
-    Approval, Direction, SaveCheck, SaveError, SaveFolder, SaveOutcome, SaveTarget, SaveVerdict, Snapshot,
-};
+use decanter_epic::{Approval, Direction, SaveCheck, SaveError, SaveFolder, SaveOutcome, SaveVerdict, Snapshot};
 use gpui::{Context, SharedString, Window, prelude::*};
 use rust_i18n::t;
 
@@ -97,28 +95,18 @@ impl EpicCloudSavesTab {
     }
 
     fn run_check(&mut self, cx: &mut Context<Self>) {
-        let Some(installed) = self.installed.clone().filter(|_| self.is_folder_ready()) else {
+        if self.installed.is_none() || !self.is_folder_ready() {
             return;
-        };
-        let last_sync = installed.cloud_save_last_sync;
+        }
         let target = Rc::clone(&self.target);
         self.start(Busy::Checking, cx);
         cx.spawn(async move |this, cx| {
-            let folder = match crate::epic_saves::played_folder(&target.account_id, &installed).await {
-                Ok(folder) => folder,
-                Err(reason) => {
-                    let _ = this.update(cx, |this, cx| this.stopped(reason, cx));
-                    return;
-                }
-            };
-            let checked = match SaveTarget::new(&target.account_id, &target.product_id, &folder) {
-                Ok(save_target) => decanter_epic::check_saves(save_target, last_sync).await,
-                Err(err) => Err(err),
-            };
+            let checked = crate::epic_saves::check(&target.account_id, &target.product_id).await;
             let _ = this.update(cx, |this, cx| {
                 match checked {
-                    Ok(check) => this.check = Some(check),
-                    Err(err) => this.fail(&err),
+                    Ok(Ok(check)) => this.check = Some(check),
+                    Ok(Err(err)) => this.fail(&err),
+                    Err(reason) => this.stopped(reason),
                 }
                 this.busy = None;
                 cx.notify();
@@ -128,10 +116,9 @@ impl EpicCloudSavesTab {
     }
 
     fn transfer(&mut self, direction: Direction, approval: Approval, cx: &mut Context<Self>) {
-        let Some(installed) = self.installed.clone().filter(|_| self.is_folder_ready()) else {
+        if self.installed.is_none() || !self.is_folder_ready() {
             return;
-        };
-        let last_sync = installed.cloud_save_last_sync;
+        }
         let target = Rc::clone(&self.target);
         self.start(Busy::Transferring(direction), cx);
         tracing::info!(
@@ -142,22 +129,12 @@ impl EpicCloudSavesTab {
             "epic cloud saves transfer asked from the properties"
         );
         cx.spawn(async move |this, cx| {
-            let folder = match crate::epic_saves::played_folder(&target.account_id, &installed).await {
-                Ok(folder) => folder,
-                Err(reason) => {
-                    let _ = this.update(cx, |this, cx| this.stopped(reason, cx));
-                    return;
-                }
-            };
-            let moved = match SaveTarget::new(&target.account_id, &target.product_id, &folder) {
-                Ok(save_target) => match direction {
-                    Direction::Download => decanter_epic::download_saves(save_target, last_sync, approval).await,
-                    _ => decanter_epic::upload_saves(save_target, last_sync, approval).await,
-                },
-                Err(err) => Err(err),
-            };
+            let moved = crate::epic_saves::transfer(&target.account_id, &target.product_id, direction, approval).await;
             let _ = this.update(cx, |this, cx| {
-                this.finish(direction, moved, cx);
+                match moved {
+                    Ok(moved) => this.finish(direction, moved, cx),
+                    Err(reason) => this.stopped(reason),
+                }
                 this.busy = None;
                 cx.notify();
             });
@@ -165,17 +142,15 @@ impl EpicCloudSavesTab {
         .detach();
     }
 
-    /// The folder to sync could not be told, so nothing was asked of the cloud.
-    fn stopped(&mut self, reason: Text, cx: &mut Context<Self>) {
+    /// The game is in use or its folder could not be told, so nothing was asked of the cloud.
+    fn stopped(&mut self, reason: Text) {
         tracing::warn!(
             account_id = self.target.account_id,
             app_name = self.target.product_id,
             %reason,
-            "epic cloud saves not synced, their folder is unusable"
+            "epic cloud saves not synced, the game is in use or their folder is unusable"
         );
         self.error = Some(reason);
-        self.busy = None;
-        cx.notify();
     }
 
     fn start(&mut self, busy: Busy, cx: &mut Context<Self>) {
@@ -187,11 +162,8 @@ impl EpicCloudSavesTab {
     }
 
     fn finish(&mut self, direction: Direction, moved: Result<SaveOutcome, SaveError>, cx: &mut Context<Self>) {
-        let account_id = self.target.account_id.as_str();
-        let app_name = self.target.product_id.as_str();
         match moved {
             Ok(outcome) => {
-                crate::epic_saves::record(account_id, app_name, &outcome);
                 let size = crate::format::bytes(outcome.bytes);
                 self.done = Some(match outcome.moved {
                     Some(Direction::Download) => Text::new("epic_saves.done.downloaded")

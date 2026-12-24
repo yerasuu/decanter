@@ -242,30 +242,23 @@ impl CloudSavesTab {
     }
 
     fn sync(&mut self, force: Option<ForceDirection>, cx: &mut Context<Self>) {
-        let Some(installed) = &self.installed else {
+        if self
+            .installed
+            .as_ref()
+            .is_none_or(|installed| installed.cloud_save_path.is_none())
+        {
             return;
-        };
-        let Some(folder) = installed.cloud_save_path.clone() else {
-            return;
-        };
-        let game = installed.clone();
+        }
         let target = Rc::clone(&self.target);
         self.syncing = true;
         self.error = None;
         cx.notify();
         cx.spawn(async move |this, cx| {
-            let outcome = run_cloud_sync(
-                target.account_id.clone(),
-                target.product_id.clone(),
-                game,
-                folder,
-                force,
-            )
-            .await;
+            let outcome = run_cloud_sync(&target.account_id, &target.product_id, force).await;
             let _ = this.update(cx, |this, cx| {
                 match outcome {
                     Ok(outcome) => {
-                        this.last_outcome = Some(outcome.action);
+                        this.last_outcome = outcome.map(|outcome| outcome.action);
                         this.reload(cx);
                     }
                     Err(err) => this.error = Some(err),
@@ -396,28 +389,34 @@ fn sync_action_label(action: SyncAction) -> std::borrow::Cow<'static, str> {
 
 /// Runs one sync cycle and, unless it ended in a conflict, records the new
 /// sync timestamp on the manifest — a conflict leaves both sides exactly
-/// as they were, so there's nothing to advance yet.
+/// as they were, so there's nothing to advance yet. The game is held throughout; `None` when it has
+/// no save folder by then.
 async fn run_cloud_sync(
-    account_id: String,
-    product_id: String,
-    game: InstalledGame,
-    folder: String,
+    account_id: &str,
+    product_id: &str,
     force: Option<ForceDirection>,
-) -> Result<SyncOutcome, Text> {
+) -> Result<Option<SyncOutcome>, Text> {
+    let held = crate::achv_try!(crate::mods::hold_saves(account_id, product_id).await.inspect_err(
+        |err| tracing::warn!(account_id, product_id, error = %err, "cloud saves not synced, the game can't be held")
+    ));
+    let game = held.game();
+    let Some(folder) = game.cloud_save_path.as_deref() else {
+        return Ok(None);
+    };
     let view = crate::achv_try!(
-        crate::mods::saves_view(&account_id, &game)
+        crate::mods::saves_view(account_id, game, crate::mods::Tree::Idle)
             .await
             .map_err(Text::verbatim)
             .inspect_err(|err| tracing::error!(account_id, product_id, error = %err, "cloud save sync failed"))
     );
     let played = view.and_then(|view| view.cloud_save_path);
-    let linked = played.is_some().then_some(std::path::Path::new(&folder));
-    let local_root = played.as_deref().unwrap_or(&folder);
+    let linked = played.is_some().then_some(std::path::Path::new(folder));
+    let local_root = played.as_deref().unwrap_or(folder);
     tracing::info!(account_id, product_id, local_root, force = ?force, "cloud save sync started");
     let outcome = crate::achv_try!(
         decanter_gog::cloud_saves::sync(
-            &account_id,
-            &product_id,
+            account_id,
+            product_id,
             std::path::Path::new(local_root),
             linked,
             game.cloud_save_last_sync,
@@ -431,10 +430,76 @@ async fn run_cloud_sync(
     tracing::info!(account_id, product_id, action = ?outcome.action, "cloud save sync finished");
     if outcome.action != SyncAction::Conflict {
         crate::achv_try!(
-            crate::core::record_cloud_save_sync(&account_id, &product_id, outcome.last_sync).inspect_err(
+            crate::core::record_cloud_save_sync(account_id, product_id, outcome.last_sync).inspect_err(
                 |err| tracing::warn!(account_id, product_id, error = %err, "failed to record cloud save sync timestamp")
             )
         );
     }
-    Ok(outcome)
+    Ok(Some(outcome))
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use decanter_core::{Library, Storefront};
+    use decanter_mods::{GameMods, Installed, Store};
+
+    use super::*;
+    use crate::running::{Game, claim};
+
+    /// GOG's ids are numbers, so a sync of this one ends before it asks GOG anything.
+    const OFFLINE: &str = "offline";
+
+    #[tokio::test]
+    async fn a_sync_waits_for_every_account_with_the_install() -> Result<(), Box<dyn std::error::Error>> {
+        let name = "views::library::properties::cloud_saves::tests::a_sync_waits_for_every_account_with_the_install";
+        let Some(base) = crate::own_library::enter(name)? else {
+            return Ok(());
+        };
+        let library = Library::new(&base);
+        let saves = format!(r#""CloudSavePath" "{}""#, library.common().join("Game/Saves").display());
+        for account in ["1", "9"] {
+            crate::own_library::install(&library, Storefront::Gog, account, OFFLINE, &saves)?;
+        }
+        for account in ["1", "9"] {
+            let session = claim(Game::pc(account, OFFLINE))?;
+            let refused = run_cloud_sync("1", OFFLINE, None).await.err();
+            assert_eq!(refused, Some(Text::new("common.game_busy")), "{account}");
+            drop(session);
+        }
+        let failed = run_cloud_sync("1", OFFLINE, None).await.err().ok_or("synced")?;
+        assert_ne!(failed, Text::new("common.game_busy"));
+        assert!(claim(Game::pc("1", OFFLINE))?.is_some());
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn a_sync_finds_the_saves_only_the_play_tree_had() -> Result<(), Box<dyn std::error::Error>> {
+        let name = "views::library::properties::cloud_saves::tests::a_sync_finds_the_saves_only_the_play_tree_had";
+        let Some(base) = crate::own_library::enter(name)? else {
+            return Ok(());
+        };
+        let library = Library::new(&base);
+        let install = library.common().join("Game");
+        let (saves, added) = (install.join("Saves"), base.join("added"));
+        let extra = format!(r#""CloudSavePath" "{}""#, saves.display());
+        crate::own_library::install(&library, Storefront::Gog, "1", OFFLINE, &extra)?;
+        std::fs::create_dir_all(&saves)?;
+        std::fs::create_dir_all(&added)?;
+        std::fs::write(saves.join("before.sav"), b"save")?;
+        std::fs::write(added.join("mod.txt"), b"mod")?;
+        let mods = GameMods::new(&install, Store::Gog, OFFLINE)?;
+        mods.import_folder(&added, "1", true)?;
+        // As a decanter that did not link the save folder left it.
+        let unknown = Installed {
+            build_id: "A",
+            saves: None,
+            program: None,
+        };
+        let played = mods.prepare("1", unknown)?.ok_or("no play tree")?.root.join("Saves");
+        std::fs::write(played.join("new.sav"), b"save")?;
+
+        assert!(run_cloud_sync("1", OFFLINE, None).await.is_err());
+        assert!(saves.join("new.sav").is_file());
+        Ok(())
+    }
 }

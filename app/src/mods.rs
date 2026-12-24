@@ -306,26 +306,23 @@ fn with_saves_in(
 }
 
 /// [`Play::saves_view`] for a sync asked for outside a launch: `None` when the game keeps its saves in
-/// its own folder, as one with no play tree does. The tree is brought up to date first, since a
-/// save only it has would read as deleted, unless the game is running from it.
-pub async fn saves_view(account_id: &str, game: &InstalledGame) -> Result<Option<InstalledGame>, String> {
+/// its own folder, as one with no play tree does. An idle `tree` is brought up to date first, since a
+/// save only it has would read as deleted.
+pub async fn saves_view(account_id: &str, game: &InstalledGame, tree: Tree) -> Result<Option<InstalledGame>, String> {
     let Some(mods) = for_game(game).filter(|mods| mods.dir().exists()) else {
         return Ok(None);
     };
     let located = Located::of(account_id, game).await;
     let (account, game) = (account_id.to_owned(), game.clone());
-    tokio::task::spawn_blocking(move || {
-        let claim = crate::running::claim(crate::running::Game::pc(&account, &game.game_id));
-        let tree = if claim.is_ok() { Tree::Idle } else { Tree::InUse };
-        saves_view_of(&mods, &account, &game, &located, tree)
-    })
-    .await
-    .map_err(|err| format!("the play tree's preparation stopped: {err}"))?
-    .map_err(|err| format!("the game's mods could not be applied: {err}"))
+    tokio::task::spawn_blocking(move || saves_view_of(&mods, &account, &game, &located, tree))
+        .await
+        .map_err(|err| format!("the play tree's preparation stopped: {err}"))?
+        .map_err(|err| format!("the game's mods could not be applied: {err}"))
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Tree {
+pub enum Tree {
+    /// The caller holds the game ([`hold_saves`]) until it is done with the view.
     Idle,
     /// Its links may be open, so they stay as the launch left them.
     InUse,
@@ -366,11 +363,11 @@ pub async fn choose_saves(account_id: &str, game: &InstalledGame, keep: KeepSave
     let Some(mods) = for_game(game) else {
         return Ok(None);
     };
+    let library = crate::core::library_for_account(account_id).map_err(|err| err.localized())?;
     let located = Located::of(account_id, game).await;
     let (account, game) = (account_id.to_owned(), game.clone());
     tokio::task::spawn_blocking(move || {
-        let _claim = crate::running::claim(crate::running::Game::pc(&account, &game.game_id))
-            .map_err(|busy| busy.localized())?;
+        let _claims = claim_sharing(&library, &game).map_err(|busy| busy.localized())?;
         mods.choose_saves(&account, located.installed(&game), keep)
             .map_err(Text::verbatim)
     })
@@ -442,6 +439,39 @@ fn claim_sharing(library: &Library, game: &InstalledGame) -> Result<Vec<Claim>, 
         .iter()
         .filter_map(|(account, id)| crate::running::claim(Game::pc(account, id)).transpose())
         .collect()
+}
+
+/// A game nothing else plays, syncs or copies saves into for as long as this is kept.
+#[must_use = "the game's saves are only held until this is dropped"]
+pub struct HeldSaves {
+    game: InstalledGame,
+    _claims: Vec<Claim>,
+}
+
+impl HeldSaves {
+    /// Its record as it is while held: what a page read earlier may name a sync that
+    /// [`forget_syncs`] has forgotten since.
+    pub const fn game(&self) -> &InstalledGame {
+        &self.game
+    }
+}
+
+/// Holds the saves of a game for a sync asked for outside a launch, or says who has them.
+pub async fn hold_saves(account_id: &str, game_id: &str) -> Result<HeldSaves, Text> {
+    let library = crate::core::library_for_account(account_id).map_err(|err| err.localized())?;
+    let (account, id) = (account_id.to_owned(), game_id.to_owned());
+    tokio::task::spawn_blocking(move || {
+        let read = || {
+            crate::core::installed_game_in(&library, &account, &id)
+                .ok_or_else(|| Text::new("messages.errors.not_installed"))
+        };
+        let claims = claim_sharing(&library, &read()?).map_err(|busy| busy.localized())?;
+        // Again, since whoever held it until just now may have changed it.
+        let game = read()?;
+        Ok(HeldSaves { game, _claims: claims })
+    })
+    .await
+    .map_err(Text::verbatim)?
 }
 
 impl Play {
@@ -687,6 +717,52 @@ mod tests {
         }
         assert_eq!(claim_sharing(&library, &game)?.len(), 2);
         drop(unrelated);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn choosing_saves_waits_for_every_account_with_the_install() -> Result<(), Box<dyn std::error::Error>> {
+        let name = "mods::tests::choosing_saves_waits_for_every_account_with_the_install";
+        let Some(base) = crate::own_library::enter(name)? else {
+            return Ok(());
+        };
+        let library = Library::new(&base);
+        for account in ["1", "9"] {
+            crate::own_library::install(&library, Storefront::Gog, account, "2", "")?;
+        }
+        let game = library.read_manifest("1", Storefront::Gog, "2").ok_or("manifest")?;
+        for account in ["1", "9"] {
+            let session = crate::running::claim(Game::pc(account, "2"))?;
+            let chosen = choose_saves("1", &game, KeepSaves::Install).await;
+            assert_eq!(chosen, Err(Text::new("common.game_busy")), "{account}");
+            drop(session);
+        }
+        assert_eq!(choose_saves("1", &game, KeepSaves::Install).await, Ok(None));
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn held_saves_are_everyones_and_as_recorded_now() -> Result<(), Box<dyn std::error::Error>> {
+        let name = "mods::tests::held_saves_are_everyones_and_as_recorded_now";
+        let Some(base) = crate::own_library::enter(name)? else {
+            return Ok(());
+        };
+        let library = Library::new(&base);
+        for account in ["1", "9"] {
+            crate::own_library::install(&library, Storefront::Gog, account, "2", r#""CloudSaveLastSync" "100""#)?;
+        }
+        let shown = library.read_manifest("1", Storefront::Gog, "2").ok_or("manifest")?;
+        assert_eq!(shown.cloud_save_last_sync, Some(100));
+        forget_syncs(&library, &shown)?;
+
+        let held = hold_saves("1", "2").await.map_err(|err| err.to_string())?;
+        assert_eq!(held.game().cloud_save_last_sync, None);
+        for account in ["1", "9"] {
+            assert!(crate::running::claim(Game::pc(account, "2")).is_err(), "{account}");
+        }
+        assert!(copy_saves("9", &shown).await.is_err());
+        drop(held);
+        assert_eq!(claim_sharing(&library, &shown)?.len(), 2);
         Ok(())
     }
 

@@ -5,6 +5,8 @@ use std::io;
 use std::path::PathBuf;
 use std::process::Command;
 
+use decanter_core::{Library, Storefront};
+
 const ENTERED: &str = "DECANTER_TEST_ENTERED";
 
 /// Runs the test `name` (its full path) again in a process whose active library is an empty folder.
@@ -37,4 +39,21 @@ pub fn enter(name: &str) -> io::Result<Option<PathBuf>> {
         "{name} failed in its own library:\n{stdout}{}",
         String::from_utf8_lossy(&output.stderr)
     )))
+}
+
+/// Records `id` as installed in `library` for `account`, in the folder `Game`, with `extra` in its manifest.
+pub fn install(library: &Library, storefront: Storefront, account: &str, id: &str, extra: &str) -> io::Result<()> {
+    let manifest = library
+        .manifest_path(account, storefront, id)
+        .ok_or_else(|| io::Error::other("ids"))?;
+    std::fs::create_dir_all(library.common().join("Game"))?;
+    std::fs::create_dir_all(manifest.parent().unwrap_or(&manifest))?;
+    std::fs::write(
+        &manifest,
+        format!(
+            r#""AppState" {{ "storefront" "{}" "accountid" "{account}" "gameid" "{id}" "installdir" "Game"
+                "buildid" "A" {extra} }}"#,
+            storefront.as_str_name()
+        ),
+    )
 }
