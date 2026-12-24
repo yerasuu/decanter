@@ -705,16 +705,17 @@ pub async fn uninstall(
 /// The session of a game nothing runs, or why it can't be uninstalled now.
 async fn claim_stopped(account_id: &str, product_id: &str) -> Result<Option<crate::running::Claim>, Text> {
     let (account, product) = (account_id.to_owned(), product_id.to_owned());
-    let claimed = tokio::task::spawn_blocking(move || {
-        let claim = crate::running::claim(crate::running::Game::pc(&account, &product)).ok()?;
-        (!crate::launch::is_running(&account, &product)).then_some(claim)
+    tokio::task::spawn_blocking(move || {
+        let claimed = crate::running::claim(crate::running::Game::pc(&account, &product));
+        // Asked with the session held, so that no start of it goes unseen.
+        if crate::launch::is_running(&account, &product) {
+            return Err(Text::new("library.detail.uninstall.running"));
+        }
+        claimed.map_err(|busy| busy.localized())
     })
     .await
-    .map_err(Text::verbatim)?;
-    claimed.ok_or_else(|| {
-        tracing::info!(account_id, product_id, "not uninstalled, the game is running");
-        Text::new("library.detail.uninstall.running")
-    })
+    .map_err(Text::verbatim)?
+    .inspect_err(|reason| tracing::info!(account_id, product_id, %reason, "not uninstalled, the game is in use"))
 }
 
 async fn uninstall_store(
@@ -867,3 +868,49 @@ pub(super) async fn remove_steam_shortcut_for(account_id: &str, product_id: &str
 // Files land in a staging directory outside it and only move across once
 // every byte has arrived. `decanter-gog` keeps that directory, with its
 // journal, until the download finishes or a confirmed cancel deletes it.
+
+#[cfg(test)]
+mod tests {
+    use decanter_core::{Library, Storefront};
+
+    use super::*;
+
+    #[tokio::test]
+    async fn a_game_whose_saves_are_syncing_does_not_read_as_running() -> Result<(), Box<dyn std::error::Error>> {
+        let name = "views::library::install::tests::a_game_whose_saves_are_syncing_does_not_read_as_running";
+        let Some(base) = crate::own_library::enter(name)? else {
+            return Ok(());
+        };
+        crate::own_library::install(&Library::new(&base), Storefront::Gog, "1", "2", "")?;
+        let session = crate::running::claim(crate::running::Game::pc("1", "2"))?;
+        let refused = claim_stopped("1", "2").await.err();
+        assert_eq!(refused, Some(Text::new("common.game_busy")));
+        drop(session);
+        assert!(claim_stopped("1", "2").await.is_ok());
+        Ok(())
+    }
+
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn a_game_with_live_processes_reads_as_running() -> Result<(), Box<dyn std::error::Error>> {
+        let name = "views::library::install::tests::a_game_with_live_processes_reads_as_running";
+        let Some(base) = crate::own_library::enter(name)? else {
+            return Ok(());
+        };
+        crate::own_library::install(&Library::new(&base), Storefront::Gog, "1", "2", "")?;
+        let prefix = crate::core::prefix_for("1", "2").ok_or("no prefix")?;
+        let mut process = std::process::Command::new("sleep")
+            .arg("60")
+            .env("WINEPREFIX", prefix.path())
+            .spawn()?;
+        let unclaimed = claim_stopped("1", "2").await.err();
+        let session = crate::running::claim(crate::running::Game::pc("1", "2"));
+        let claimed = claim_stopped("1", "2").await.err();
+        process.kill()?;
+        process.wait()?;
+        drop(session?);
+        let running = Some(Text::new("library.detail.uninstall.running"));
+        assert_eq!([&unclaimed, &claimed], [&running; 2]);
+        Ok(())
+    }
+}
