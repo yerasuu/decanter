@@ -85,6 +85,10 @@ pub(super) struct Header {
     pub(super) install_directory: String,
     pub(super) total_bytes: u64,
     pub(super) files: Vec<HeaderFile>,
+    /// The build's files already in the game's folder, so not downloaded. Outside the plan's hash,
+    /// which `files` settles for a build.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(super) kept: Vec<KeptFile>,
     /// The language tag whose depots the plan took; `None` when it took every depot.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) language: Option<String>,
@@ -100,6 +104,14 @@ pub(super) struct HeaderFile {
     /// None for an install, whose plan hash it then leaves as it was.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) owner: Option<String>,
+}
+
+#[derive(Serialize, Deserialize)]
+pub(super) struct KeptFile {
+    /// Where the build lists it, counting the files that are downloaded.
+    pub(super) position: usize,
+    pub(super) path: String,
+    pub(super) size: u64,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -152,8 +164,29 @@ impl Header {
             install_directory,
             total_bytes: files.iter().map(|file| file.size).sum(),
             files,
+            kept: Vec::new(),
             language,
         })
+    }
+
+    /// Every file of the build, downloaded or kept, in the order it lists them.
+    pub(super) fn paths(&self) -> Vec<String> {
+        let mut paths = Vec::with_capacity(self.files.len() + self.kept.len());
+        let mut files = self.files.iter().map(|file| file.path.clone());
+        for kept in &self.kept {
+            paths.extend(files.by_ref().take(kept.position.saturating_sub(paths.len())));
+            paths.push(kept.path.clone());
+        }
+        paths.extend(files);
+        paths
+    }
+
+    /// The build's size on disk, of which [`Header::total_bytes`] is what is downloaded.
+    pub(super) fn installed_bytes(&self) -> u64 {
+        self.kept
+            .iter()
+            .map(|file| file.size)
+            .fold(self.total_bytes, u64::saturating_add)
     }
 }
 
@@ -302,6 +335,8 @@ pub(super) struct Journal {
     /// lines must not interleave.
     log: tokio::sync::Mutex<LineLog>,
     lock: StagingLock,
+    /// Opened to finish a move a crash cut short.
+    pub(super) is_moving: bool,
 }
 
 impl Journal {
@@ -343,7 +378,7 @@ impl Journal {
 
     /// Deletes the whole download: the end of a confirmed cancel, or of a finished install.
     pub(super) async fn remove(self) -> io::Result<()> {
-        let Self { dir, log, lock } = self;
+        let Self { dir, log, lock, .. } = self;
         drop(log);
         // Unlocked first, since Windows can't delete a file that is still open.
         drop(lock);
@@ -407,7 +442,10 @@ pub(super) async fn open(staging: &Path, header: Header, held: Option<StagingLoc
             CarryOn::Move { log, previous } => {
                 crate::achv_try!(super::pending::clear(staging).await);
                 return Ok(Opened::Move {
-                    journal: Journal::new(staging, log, lock),
+                    journal: Journal {
+                        is_moving: true,
+                        ..Journal::new(staging, log, lock)
+                    },
                     header: *previous,
                 });
             }
@@ -430,6 +468,7 @@ impl Journal {
             dir: staging.to_path_buf(),
             log: tokio::sync::Mutex::new(log),
             lock,
+            is_moving: false,
         }
     }
 }
@@ -476,7 +515,8 @@ async fn carry_on(staging: &Path, previous: Header, header: &Header) -> anyhow::
             Ok(CarryOn::Download {
                 log: swapped,
                 starts,
-                switch: Some(switch),
+                // The same build plans other files when those on disk changed meanwhile.
+                switch: (previous.build_id != header.build_id).then_some(switch),
             })
         }
         Phase::Downloading => {
@@ -868,8 +908,13 @@ async fn read_header(staging: &Path) -> Result<Option<Header>, Discarded> {
     }
     // Checked where they come back from disk: finishing a move joins them onto the library.
     let is_safe = |path: &str| sanitize_relative_path(path).is_some_and(|safe| safe.as_os_str() == path);
-    if let Some(file) = header.files.iter().find(|file| !is_safe(&file.path)) {
-        return Err(Discarded::Unreadable(format!("unsafe path {:?}", file.path)));
+    let mut paths = header
+        .files
+        .iter()
+        .map(|file| &file.path)
+        .chain(header.kept.iter().map(|file| &file.path));
+    if let Some(path) = paths.find(|path| !is_safe(path)) {
+        return Err(Discarded::Unreadable(format!("unsafe path {path:?}")));
     }
     Ok(Some(header))
 }

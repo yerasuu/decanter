@@ -443,7 +443,7 @@ pub async fn unused_language_files(
 /// Files a depot of another language may list that the game needs whatever its language: the
 /// `goggame-<id>.info` the launch and the language are read from, and the Galaxy library the
 /// achievement hook stands in for.
-fn is_kept_regardless(relative: &str) -> bool {
+pub(super) fn is_kept_regardless(relative: &str) -> bool {
     let name = Path::new(relative)
         .file_name()
         .and_then(|name| name.to_str())

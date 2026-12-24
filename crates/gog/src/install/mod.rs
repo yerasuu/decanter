@@ -13,6 +13,7 @@
 //! [`unfinished`] finds the downloads that did stop,
 //! [`tracking`] is the process-wide bookkeeping [`cancel`] and [`pause`] need,
 //! [`queue`] the order downloads take their turn in,
+//! [`update`] what an install over an earlier one keeps and removes,
 //! [`program`] guesses which file launches the game once it's all in
 //! place, and [`redist`] fetches the redistributables the build names.
 
@@ -33,6 +34,7 @@ mod redist;
 mod staging;
 mod tracking;
 mod unfinished;
+mod update;
 mod verify;
 
 pub use decanter_runtime::install::Progress;
@@ -58,6 +60,7 @@ use pending::{Entered, Pending};
 use plan::{Languages, Plan};
 use staging::{move_into_library, staging_in, staging_root};
 use tracking::{InstallKey, Settling, Stop, active, claim};
+use update::Update;
 
 /// Kept free beyond what a download still needs, at least: the disk is never filled to its last
 /// byte, which other programs (and the move into the library) need too.
@@ -101,6 +104,10 @@ const MIN_MARGIN: u64 = 1024 * 1024 * 1024;
 /// On success an appmanifest records the install — where the files are,
 /// which build (and branch), and, when it could be identified, what
 /// launches it.
+///
+/// Files the build shares with what is on disk are checked there instead of
+/// downloaded, and those only the installed build shipped are deleted once the
+/// new ones are in (see [`update`]).
 ///
 /// What a download fetched is journalled in its staging folder, so a later
 /// `install` of the same product carries on from it, keeping what a newer
@@ -209,20 +216,27 @@ async fn install_run(
         wanted: request.languages.as_deref(),
         is_only_language: false,
     };
-    let planning = plan_install(
-        library,
-        account_id,
-        game_id,
-        parent_id,
-        request.branch.as_deref(),
-        request.build_id.as_deref(),
-        languages,
-    );
+    let planning = async {
+        let (plan, branch) = crate::achv_try!(
+            plan_install(
+                library,
+                account_id,
+                game_id,
+                parent_id,
+                request.branch.as_deref(),
+                request.build_id.as_deref(),
+                languages,
+            )
+            .await
+        );
+        let update = crate::achv_try!(update::prepare(library, &request, &plan).await);
+        anyhow::Ok((plan, branch, update))
+    };
     let Some(planned) = tracking::until_stopped(&key, planning).await else {
         drop(turn);
         return Err(stopped_queued(entered, pending, &key).await);
     };
-    let (plan, effective_branch) = match planned {
+    let (plan, effective_branch, update) = match planned {
         Ok(resolved) => resolved,
         Err(err) => return Err(unplanned(entered, err).await),
     };
@@ -232,6 +246,7 @@ async fn install_run(
         request,
         effective_branch.as_deref(),
         plan,
+        update,
         entered,
         &mut on_progress,
     )
@@ -443,6 +458,7 @@ async fn install_into(
     request: Request,
     branch: Option<&str>,
     plan: Plan,
+    update: Update,
     entered: Entered,
     on_progress: &mut (impl FnMut(Progress) + Send + 'static),
 ) -> anyhow::Result<()> {
@@ -493,14 +509,19 @@ async fn install_into(
         }
         None
     };
-    let downloads = plan.downloads();
-    let header = crate::achv_try!(Header::new(
+    let Update {
+        downloads,
+        kept,
+        installed,
+    } = update;
+    let mut header = crate::achv_try!(Header::new(
         request,
         plan.version.clone(),
         plan.install_directory.clone(),
         plan.language.as_ref().map(|picked| picked.tag.clone()),
         &downloads
     ));
+    header.kept = kept;
     if let Some(picked) = plan.language.as_ref().filter(|picked| !picked.is_wanted) {
         tracing::warn!(
             product_id,
@@ -513,9 +534,49 @@ async fn install_into(
 
     // Everything downloaded: only now does anything appear in the
     // library, so an install is all-or-nothing.
+    let missing = update::count_missing(&destination_root, &header.kept).await;
+    if missing > 0 && journal.is_moving {
+        tracing::warn!(
+            product_id,
+            missing,
+            "installed files the update kept changed before its move finished, a repair fetches them"
+        );
+    } else if missing > 0 {
+        tracing::error!(
+            product_id,
+            missing,
+            "installed files the update kept changed while it downloaded"
+        );
+        anyhow::bail!("{missing} installed files changed during the download; start it again to fetch them");
+    }
     crate::achv_try!(move_staged(&journal, &destination_root, product_id).await);
 
-    let relative_paths: Vec<String> = header.files.iter().map(|file| file.path.clone()).collect();
+    // Before the install is recorded, so a crash in between still knows which build shipped them.
+    let installed = match installed {
+        // A move a crash cut short lands the build it was moving, not the one planned now.
+        Some(planned) if planned.build_id != header.build_id => {
+            update::installed(library, &header.request, &header.build_id).await
+        }
+        other => other,
+    };
+    let measured = match installed {
+        Some(mut installed) => {
+            let owner = header.request.parent_id.as_deref().unwrap_or(product_id);
+            if library.install_dir_is_shared(&install_dir_name, account_id, owner) {
+                tracing::info!(
+                    product_id,
+                    install_dir = install_dir_name,
+                    "another profile has the game installed here, keeping obsolete files"
+                );
+            } else {
+                installed.remove_obsolete(&destination_root, product_id).await;
+            }
+            installed.size_on_disk(&destination_root).await
+        }
+        None => None,
+    };
+
+    let relative_paths = header.paths();
     let file_count = relative_paths.len();
     let downloaded = header.total_bytes;
 
@@ -540,7 +601,9 @@ async fn install_into(
             title,
             build_id: header.build_id.clone(),
         };
-        crate::achv_try!(record_dlc(library, &parent, product_id, dlc, downloaded, file_count));
+        let added = header.installed_bytes();
+        crate::achv_try!(record_dlc(library, &parent, product_id, dlc, measured, added));
+        tracing::info!(product_id, file_count, bytes = downloaded, "install completed (dlc)");
         finish(journal, product_id).await;
         return Ok(());
     }
@@ -567,6 +630,12 @@ async fn install_into(
     let last_played = previous.as_ref().and_then(|game| game.last_played);
     let cloud_save_path = previous.as_ref().and_then(|game| game.cloud_save_path.clone());
     let cloud_save_last_sync = previous.as_ref().and_then(|game| game.cloud_save_last_sync);
+    let size_on_disk = measured.unwrap_or_else(|| {
+        // Its DLC are in the recorded size and can't be told apart from it.
+        let recorded = previous.as_ref().filter(|game| !game.dlcs.is_empty());
+        let recorded = recorded.and_then(|game| game.size_on_disk).unwrap_or(0);
+        header.installed_bytes().max(recorded)
+    });
 
     crate::achv_try!(
         library
@@ -577,7 +646,7 @@ async fn install_into(
                 name: title,
                 install_dir: install_dir_name,
                 build_id: header.build_id.clone(),
-                size_on_disk: Some(downloaded),
+                size_on_disk: Some(size_on_disk),
                 size_fingerprint: None,
                 launch_executable,
                 last_played,
@@ -626,8 +695,8 @@ async fn fetch_redist(library: &Library, account_id: &str, product_id: &str, dep
 
 /// The room a download still needs on `staging`'s disk against what it has:
 /// what is left of it, plus the larger of [`MIN_MARGIN`] and 2 % of its size
-/// (#1277, §2.5). An update counts whole, since staging holds a second copy
-/// of the game until the move. `None` when the free space can't be read.
+/// (#1277, §2.5). What an update downloads counts whole, since staging holds a
+/// second copy of it until the move. `None` when the free space can't be read.
 fn room(staging: &Path, total: u64, done: u64) -> Option<Room> {
     let Some((free, _)) = decanter_core::disk_usage(staging) else {
         return None;
@@ -871,8 +940,8 @@ fn record_dlc(
     parent: &InstalledGame,
     product_id: &str,
     dlc: InstalledDlc,
-    downloaded: u64,
-    file_count: usize,
+    measured: Option<u64>,
+    added: u64,
 ) -> anyhow::Result<()> {
     // Read again because the download took a while: a launch, a settings change or another DLC may
     // have written the manifest since `parent` was read.
@@ -885,17 +954,18 @@ fn record_dlc(
             ))
             .inspect_err(|err| tracing::error!(product_id, error = %err, "recording the installed dlc failed"))
     );
-    parent.dlcs.insert(product_id.to_string(), dlc);
-    // The DLC's bytes are in the same directory, so the game's
-    // recorded size has to grow by them.
-    parent.size_on_disk = Some(parent.size_on_disk.unwrap_or(0) + downloaded);
+    let added = if parent.dlcs.insert(product_id.to_string(), dlc).is_some() {
+        0
+    } else {
+        added
+    };
+    parent.size_on_disk = measured.or_else(|| Some(parent.size_on_disk.unwrap_or(0).saturating_add(added)));
     crate::achv_try!(
         library
             .write_manifest(&parent)
             .inspect_err(|err| tracing::error!(product_id, error = %err, "recording the installed dlc failed"))
             .context("recording the DLC on its game")
     );
-    tracing::info!(product_id, file_count, bytes = downloaded, "install completed (dlc)");
     Ok(())
 }
 
@@ -1108,10 +1178,10 @@ mod tests {
         meanwhile.dlcs.insert("3".to_owned(), dlc("Other"));
         library.write_manifest(&meanwhile)?;
 
-        let recorded = record_dlc(&library, &before, "4", dlc("New"), 10, 1);
+        let recorded = record_dlc(&library, &before, "4", dlc("New"), None, 10);
         let after = library.read_manifest("1", Storefront::Gog, "2");
         library.remove_manifest("1", Storefront::Gog, "2")?;
-        let uninstalled = record_dlc(&library, &before, "4", dlc("New"), 10, 1);
+        let uninstalled = record_dlc(&library, &before, "4", dlc("New"), None, 10);
         let is_back = library.read_manifest("1", Storefront::Gog, "2").is_some();
         std::fs::remove_dir_all(&base)?;
 
@@ -1122,6 +1192,300 @@ mod tests {
         assert_eq!(after.dlcs.keys().collect::<Vec<_>>(), ["3", "4"]);
         assert!(uninstalled.is_err());
         assert!(!is_back);
+        Ok(())
+    }
+
+    /// Files as `name` and content, one chunk each, served zlib-compressed by `serve`.
+    fn planned(port: u16, files: &[(&str, &str)]) -> anyhow::Result<Vec<plan::PlannedFile>> {
+        files
+            .iter()
+            .map(|(name, content)| {
+                let packed = packed(content)?;
+                Ok(plan::PlannedFile {
+                    relative_path: (*name).to_owned(),
+                    chunks: vec![download::ChunkSource {
+                        url: url::Url::parse(&format!("http://127.0.0.1:{port}/{name}"))?,
+                        compressed_md5: md5::compute(&packed).0,
+                        md5: md5::compute(content).0,
+                        size: content.len(),
+                    }],
+                    is_executable: false,
+                })
+            })
+            .collect()
+    }
+
+    fn packed(content: &str) -> anyhow::Result<Vec<u8>> {
+        use std::io::Write as _;
+        let mut encoder = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::fast());
+        encoder.write_all(content.as_bytes())?;
+        Ok(encoder.finish()?)
+    }
+
+    type Requested = std::sync::Arc<tokio::sync::Mutex<Vec<String>>>;
+
+    async fn serve(files: &'static [(&'static str, &'static str)]) -> anyhow::Result<(u16, Requested)> {
+        use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+        let port = listener.local_addr()?.port();
+        let requested = Requested::default();
+        let seen = std::sync::Arc::clone(&requested);
+        tokio::spawn(async move {
+            while let Ok((mut stream, _)) = listener.accept().await {
+                let mut request = vec![0; 4096];
+                let read = stream.read(&mut request).await?;
+                let text = String::from_utf8_lossy(request.get(..read).unwrap_or_default()).into_owned();
+                let name = text
+                    .split(' ')
+                    .nth(1)
+                    .unwrap_or_default()
+                    .trim_start_matches('/')
+                    .to_owned();
+                let content = files
+                    .iter()
+                    .find(|(file, _)| *file == name)
+                    .map_or("", |(_, content)| *content);
+                let body = packed(content)?;
+                seen.lock().await.push(name);
+                let head = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                    body.len()
+                );
+                stream.write_all(head.as_bytes()).await?;
+                stream.write_all(&body).await?;
+            }
+            anyhow::Ok(())
+        });
+        Ok((port, requested))
+    }
+
+    fn request(product_id: &str, parent_id: Option<&str>) -> Request {
+        Request {
+            kind: Kind::Install,
+            account_id: "7".to_owned(),
+            product_id: product_id.to_owned(),
+            parent_id: parent_id.map(str::to_owned),
+            title: "Game".to_owned(),
+            branch: None,
+            build_id: None,
+            languages: None,
+            is_only_language: false,
+        }
+    }
+
+    /// Product 2 at build A with DLC 3, whose folder holds `files`.
+    fn installed_game(name: &str, files: &[(&str, &str)]) -> anyhow::Result<(Library, std::path::PathBuf)> {
+        let root = std::env::temp_dir().join(format!("decanter-{name}-{}", std::process::id()));
+        let library = Library::new(&root);
+        let manifest = library.manifest_path("7", Storefront::Gog, "2").context("ids")?;
+        std::fs::create_dir_all(manifest.parent().context("parent")?)?;
+        std::fs::write(
+            &manifest,
+            r#""AppState" { "storefront" "STOREFRONT_GOG" "accountid" "7" "gameid" "2" "installdir" "Game" "buildid" "A"
+                "SizeOnDisk" "1000" "InstalledDLC" { "3" { "title" "DLC" "buildid" "A" } } }"#,
+        )?;
+        let game = root.join("common").join("Game");
+        for (path, content) in files {
+            let path = game.join(path);
+            std::fs::create_dir_all(path.parent().context("parent")?)?;
+            std::fs::write(path, content)?;
+        }
+        Ok((library, game))
+    }
+
+    async fn update_to_b(
+        library: &Library,
+        request: Request,
+        plan: Plan,
+        installed: Option<update::Installed>,
+    ) -> anyhow::Result<()> {
+        let mut update = update::prepare(library, &request, &plan).await?;
+        update.installed = installed;
+        let staging = staging_in(library.root(), "7", &request.product_id)?;
+        let entered = pending::enter(&staging, &Pending::new(request.clone(), Vec::new())).await;
+        install_into(library, request, None, plan, update, entered, &mut |_| {}).await
+    }
+
+    fn build_b(files: Vec<plan::PlannedFile>) -> Plan {
+        Plan {
+            // No redistributables to ask GOG for.
+            system: decanter_core::GameSystem::MacOs,
+            version: "B".to_owned(),
+            install_directory: "Game".to_owned(),
+            files,
+            language: None,
+            dependencies: Vec::new(),
+        }
+    }
+
+    #[tokio::test]
+    async fn an_update_fetches_only_what_changed_and_drops_what_the_build_no_longer_ships() -> anyhow::Result<()> {
+        const B: &[(&str, &str)] = &[("data/a", "same"), ("c", "new file")];
+        let on_disk = [
+            ("data/a", "same"),
+            ("b", "gone in B"),
+            ("Config.ini", "edited by the user"),
+            ("save.dat", "written by the game"),
+            ("dlc.pak", "of the dlc"),
+        ];
+        let (library, game) = installed_game("update", &on_disk)?;
+        let (port, requested) = serve(B).await?;
+        let shipped = [
+            ("data/a", "same"),
+            ("b", "gone in B"),
+            ("Config.ini", "default"),
+            ("dlc.pak", "of the dlc"),
+            ("../outside", "x"),
+        ];
+        std::fs::write(game.with_file_name("outside"), "x")?;
+        let listed = [
+            ("data/a", "same"),
+            ("c", "new file"),
+            ("DLC.pak", "of the dlc"),
+            ("dlc.pak", "of the dlc"),
+        ];
+        let installed = update::tests::installed("B", &shipped, &listed);
+
+        let outcome = update_to_b(
+            &library,
+            request("2", None),
+            build_b(planned(port, B)?),
+            Some(installed),
+        )
+        .await;
+        let left: Vec<bool> = ["data/a", "b", "c", "Config.ini", "save.dat", "dlc.pak", "../outside"]
+            .iter()
+            .map(|path| game.join(path).exists())
+            .collect();
+        let record = library.read_manifest("7", Storefront::Gog, "2");
+        std::fs::remove_dir_all(library.root())?;
+
+        outcome?;
+        assert_eq!(left, [true, false, true, true, true, true, true]);
+        assert_eq!(*requested.lock().await, ["c"]);
+        let record = record.context("record")?;
+        assert_eq!((record.build_id.as_str(), record.size_on_disk), ("B", Some(4 + 8 + 10)));
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn an_update_with_no_list_of_the_installed_build_removes_nothing() -> anyhow::Result<()> {
+        const B: &[(&str, &str)] = &[("a", "same")];
+        let (library, game) = installed_game("update-unknown", &[("a", "same"), ("b", "gone in B")])?;
+        let (port, requested) = serve(B).await?;
+        let outcome = update_to_b(&library, request("2", None), build_b(planned(port, B)?), None).await;
+        let kept = game.join("b").exists();
+        let record = library.read_manifest("7", Storefront::Gog, "2");
+        std::fs::remove_dir_all(library.root())?;
+
+        outcome?;
+        assert!(kept && requested.lock().await.is_empty());
+        assert_eq!(record.and_then(|game| game.size_on_disk), Some(1000));
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn updating_a_dlc_does_not_count_it_twice() -> anyhow::Result<()> {
+        const B: &[(&str, &str)] = &[("dlc.pak", "of the dlc, longer")];
+        let (library, _) = installed_game("update-dlc", &[("a", "same"), ("dlc.pak", "of the dlc")])?;
+        let (port, _) = serve(B).await?;
+        let installed = update::tests::installed("B", &[("dlc.pak", "of the dlc")], &[("a", "same"), ("dlc.pak", "")]);
+        let outcome = update_to_b(
+            &library,
+            request("3", Some("2")),
+            build_b(planned(port, B)?),
+            Some(installed),
+        )
+        .await;
+        let record = library.read_manifest("7", Storefront::Gog, "2");
+        std::fs::remove_dir_all(library.root())?;
+
+        outcome?;
+        assert_eq!(record.and_then(|game| game.size_on_disk), Some(4 + 18));
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn a_shared_folder_keeps_what_another_profile_may_need() -> anyhow::Result<()> {
+        const B: &[(&str, &str)] = &[("a", "same")];
+        let (library, game) = installed_game("update-shared", &[("a", "same"), ("b", "gone in B")])?;
+        let other = library.manifest_path("9", Storefront::Gog, "2").context("ids")?;
+        std::fs::create_dir_all(other.parent().context("parent")?)?;
+        std::fs::write(
+            &other,
+            r#""AppState" { "storefront" "STOREFRONT_GOG" "accountid" "9" "gameid" "2" "installdir" "Game" "buildid" "A" }"#,
+        )?;
+        let (port, _) = serve(B).await?;
+        let installed = update::tests::installed("B", &[("b", "gone in B")], &[("a", "same")]);
+        let outcome = update_to_b(
+            &library,
+            request("2", None),
+            build_b(planned(port, B)?),
+            Some(installed),
+        )
+        .await;
+        let kept = game.join("b").exists();
+        std::fs::remove_dir_all(library.root())?;
+
+        outcome?;
+        assert!(kept);
+        Ok(())
+    }
+
+    /// Build B over a game that has `a` already, stopped before its move because `a` went meanwhile.
+    async fn stopped_before_its_move(name: &str) -> anyhow::Result<(Library, std::path::PathBuf, u16, Requested)> {
+        const B: &[(&str, &str)] = &[("a", "same"), ("c", "new file")];
+        let (library, game) = installed_game(name, &[("a", "same")])?;
+        let (port, requested) = serve(B).await?;
+        let (request, plan) = (request("2", None), build_b(planned(port, B)?));
+        let update = update::prepare(&library, &request, &plan).await?;
+        std::fs::remove_file(game.join("a"))?;
+        let entered = pending::enter(
+            &staging_in(library.root(), "7", "2")?,
+            &Pending::new(request.clone(), Vec::new()),
+        )
+        .await;
+        let outcome = install_into(&library, request, None, plan, update, entered, &mut |_| {}).await;
+        anyhow::ensure!(
+            outcome.is_err() && !game.join("c").exists(),
+            "moved in without a file it relied on"
+        );
+        Ok((library, game, port, requested))
+    }
+
+    #[tokio::test]
+    async fn a_file_gone_during_the_download_is_fetched_by_the_next_try() -> anyhow::Result<()> {
+        let (library, game, port, requested) = stopped_before_its_move("update-gone").await?;
+        let plan = build_b(planned(port, &[("a", "same"), ("c", "new file")])?);
+        let outcome = update_to_b(&library, request("2", None), plan, None).await;
+        let is_whole = game.join("a").exists() && game.join("c").exists();
+        std::fs::remove_dir_all(library.root())?;
+
+        outcome?;
+        assert!(is_whole);
+        assert_eq!(*requested.lock().await, ["c", "a"]);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn a_move_cut_short_is_finished_as_the_build_it_was_moving() -> anyhow::Result<()> {
+        let (library, game, port, requested) = stopped_before_its_move("update-moving").await?;
+        std::fs::write(game.join("a"), "same")?;
+        let log = staging_in(library.root(), "7", "2")?.join("progress.log");
+        let (mut log, _) = decanter_runtime::journal::LineLog::open(&log).await?;
+        log.append(br#"{"t":"moving"}"#).await?;
+        drop(log);
+        let mut newer = build_b(planned(port, &[("z", "of build C")])?);
+        newer.version = "C".to_owned();
+        let outcome = update_to_b(&library, request("2", None), newer, None).await;
+        let is_whole = game.join("a").exists() && game.join("c").exists() && !game.join("z").exists();
+        let record = library.read_manifest("7", Storefront::Gog, "2");
+        std::fs::remove_dir_all(library.root())?;
+
+        outcome?;
+        assert!(is_whole);
+        assert_eq!(record.map(|game| game.build_id).as_deref(), Some("B"));
+        assert_eq!(*requested.lock().await, ["c"]);
         Ok(())
     }
 }
