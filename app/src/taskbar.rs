@@ -96,6 +96,9 @@ fn exec_arg(arg: &str) -> String {
             }
             '\\' => quoted.push_str("\\\\\\\\"),
             '%' => quoted.push_str("%%"),
+            '\n' => quoted.push_str("\\n"),
+            '\t' => quoted.push_str("\\t"),
+            '\r' => quoted.push_str("\\r"),
             _ => quoted.push(ch),
         }
     }
@@ -590,4 +593,24 @@ fn retarget_exec(text: &str, quoted: &str) -> String {
 fn key_of(path: &Path) -> Option<String> {
     let name = path.file_name()?.to_str()?;
     name.strip_prefix("game.")?.strip_suffix(".desktop").map(str::to_owned)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_exec_argument_stays_one_quoted_word() {
+        assert_eq!(exec_arg(""), r#""""#);
+        assert_eq!(exec_arg("a b;c"), r#""a b;c""#);
+        assert_eq!(exec_arg(r#"""#), r#""\\"""#);
+        assert_eq!(exec_arg("$(id) `id`"), r#""\\$(id) \\`id\\`""#);
+        assert_eq!(exec_arg(r"\"), r#""\\\\""#);
+        assert_eq!(exec_arg("100% %f"), r#""100%% %%f""#);
+    }
+
+    #[test]
+    fn an_exec_argument_never_breaks_the_entry_line() {
+        assert_eq!(exec_arg("a\nExec=evil\r\t"), r#""a\nExec=evil\r\t""#);
+    }
 }
