@@ -4,7 +4,9 @@
 //! the user opened stays a launcher that is never rewritten. A file the
 //! installed release already has is reused, one it holds the base of is
 //! patched, and only the rest is downloaded whole; every file is checked
-//! against the signed manifest before the tree is published.
+//! against the signed manifest before the tree is published. A release that
+//! can't be installed that way is its whole signed AppImage, kept as that
+//! folder's launcher.
 
 use std::io::{self, Read as _, Write as _};
 use std::path::{Path, PathBuf};

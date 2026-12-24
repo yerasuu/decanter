@@ -99,11 +99,9 @@ settings.general.updates.ahead: Este build é mais novo que a última versão pu
 settings.general.updates.available: 'Há uma nova versão: %{tag}.'
 settings.general.updates.install: Baixar e instalar
 settings.general.updates.no_key: Este build não traz uma chave de assinatura, então não consegue verificar nem instalar novas versões sozinho.
-settings.general.updates.managed: O Decanter não consegue gravar em %{dir}, onde este AppImage está, então instala as atualizações na própria pasta; esta cópia abre a mais recente de lá.
 settings.general.updates.downloading: Baixando… %{done}
 settings.general.updates.downloading_of: Baixando… %{done} de %{total}
 settings.general.updates.installed_update: '%{tag} está instalada e a assinatura foi verificada. Ela será usada na próxima vez que você abrir o Decanter.'
-settings.general.updates.installed_managed: '%{tag} está instalada na pasta própria do Decanter e a assinatura foi verificada. Ela será usada na próxima vez que você abrir o Decanter, inclusive a partir desta cópia.'
 settings.general.updates.restart_now: Reiniciar agora
 settings.general.updates.none: Nenhuma versão foi publicada no GitHub ainda.
 settings.general.updates.notes: Notas da versão

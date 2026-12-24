@@ -56,12 +56,14 @@ implemented.
   libraries, active library and profile), to be added.
 - `~/.local/share/applications/decanter/`: one symlink per game; Plasma
   only reads its application folders.
-- `$XDG_DATA_HOME/dev.decanter.Decanter/` (`Decanter-x86_64.AppImage` and
-  `version`): decanter's own copy, where releases go when the AppImage the
-  user started sits in a folder decanter can't write to; that AppImage
-  hands over to the copy while it is newer. It has to start before any
-  library is known, and it isn't under `$XDG_DATA_HOME/decanter/`, whose
-  leftovers Storage deletes.
+- `$XDG_DATA_HOME/dev.decanter.Decanter/`: the releases decanter installs of
+  itself, `versions/<tag>/` with `current` naming the newest, and the update
+  state beside them (`trial`, `good`, `bad`). The AppImage the user opened is
+  never rewritten and hands over to `current` while it is newer. It has to
+  start before any library is known, and it isn't under
+  `$XDG_DATA_HOME/decanter/`, whose leftovers Storage deletes. An older
+  decanter kept a single copy there (`Decanter-x86_64.AppImage` and
+  `version`), still started while it is the newest.
 - Keyring (`dev.decanter.Decanter`): GOG tokens, the SteamGridDB key and
   the shadNet password and token of PS online play (`shadnet/<NPID>/…`;
   the server addresses, NPID and switches stay in the port's

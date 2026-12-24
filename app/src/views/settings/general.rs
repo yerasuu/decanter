@@ -7,7 +7,7 @@
 //! folder, or whole over itself or into decanter's own copy, the user's
 //! Nexus Mods key, and debug mode.
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use decanter_core::UpdateMode;
 use decanter_core::capabilities::Feature;
@@ -455,7 +455,7 @@ impl GeneralTab {
         .detach();
     }
 
-    fn install_release(&mut self, release: &Release, appimage: PathBuf, cx: &mut Context<Self>) {
+    fn install_release(&mut self, release: &Release, cx: &mut Context<Self>) {
         let updates = AppState::get(cx).updates.clone();
         let is_free = updates.update(cx, |updates, cx| {
             let is_free = !updates.is_installing;
@@ -471,7 +471,7 @@ impl GeneralTab {
         cx.notify();
         let tag = release.tag.clone();
         cx.spawn(async move |this, cx| {
-            let outcome = self_update::install(&tag, &appimage, |done, total| {
+            let outcome = self_update::install(&tag, |done, total| {
                 let _ = this.update(cx, |this, cx| {
                     this.install = Some(Install::Downloading { done, total });
                     cx.notify();
@@ -499,12 +499,11 @@ impl GeneralTab {
         .detach();
     }
 
-    /// What a newer release offers: the button that installs it over this
-    /// AppImage and how far that got, or why it can't be offered here.
+    /// What a newer release offers: the button that installs it for this
+    /// AppImage to start and how far that got, or why it can't be offered here.
     fn install_section(&self, release: &Release, cx: &Context<Self>) -> impl IntoElement {
-        let (appimage, original) = match &self.availability {
-            Availability::AppImage(appimage) => (appimage, None),
-            Availability::Managed { managed, original } => (managed, original.as_deref()),
+        match self.availability {
+            Availability::AppImage => {}
             Availability::NoKey => {
                 return column()
                     .child(inline(button(
@@ -516,7 +515,7 @@ impl GeneralTab {
                     .child(theme::muted(t!("settings.general.updates.no_key")));
             }
             Availability::Elsewhere => return column(),
-        };
+        }
         let updates = AppState::get(cx).updates.read(cx);
         let installed = match &self.install {
             Some(Install::Installed { tag, restart }) => Some((tag, restart)),
@@ -526,11 +525,7 @@ impl GeneralTab {
         };
         if let Some((tag, restart)) = installed {
             let restart = restart.clone();
-            let installed = if original.is_some() {
-                t!("settings.general.updates.installed_managed", tag = tag)
-            } else {
-                t!("settings.general.updates.installed_update", tag = tag)
-            };
+            let installed = t!("settings.general.updates.installed_update", tag = tag);
             return column().child(div().child(installed)).child(inline(
                 button(
                     "restart-decanter",
@@ -565,12 +560,7 @@ impl GeneralTab {
         let is_background = downloading.is_none() && updates.is_installing;
         let busy = downloading.is_some() || is_background;
         let release = release.clone();
-        let appimage = appimage.clone();
-        let managed = original
-            .and_then(Path::parent)
-            .map(|dir| theme::muted(t!("settings.general.updates.managed", dir = dir.display().to_string())));
         column()
-            .children(managed)
             .child(inline(
                 button(
                     "install-decanter-release",
@@ -580,7 +570,7 @@ impl GeneralTab {
                 )
                 .when(!busy, |b| {
                     b.on_click(cx.listener(move |this, _, _, cx| {
-                        this.install_release(&release, appimage.clone(), cx);
+                        this.install_release(&release, cx);
                     }))
                 }),
             ))
@@ -617,10 +607,7 @@ impl GeneralTab {
     fn release_section(&self, cx: &Context<Self>) -> impl IntoElement {
         let checking = self.checking_release;
         // Where this build can't install a release itself, its page is where to get it.
-        let page_label = if matches!(
-            self.availability,
-            Availability::AppImage(_) | Availability::Managed { .. }
-        ) {
+        let page_label = if self.availability == Availability::AppImage {
             t!("settings.general.updates.notes")
         } else {
             t!("settings.general.updates.download_page")

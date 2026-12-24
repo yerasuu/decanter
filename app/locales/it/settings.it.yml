@@ -99,11 +99,9 @@ settings.general.updates.ahead: "Questa build è più recente dell'ultima versio
 settings.general.updates.available: "È disponibile una nuova versione: %{tag}."
 settings.general.updates.install: Scarica e installa
 settings.general.updates.no_key: "Questa build non include una chiave di firma, quindi non può verificare né installare da sola nuove versioni."
-settings.general.updates.managed: "Decanter non può scrivere in %{dir}, dove si trova questo AppImage, quindi installa gli aggiornamenti nella propria cartella; questa copia apre da lì la più recente."
 settings.general.updates.downloading: "Download… %{done}"
 settings.general.updates.downloading_of: "Download… %{done} di %{total}"
 settings.general.updates.installed_update: "%{tag} è installata e la sua firma è stata verificata. Verrà usata alla prossima apertura di Decanter."
-settings.general.updates.installed_managed: "%{tag} è installata nella cartella di Decanter e la sua firma è stata verificata. Verrà usata alla prossima apertura di Decanter, anche da questa copia."
 settings.general.updates.restart_now: Riavvia ora
 settings.general.updates.none: Su GitHub non è ancora stata pubblicata nessuna versione.
 settings.general.updates.notes: Note di rilascio

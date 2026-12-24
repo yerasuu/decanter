@@ -99,11 +99,9 @@ settings.general.updates.ahead: Dieser Build ist neuer als die neueste veröffen
 settings.general.updates.available: 'Eine neue Version ist erschienen: %{tag}.'
 settings.general.updates.install: Herunterladen und installieren
 settings.general.updates.no_key: Dieser Build enthält keinen Signaturschlüssel und kann neue Versionen daher nicht selbst prüfen oder installieren.
-settings.general.updates.managed: Decanter kann nicht in %{dir} schreiben, wo dieses AppImage liegt, und installiert Updates deshalb in seinem eigenen Ordner; diese Kopie öffnet von dort die neueste.
 settings.general.updates.downloading: Wird heruntergeladen… %{done}
 settings.general.updates.downloading_of: Wird heruntergeladen… %{done} von %{total}
 settings.general.updates.installed_update: '%{tag} ist installiert und die Signatur geprüft. Es wird beim nächsten Öffnen von Decanter verwendet.'
-settings.general.updates.installed_managed: '%{tag} ist im eigenen Ordner von Decanter installiert und die Signatur geprüft. Es wird beim nächsten Öffnen von Decanter verwendet, auch von dieser Kopie aus.'
 settings.general.updates.restart_now: Jetzt neu starten
 settings.general.updates.none: Auf GitHub wurde noch keine Version veröffentlicht.
 settings.general.updates.notes: Versionshinweise

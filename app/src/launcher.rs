@@ -103,15 +103,14 @@ fn steam_arg(arg: &str) -> String {
 /// that command line is the development shell's, so it is never written into an entry, and
 /// decanter alone fails to start outside that shell.
 pub fn binary() -> Option<(PathBuf, bool)> {
-    let named = |key| {
-        std::env::var_os(key)
-            .map(PathBuf::from)
-            .filter(|path| path.is_absolute() && path.is_file() && !is_loader(path))
-    };
-    if let Some(appimage) = named("APPIMAGE") {
+    let is_binary = |path: &PathBuf| path.is_absolute() && path.is_file() && !is_loader(path);
+    if let Some(appimage) = crate::self_update::opened_path().filter(is_binary) {
         return Some((appimage, true));
     }
-    if let Some(launcher) = named("DECANTER_LAUNCHER") {
+    if let Some(launcher) = std::env::var_os("DECANTER_LAUNCHER")
+        .map(PathBuf::from)
+        .filter(is_binary)
+    {
         return Some((launcher, false));
     }
     let exe = std::env::current_exe().ok()?;

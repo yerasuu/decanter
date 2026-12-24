@@ -91,8 +91,9 @@ chmod +x Decanter-x86_64.AppImage
 ```
 
 The AppImage carries the glibc it was built against, so it also runs on
-hosts with an older one, such as SteamOS. To update, replace the file with
-a newer release. The AppImage is portable: at every start decanter points
+hosts with an older one, such as SteamOS. Decanter installs newer releases
+itself (Settings > General) in its own folder, and the file you downloaded
+starts the newest one. The AppImage is portable: at every start decanter points
 each game's desktop entry at the AppImage it was opened from, so moving or
 renaming the file is safe.
 

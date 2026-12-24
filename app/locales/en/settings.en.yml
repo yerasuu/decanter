@@ -99,11 +99,9 @@ settings.general.updates.ahead: This build is newer than the latest published ve
 settings.general.updates.available: 'A new version is out: %{tag}.'
 settings.general.updates.install: Download and install
 settings.general.updates.no_key: This build carries no signing key, so it can't verify or install new versions by itself.
-settings.general.updates.managed: Decanter can't write in %{dir}, where this AppImage is, so it installs updates in its own folder; this copy opens the newest one from there.
 settings.general.updates.downloading: Downloading… %{done}
 settings.general.updates.downloading_of: Downloading… %{done} of %{total}
 settings.general.updates.installed_update: '%{tag} is installed and its signature checked. It will be used the next time you open Decanter.'
-settings.general.updates.installed_managed: '%{tag} is installed in Decanter''s own folder and its signature checked. It will be used the next time you open Decanter, from this copy too.'
 settings.general.updates.restart_now: Restart now
 settings.general.updates.none: No version has been published on GitHub yet.
 settings.general.updates.notes: Release notes

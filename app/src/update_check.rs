@@ -5,7 +5,6 @@
 //! silence, and no failure here is ever shown: the check in Ajustes is where errors are read.
 
 use std::collections::HashMap;
-use std::path::PathBuf;
 use std::time::Duration;
 
 use decanter_core::UpdateMode;
@@ -88,15 +87,6 @@ fn failure(err: &InstallError) -> Failure {
 
 fn wait(failures: u32) -> Duration {
     EVERY.saturating_mul(failures.min(MAX_SKIPPED).saturating_add(1))
-}
-
-/// Where `auto` installs, or `None` where this build only links the release page.
-fn target(availability: Availability) -> Option<PathBuf> {
-    match availability {
-        Availability::AppImage(appimage) => Some(appimage),
-        Availability::Managed { managed, .. } => Some(managed),
-        Availability::NoKey | Availability::Elsewhere => None,
-    }
 }
 
 /// Read every cycle, so a change in Ajustes or a switch to another library applies at the next one.
@@ -219,9 +209,9 @@ async fn install(
     updates: &WeakEntity<Updates>,
     cx: &mut AsyncApp,
 ) -> anyhow::Result<()> {
-    let Some(target) = target(self_update::availability()) else {
+    if self_update::availability() != Availability::AppImage {
         return Ok(());
-    };
+    }
     let is_free = crate::achv_try!(updates.update(cx, |updates, cx| {
         let is_free = !updates.is_installing;
         updates.is_installing = true;
@@ -232,8 +222,8 @@ async fn install(
         tracing::debug!(tag = release.tag, "an install is already running");
         return Ok(());
     }
-    tracing::info!(tag = release.tag, target = %target.display(), "installing the newer release in the background");
-    let restart = match self_update::install(&release.tag, &target, |_, _| {}).await {
+    tracing::info!(tag = release.tag, "installing the newer release in the background");
+    let restart = match self_update::install(&release.tag, |_, _| {}).await {
         Ok(restart) => Some(restart),
         Err(err) => {
             match failure(&err) {
