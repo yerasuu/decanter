@@ -1040,9 +1040,9 @@ pub async fn uninstall_dlc(
     let Some(parent) = library.read_manifest(account_id, Storefront::Gog, parent_id) else {
         return Ok(());
     };
-    if !parent.dlcs.contains_key(product_id) {
+    let Some(installed) = plan::InstalledBuilds::of(&parent, product_id) else {
         return Ok(());
-    }
+    };
 
     let dlc: i64 = crate::achv_try!(product_id.parse().context("GOG product_id must be numeric"));
     let parent_numeric: i64 = crate::achv_try!(parent_id.parse().context("GOG parent product id must be numeric"));
@@ -1060,6 +1060,7 @@ pub async fn uninstall_dlc(
             parent_numeric,
             dlc,
             parent.branch.as_deref(),
+            installed,
             platform::game_system(),
         )
             .await
@@ -1245,6 +1246,28 @@ mod tests {
         assert_eq!(after.dlcs.keys().collect::<Vec<_>>(), ["4"]);
         assert!(!is_back);
         Ok(())
+    }
+
+    #[test]
+    fn a_dlc_goes_by_the_builds_it_and_its_game_were_installed_from() {
+        let mut game = recorded_game();
+        game.build_id = "older".to_owned();
+        game.dlcs.insert("3".to_owned(), dlc("Removed"));
+        let mut unrecorded = game.clone();
+        unrecorded.build_id.clear();
+
+        assert_eq!(
+            plan::InstalledBuilds::of(&game, "3"),
+            Some(plan::InstalledBuilds {
+                game: Some("older"),
+                dlc: Some("1"),
+            })
+        );
+        assert_eq!(
+            plan::InstalledBuilds::of(&unrecorded, "3").map(|builds| builds.game),
+            Some(None)
+        );
+        assert_eq!(plan::InstalledBuilds::of(&game, "4"), None);
     }
 
     /// Files as `name` and content, one chunk each, served zlib-compressed by `serve`.

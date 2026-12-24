@@ -3,7 +3,7 @@
 //! needs before a single byte moves.
 
 use anyhow::Context;
-use decanter_core::GameSystem;
+use decanter_core::{GameSystem, InstalledGame};
 use decanter_runtime::sanitize_relative_path;
 
 use super::download::{ChunkSource, PlannedDownload};
@@ -348,6 +348,25 @@ pub(super) async fn resolve_depot_files(
     })
 }
 
+/// The builds a DLC and its game were installed from, which differ when the DLC was added to a game on
+/// an older build. `None` for one whose manifest recorded none, which reads as the branch's newest.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) struct InstalledBuilds<'game> {
+    pub(super) game: Option<&'game str>,
+    pub(super) dlc: Option<&'game str>,
+}
+
+impl<'game> InstalledBuilds<'game> {
+    /// `None` when `dlc_id` isn't installed in `game`.
+    pub(super) fn of(game: &'game InstalledGame, dlc_id: &str) -> Option<Self> {
+        let recorded = |build_id: &'game str| (!build_id.is_empty()).then_some(build_id);
+        game.dlcs.get(dlc_id).map(|dlc| Self {
+            game: recorded(&game.build_id),
+            dlc: recorded(&dlc.build_id),
+        })
+    }
+}
+
 /// The files a DLC installed that the base game does not also ship,
 /// relative to the install directory.
 ///
@@ -355,16 +374,31 @@ pub(super) async fn resolve_depot_files(
 /// game's directory, and the two depots can name the same path — a patched
 /// executable, a shared asset bundle. Deleting those would break the game
 /// the DLC was removed from, so only what is unique to the DLC goes.
+///
+/// Both lists come from the builds in `installed`, never from the branch's newest one, since a file
+/// only the installed build ships would be left behind and one that moved from the game to the DLC
+/// since would be taken from the game.
 pub(super) async fn dlc_only_files(
     access_token: &str,
     parent: i64,
     dlc: i64,
     branch: Option<&str>,
+    installed: InstalledBuilds<'_>,
     system: GameSystem,
 ) -> anyhow::Result<Vec<std::path::PathBuf>> {
     let http = crate::achv_try!(Sessionless::new().context("building the GOG HTTP client"));
     let dlc_files = crate::achv_try!(
-        resolve_depot_files(&http, access_token, parent, dlc, branch, None, system, Languages::ALL).await
+        resolve_depot_files(
+            &http,
+            access_token,
+            parent,
+            dlc,
+            branch,
+            installed.dlc,
+            system,
+            Languages::ALL
+        )
+        .await
     );
     let base_files = crate::achv_try!(
         resolve_depot_files(
@@ -373,7 +407,7 @@ pub(super) async fn dlc_only_files(
             parent,
             parent,
             branch,
-            None,
+            installed.game,
             system,
             Languages::ALL
         )
