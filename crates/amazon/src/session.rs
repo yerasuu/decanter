@@ -2,14 +2,12 @@
 //! An Amazon account's session as the keyring stores it (`SecretKind::AmazonSession`, decision
 //! #1518, D4), and the calls that read, renew and drop it.
 
-use std::collections::HashMap;
-use std::sync::{Arc, Mutex as StdMutex, OnceLock};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use anyhow::Context as _;
 use decanter_core::secrets::{self, Secret, SecretKey};
+use decanter_runtime::session_lock;
 use serde::{Deserialize, Serialize, Serializer};
-use tokio::sync::Mutex as AsyncMutex;
 
 use crate::device::{self, Registration, Renewal};
 use crate::error::CallError;
@@ -189,8 +187,7 @@ pub async fn given_name(account_id: &str) -> anyhow::Result<Option<String>> {
 /// Anything Amazon says or fails to say is a [`Live`].
 #[inline]
 pub async fn live_session(account_id: &str) -> anyhow::Result<Live> {
-    let lock = session_lock(account_id);
-    let _guard = lock.lock().await;
+    let _guard = session_lock::hold("amazon", account_id).await;
     let Some(mut session) = load(account_id).await? else {
         return Ok(Live::LoggedOut);
     };
@@ -218,8 +215,7 @@ pub async fn live_session(account_id: &str) -> anyhow::Result<Live> {
 /// The keyring failing to read or to drop the session.
 #[inline]
 pub async fn log_out(account_id: &str) -> anyhow::Result<Deregistration> {
-    let lock = session_lock(account_id);
-    let _guard = lock.lock().await;
+    let _guard = session_lock::hold("amazon", account_id).await;
     let Some(mut session) = load(account_id).await? else {
         return Ok(Deregistration::NotStored);
     };
@@ -238,8 +234,7 @@ pub async fn log_out(account_id: &str) -> anyhow::Result<Deregistration> {
 
 /// Stores `fresh` as the account's session, deregistering the device of the one it replaces.
 pub(crate) async fn replace(http: &reqwest::Client, account_id: &str, fresh: &Session) -> anyhow::Result<()> {
-    let lock = session_lock(account_id);
-    let _guard = lock.lock().await;
+    let _guard = session_lock::hold("amazon", account_id).await;
     // A stored session that no longer parses is replaced all the same: the new login is what the
     // user asked for.
     if let Ok(Some(mut old)) = load(account_id).await {
@@ -364,25 +359,6 @@ async fn clear(account_id: &str) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// One lock per account, from a registry whose own lock is held only to look an entry up.
-///
-/// Amazon does not rotate the refresh token (analysis, section 2.2), so two renewals racing cost
-/// only a second request, not the session; serializing them still keeps a refusal stored by one
-/// caller from being overwritten by another's stale copy, and keeps decanter from sending Amazon
-/// more than one renewal at a time. Unlike GOG's and Epic's, the lock covers this process only.
-fn session_lock(account_id: &str) -> Arc<AsyncMutex<()>> {
-    static LOCKS: OnceLock<StdMutex<Locks>> = OnceLock::new();
-    let registry = LOCKS.get_or_init(|| StdMutex::new(HashMap::new()));
-    let mut locks = registry.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-    Arc::clone(
-        locks
-            .entry(account_id.to_owned())
-            .or_insert_with(|| Arc::new(AsyncMutex::new(()))),
-    )
-}
-
-type Locks = HashMap<String, Arc<AsyncMutex<()>>>;
-
 fn expose<S>(secret: &Secret, serializer: S) -> Result<S::Ok, S::Error>
 where
     S: Serializer,
@@ -396,4 +372,58 @@ fn unix_now() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |since| since.as_secs())
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs::File;
+    use std::time::Duration;
+
+    use super::*;
+
+    /// Refused, so that logging it out sends Amazon nothing.
+    fn refused_session(account_id: &str) -> Session {
+        Session {
+            account_id: account_id.to_owned(),
+            display_name: "Player".to_owned(),
+            access_token: Secret::from("access".to_owned()),
+            refresh_token: Secret::from("refresh".to_owned()),
+            expires_at: 0,
+            device_serial: "0".repeat(32),
+            client_id: "0a".to_owned(),
+            refused: true,
+        }
+    }
+
+    /// The account's lock as another decanter process holds it: a second open of the file conflicts
+    /// with this process's own. `None` where the system has no folder for it.
+    fn held_elsewhere(account_id: &str) -> anyhow::Result<Option<File>> {
+        let Some(dir) = decanter_core::platform::lock_dir() else {
+            return Ok(None);
+        };
+        let file = File::create(dir.join(format!("decanter-amazon-{account_id}.lock")))?;
+        file.try_lock()?;
+        Ok(Some(file))
+    }
+
+    #[tokio::test]
+    async fn a_logout_is_not_undone_by_a_renewal_of_another_process() -> anyhow::Result<()> {
+        secrets::use_memory();
+        let account_id = "amzn1.account.LEAVING";
+        let Some(lock) = held_elsewhere(account_id)? else {
+            return Ok(());
+        };
+        store(&refused_session(account_id)).await?;
+        let other_process = async {
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            store(&refused_session(account_id)).await?;
+            drop(lock);
+            anyhow::Ok(())
+        };
+        let (logged_out, stored) = tokio::join!(log_out(account_id), other_process);
+        logged_out?;
+        stored?;
+        assert!(load(account_id).await?.is_none());
+        Ok(())
+    }
 }

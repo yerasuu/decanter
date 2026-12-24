@@ -30,14 +30,14 @@ pub struct SessionGuard {
     _caller: OwnedMutexGuard<()>,
 }
 
-/// Waits for the session of `account_id` at `store` (`gog`, `epic`) to be free.
+/// Waits for the session of `account_id` at `store` (`gog`, `epic`, `amazon`) to be free.
 #[inline]
 pub async fn hold(store: &'static str, account_id: &str) -> SessionGuard {
     let caller = in_process(store, account_id).lock_owned().await;
     // The id names a file, and one that could leave the folder names no keyring entry either.
     let is_file_name = account_id
         .bytes()
-        .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'));
+        .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'-' | b'_'));
     let process = match platform::lock_dir() {
         Some(dir) if is_file_name => across_processes(&dir, store, account_id).await,
         _ => None,
