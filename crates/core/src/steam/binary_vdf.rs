@@ -175,7 +175,8 @@ fn write_value(out: &mut Vec<u8>, key: &str, value: &Value) {
 }
 
 fn write_cstr(out: &mut Vec<u8>, value: &str) {
-    out.extend_from_slice(value.as_bytes());
+    // A NUL ends the string on the way back in, so one inside it would garble the rest of the file.
+    out.extend(value.bytes().filter(|&byte| byte != 0));
     out.push(0);
 }
 
@@ -264,5 +265,51 @@ mod tests {
     #[test]
     fn a_damaged_file_of_zeros_is_refused_rather_than_overflowing() {
         assert!(decode(&[0_u8; 200_000]).is_err());
+    }
+
+    #[test]
+    fn hostile_strings_and_extreme_numbers_survive_a_round_trip() -> Result<(), Error> {
+        let strings = [
+            "",
+            "\"",
+            "\\",
+            "a\\\"b",
+            "C:\\Games\\",
+            "}",
+            "{",
+            "\" }",
+            "// not a comment",
+            "line\nbreak\r\ttab",
+            "ñ \u{1f3ae}",
+            "[$WIN32]",
+        ];
+        let mut entries: Vec<(&str, Value)> = strings.iter().map(|&text| (text, Value::from(text))).collect();
+        entries.extend([("min", Value::Int(i32::MIN)), ("max", Value::Int(i32::MAX))]);
+        entries.push(("empty", Value::Map(Vec::new())));
+        let root = Value::map(entries);
+        assert_eq!(decode(&encode("shortcuts", &root))?, ("shortcuts".to_owned(), root));
+        Ok(())
+    }
+
+    #[test]
+    fn a_nul_inside_a_string_never_breaks_the_file() -> Result<(), Error> {
+        let root = Value::map([("a\0b", Value::from("Ti\0tle")), ("next", Value::Int(1))]);
+        let clean = Value::map([("ab", Value::from("Title")), ("next", Value::Int(1))]);
+        assert_eq!(decode(&encode("shortcuts", &root))?.1, clean);
+        Ok(())
+    }
+
+    #[test]
+    fn every_truncation_is_refused() {
+        let bytes = encode("shortcuts", &Value::map([("0", Value::map([("a", Value::Int(1))]))]));
+        for length in 0..bytes.len() {
+            assert!(decode(bytes.get(..length).unwrap_or_default()).is_err(), "{length}");
+        }
+    }
+
+    #[test]
+    fn an_unknown_type_or_a_name_that_is_not_utf8_is_refused() {
+        assert!(matches!(decode(b"\x00a\0\x07b\0"), Err(Error::UnknownType(0x07))));
+        assert!(matches!(decode(b"\x00\xff\0\x08\x08"), Err(Error::InvalidUtf8)));
     }
 }
