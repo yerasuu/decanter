@@ -799,7 +799,7 @@ impl Library {
             entry.insert("label", "");
             root.insert(index.to_string(), entry);
         }
-        match fs::write(&path, vdf::to_string("libraryfolders", &root)) {
+        match atomic::write(&path, vdf::to_string("libraryfolders", &root).as_bytes()) {
             Ok(()) => {
                 tracing::debug!(path = %path.display(), "wrote libraryfolders.vdf");
                 Ok(())
@@ -1174,6 +1174,24 @@ mod tests {
             [Some(""), Some("second"), Some("third")]
         );
         assert_eq!(files, Some(1));
+        Ok(())
+    }
+
+    #[test]
+    fn the_folder_list_is_replaced_and_never_written_over() -> Result<(), Box<dyn std::error::Error>> {
+        let base = std::env::temp_dir().join(format!("decanter-folder-list-{}", std::process::id()));
+        Library::new(&base).write_libraryfolders()?;
+        let (path, before) = (base.join("libraryfolders.vdf"), base.join("before"));
+        fs::hard_link(&path, &before)?;
+        let old = fs::read_to_string(&before)?;
+        Library::new(&base)
+            .with_extra_roots([base.join("second")])
+            .write_libraryfolders()?;
+
+        let (kept, new) = (fs::read_to_string(&before)?, fs::read_to_string(&path)?);
+        fs::remove_dir_all(&base)?;
+        assert_eq!(kept, old);
+        assert_ne!(new, old);
         Ok(())
     }
 }

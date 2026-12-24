@@ -22,6 +22,7 @@ use std::path::{Component, Path, PathBuf};
 use std::{fs, io};
 
 use super::process::{self, SteamState};
+use crate::atomic;
 use crate::vdf::{self, Value};
 
 const ROOT_KEY: &str = "libraryfolders";
@@ -291,8 +292,8 @@ fn read(path: &Path) -> io::Result<Option<Value>> {
     Ok(Some(root))
 }
 
-/// Entries in index order, each as `vdf` writes a block one level down; written aside and renamed
-/// into place, so Steam never reads half a file.
+/// Entries in index order, each as `vdf` writes a block one level down; replaced atomically, so
+/// neither Steam nor a crash ever leaves half a file.
 fn write(path: &Path, root: &Value) -> io::Result<()> {
     let mut text = format!("\"{ROOT_KEY}\"\n{{\n");
     let leaves = root
@@ -308,7 +309,33 @@ fn write(path: &Path, root: &Value) -> io::Result<()> {
         }
     }
     text.push_str("}\n");
-    let partial = path.with_extension("vdf.tmp");
-    fs::write(&partial, text)?;
-    fs::rename(&partial, path)
+    atomic::write(path, text.as_bytes())
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use std::os::unix::fs::{PermissionsExt as _, symlink};
+
+    use super::*;
+
+    #[test]
+    fn a_write_keeps_the_mode_and_follows_no_planted_link() -> io::Result<()> {
+        let base = std::env::temp_dir().join(format!("decanter-steam-folders-{}", std::process::id()));
+        fs::create_dir_all(&base)?;
+        let (path, other) = (base.join("libraryfolders.vdf"), base.join("other"));
+        fs::write(&path, "old")?;
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o600))?;
+        fs::write(&other, "untouched")?;
+        symlink(&other, path.with_extension("vdf.tmp"))?;
+
+        write(&path, &Value::block())?;
+
+        let mode = fs::metadata(&path)?.permissions().mode() & 0o777;
+        let (written, untouched) = (read(&path)?, fs::read_to_string(&other)?);
+        fs::remove_dir_all(&base)?;
+        assert_eq!(mode, 0o600);
+        assert_eq!(written, Some(Value::block()));
+        assert_eq!(untouched, "untouched");
+        Ok(())
+    }
 }
