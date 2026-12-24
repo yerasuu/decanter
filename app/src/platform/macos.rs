@@ -67,6 +67,11 @@ pub const fn process_start(_pid: u32) -> Option<u64> {
     None
 }
 
+/// No start is ever on trial here, so nobody asks.
+pub const fn parent_process() -> Option<(u32, u64)> {
+    None
+}
+
 /// A console program opens no window of its own here.
 pub const fn without_console(_command: &mut tokio::process::Command) {}
 

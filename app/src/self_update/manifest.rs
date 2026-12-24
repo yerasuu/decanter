@@ -9,6 +9,7 @@ use std::fmt;
 
 use minisign_verify::PublicKey;
 use serde::Deserialize;
+use sha2::{Digest as _, Sha256};
 
 use super::InstallError;
 
@@ -68,7 +69,7 @@ impl Sha256Digest {
 
     /// Lowercase only, as the producer writes them, so the asset names
     /// built from a digest are the ones it uploaded.
-    fn parse(text: &str) -> Option<Self> {
+    pub(super) fn parse(text: &str) -> Option<Self> {
         let mut bytes = [0u8; 32];
         if text.len() != 64 || !text.bytes().all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f')) {
             return None;
@@ -124,6 +125,9 @@ fn is_plain_name(name: &str) -> bool {
 }
 
 pub(super) struct Manifest {
+    /// Of the signed text itself, which names every file by hash: two builds of
+    /// one tag never share it.
+    pub(super) digest: Sha256Digest,
     pub(super) tag: String,
     pub(super) files: Vec<File>,
     pub(super) links: Vec<Link>,
@@ -183,10 +187,11 @@ pub(super) async fn fetch(
         });
     }
     let raw = serde_json::from_slice(&text).map_err(|err| InstallError::BadManifest(err.to_string()))?;
-    validate(raw, tag).map(Some).map_err(InstallError::BadManifest)
+    let digest = Sha256Digest::new(Sha256::digest(&text).into());
+    validate(raw, tag, digest).map(Some).map_err(InstallError::BadManifest)
 }
 
-fn validate(raw: Raw, tag: &str) -> Result<Manifest, String> {
+fn validate(raw: Raw, tag: &str, digest: Sha256Digest) -> Result<Manifest, String> {
     if raw.version != FORMAT {
         return Err(format!("format {} isn't {FORMAT}", raw.version));
     }
@@ -254,6 +259,7 @@ fn validate(raw: Raw, tag: &str) -> Result<Manifest, String> {
         return Err(format!("no executable {LAUNCHER}"));
     }
     Ok(Manifest {
+        digest,
         tag: raw.tag,
         files,
         links,
@@ -397,7 +403,11 @@ mod tests {
     }
 
     fn check(manifest: Value) -> Result<Manifest, String> {
-        validate(serde_json::from_value(manifest).map_err(|err| err.to_string())?, TAG)
+        validate(
+            serde_json::from_value(manifest).map_err(|err| err.to_string())?,
+            TAG,
+            Sha256Digest::new([0; 32].into()),
+        )
     }
 
     fn changed(pointer: &str, value: Value) -> Result<Value, String> {

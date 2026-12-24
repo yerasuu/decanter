@@ -14,8 +14,8 @@
 //! by file into that folder instead (`files`): the AppImage stays the
 //! launcher, and only what changed is downloaded. The whole AppImage is the
 //! fallback whenever that path can't finish. Such a release is on trial
-//! until it opens its window (`trial`): one that never does is rolled back
-//! and not installed again.
+//! until it opens its window (`trial`): one that keeps failing to is rolled
+//! back, and that build isn't installed again.
 
 mod files;
 mod manifest;
@@ -318,8 +318,8 @@ async fn body(
     Ok(body)
 }
 
-/// The minisign signature published as asset `name`.
-async fn signature(client: &reqwest::Client, tag: &str, name: &str) -> Result<Signature, InstallError> {
+/// The minisign signature published as asset `name`, as it was published.
+async fn signature_text(client: &reqwest::Client, tag: &str, name: &str) -> Result<String, InstallError> {
     let Some(mut response) = asset(client, tag, name).await? else {
         return Err(InstallError::Unsigned(tag.to_owned()));
     };
@@ -332,7 +332,11 @@ async fn signature(client: &reqwest::Client, tag: &str, name: &str) -> Result<Si
             )));
         }
     }
-    let text = String::from_utf8(text).map_err(|err| InstallError::MalformedSignature(err.to_string()))?;
+    String::from_utf8(text).map_err(|err| InstallError::MalformedSignature(err.to_string()))
+}
+
+async fn signature(client: &reqwest::Client, tag: &str, name: &str) -> Result<Signature, InstallError> {
+    let text = signature_text(client, tag, name).await?;
     Signature::decode(&text).map_err(|err| signature_error(&err))
 }
 
@@ -340,25 +344,21 @@ async fn signature(client: &reqwest::Client, tag: &str, name: &str) -> Result<Si
 /// has a signed manifest for this architecture, else, or when that fails
 /// before the new release is switched to, its whole AppImage over
 /// `appimage`. Returns what to restart into. `progress` gets the bytes
-/// downloaded so far and the total, when known. A release that was rolled
-/// back here is refused; a later one is installed as usual.
+/// downloaded so far and the total, when known. A build that was rolled
+/// back here is refused; another one published under the same tag is installed
+/// as usual.
 pub async fn install(
     tag: &str,
     appimage: &Path,
     mut progress: impl FnMut(u64, Option<u64>),
 ) -> Result<PathBuf, InstallError> {
-    if managed_dir().is_some_and(|root| trial::is_bad(&root, tag)) {
-        tracing::warn!(
-            tag,
-            "release was rolled back after it failed to start, not installing it again"
-        );
-        return Err(InstallError::RolledBack(tag.to_owned()));
-    }
     let key = PublicKey::decode(RELEASE_KEY).map_err(|err| InstallError::BrokenKey(err.to_string()))?;
     let client = client()?;
     match install_files(&key, &client, tag, &mut progress).await {
         Ok(Some(launcher)) => return Ok(launcher),
         Ok(None) => tracing::info!(tag, "release has no file manifest for this architecture"),
+        // The whole AppImage holds the same build under another digest.
+        Err(err @ InstallError::RolledBack(_)) => return Err(err),
         Err(err) => tracing::warn!(tag, error = %err, "file-level update failed, installing the whole AppImage"),
     }
     install_appimage(&key, &client, tag, appimage, progress).await?;
@@ -648,8 +648,8 @@ fn managed_version(managed: &Path) -> Option<(u64, u64, u64)> {
 /// entry and the game entries written from this AppImage start the update.
 /// Returns only when there's none, or it couldn't start.
 ///
-/// A release installed file by file whose last start never opened its
-/// window is rolled back first, and its first start is put on trial.
+/// A release installed file by file that ran out of failed starts is rolled back
+/// first, and one that never opened its window yet is started on trial.
 pub fn hand_over() {
     let (Some(appimage), Some(dir), Some(running)) = (
         running_appimage(),
@@ -680,7 +680,7 @@ pub fn hand_over() {
         let original = std::env::var_os(ORIGINAL_ENV).map(PathBuf::from);
         // When this fails the trial names this process, which goes on as the
         // AppImage and never opens the release's window, so the next start
-        // rolls back a release that couldn't be started.
+        // counts it as failed.
         let err = start(&launcher, original.as_deref());
         tracing::error!(launcher = %launcher.display(), %err, "cannot start the installed release, running this AppImage");
     } else if let Some((_, copy)) = copy {
@@ -783,10 +783,14 @@ pub fn restart_if_requested() {
 
 /// Whether release `tag`'s AppImage signature is published, which the owner does by hand some
 /// time after the CI made the release (decision #400): `Err(Unsigned)` until then. Only decoded:
-/// [`install`] verifies it against what it downloads.
-pub async fn signed(tag: &str) -> Result<(), InstallError> {
+/// [`install`] verifies it against what it downloads. Returns its text, which another build
+/// published under the same tag never shares.
+pub async fn signed(tag: &str) -> Result<String, InstallError> {
     let client = client()?;
-    signature(&client, tag, &format!("{ASSET}.minisig")).await.map(drop)
+    let text = signature_text(&client, tag, &format!("{ASSET}.minisig")).await?;
+    Signature::decode(&text)
+        .map(|_| text)
+        .map_err(|err| signature_error(&err))
 }
 
 /// Once the main window is open: the release this process runs from works,

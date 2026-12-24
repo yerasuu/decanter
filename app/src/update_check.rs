@@ -4,7 +4,7 @@
 //! restart to the user. A release whose signature the owner hasn't published yet is waited for in
 //! silence, and no failure here is ever shown: the check in Ajustes is where errors are read.
 
-use std::collections::HashSet;
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::time::Duration;
 
@@ -28,11 +28,34 @@ struct Poll {
     etag: Option<(String, Standing)>,
     /// Failed checks in a row.
     failures: u32,
-    /// The tag whose signature was last seen published, so it isn't fetched again every cycle.
-    signed: Option<String>,
-    /// Tags `auto` doesn't install again in this run, since another try would fail the same way.
-    /// They stay announced, and Ajustes can still install them.
-    refused: HashSet<String>,
+    /// The tag whose signature was last seen published and that signature, so it isn't fetched
+    /// again every cycle.
+    signed: Option<(String, String)>,
+    /// Tags `auto` doesn't install again in this run, since another try would fail the same way,
+    /// with the signature that failed: another build published under the tag has another one, so
+    /// these are fetched every cycle. They stay announced, and Ajustes can still install them.
+    refused: HashMap<String, String>,
+}
+
+impl Poll {
+    fn needs_signature(&self, tag: &str) -> bool {
+        self.refused.contains_key(tag) || self.signed.as_ref().is_none_or(|(signed, _)| signed != tag)
+    }
+
+    fn sign(&mut self, tag: &str, signature: String) {
+        if self.refused.get(tag).is_some_and(|refused| *refused != signature) {
+            tracing::info!(tag, "another build was published under a tag refused before, trying it");
+            self.refused.remove(tag);
+        }
+        self.signed = Some((tag.to_owned(), signature));
+    }
+
+    fn refuse(&mut self, tag: &str) {
+        let signature = self.signed.as_ref().filter(|(signed, _)| signed == tag);
+        if let Some((_, signature)) = signature {
+            self.refused.insert(tag.to_owned(), signature.clone());
+        }
+    }
 }
 
 /// What a failed signature fetch or install means for the next cycles.
@@ -137,7 +160,7 @@ async fn check(
             cx.notify();
         }
     }));
-    if mode == UpdateMode::Auto && !poll.refused.contains(&release.tag) {
+    if mode == UpdateMode::Auto && !poll.refused.contains_key(&release.tag) {
         crate::achv_try!(install(release, poll, updates, cx).await);
     }
     Ok(())
@@ -170,12 +193,15 @@ async fn newer(poll: &mut Poll) -> Option<Release> {
 }
 
 async fn is_signed(poll: &mut Poll, tag: &str) -> bool {
-    if poll.signed.as_deref() == Some(tag) {
+    if !poll.needs_signature(tag) {
         return true;
     }
-    let Err(err) = self_update::signed(tag).await else {
-        poll.signed = Some(tag.to_owned());
-        return true;
+    let err = match self_update::signed(tag).await {
+        Ok(signature) => {
+            poll.sign(tag, signature);
+            return true;
+        }
+        Err(err) => err,
     };
     match failure(&err) {
         Failure::Pending => tracing::info!(tag, "newer release is pending its signature"),
@@ -215,7 +241,7 @@ async fn install(
                 Failure::Network => backed_off(poll, "release download", &err),
                 Failure::Lasting => {
                     tracing::warn!(tag = release.tag, error = %err, "background install failed, not retrying it in this run");
-                    poll.refused.insert(release.tag.clone());
+                    poll.refuse(&release.tag);
                 }
             }
             None
@@ -233,4 +259,24 @@ async fn install(
         cx.notify();
     }));
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_refused_tag_is_tried_again_only_with_another_build() {
+        let mut poll = Poll::default();
+        poll.sign("v9.0.0", "first".to_owned());
+        assert!(!poll.needs_signature("v9.0.0"));
+        poll.refuse("v9.0.0");
+        assert!(poll.needs_signature("v9.0.0"));
+
+        poll.sign("v9.0.0", "first".to_owned());
+        assert!(poll.refused.contains_key("v9.0.0"));
+
+        poll.sign("v9.0.0", "second".to_owned());
+        assert!(!poll.refused.contains_key("v9.0.0"));
+    }
 }

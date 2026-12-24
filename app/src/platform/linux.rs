@@ -165,6 +165,13 @@ pub fn process_start(pid: u32) -> Option<u64> {
     fields.split_ascii_whitespace().nth(19)?.parse().ok()
 }
 
+/// The process that started this one, or the one that adopted it since, with
+/// its [`process_start`].
+pub fn parent_process() -> Option<(u32, u64)> {
+    let pid = std::os::unix::process::parent_id();
+    process_start(pid).map(|start| (pid, start))
+}
+
 /// A console program opens no window of its own here.
 pub const fn without_console(_command: &mut tokio::process::Command) {}
 

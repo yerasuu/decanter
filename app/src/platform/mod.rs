@@ -23,8 +23,8 @@ use windows as os;
 pub use os::{
     CLOSE_GAME_HINT, CLOSE_GAME_LABEL, CloseWatch, NATIVE_FRAME_CONTROLS, check_writable, create_private_dir,
     exit_signal, hostname, is_kde_wayland, is_owner_only, keep_platform, kwin_outputs, own_process_group,
-    place_windows_on, process_start, refresh_tray, replace_process, restrict_to_owner, set_app_identity, spawn_tray,
-    status_notifier_host, stop_placing_windows, with_window_icon, without_console,
+    parent_process, place_windows_on, process_start, refresh_tray, replace_process, restrict_to_owner,
+    set_app_identity, spawn_tray, status_notifier_host, stop_placing_windows, with_window_icon, without_console,
 };
 
 /// An output as KDE lists it, for the one session where decanter asks KWin

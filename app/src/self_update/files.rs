@@ -19,6 +19,8 @@ use crate::platform;
 
 const VERSIONS: &str = "versions";
 const CURRENT: &str = "current";
+/// In each version folder: the digest that tells one build of a tag from another.
+const BUILD: &str = ".decanter-build";
 const BUFFER: usize = 1024 * 1024;
 /// The release patches are made with `--long=31` (scripts/release-manifest).
 const WINDOW_LOG_MAX: u32 = 31;
@@ -101,11 +103,12 @@ pub(super) const fn object_limit(size: u64) -> u64 {
 }
 
 /// The AppDir an update reuses and patches files from: the release
-/// `current` holds, else the one the running AppImage mounted. Nothing read
-/// from it is used before its hash matches the signed manifest.
+/// `current` holds, else the one the running AppImage mounted, also when
+/// `current` is a whole AppImage and so has no files to offer. Nothing read from
+/// it is used before its hash matches the signed manifest.
 pub(super) fn base(root: &Path) -> Option<PathBuf> {
     let current = root.join(CURRENT);
-    if current.is_dir() {
+    if current.join("usr").is_dir() {
         return Some(current);
     }
     std::env::var_os("APPDIR")
@@ -154,24 +157,48 @@ fn source(file: &File, base: &Path) -> Source {
         .map_or(Source::Object, |patch| Source::Patch { base: path, patch })
 }
 
-/// Builds the release in `root/versions/<tag>` and points `current` at it,
-/// returning the launcher to restart into. Until `current` is switched any
-/// failure leaves everything as it was, and the caller installs the whole
-/// AppImage instead; after it, old versions that can't be pruned are only
-/// logged. `_claim` must be of the same `root`.
+/// Builds the release of `plan` in `root/versions/<tag>` ([`install_tree`]),
+/// returning the launcher to restart into. `claim` must be of the same `root`.
 pub(super) async fn build(
     plan: Plan,
     root: &Path,
-    _claim: &Claim,
+    claim: &Claim,
     mut fetch: impl AsyncFnMut(Asset<'_>) -> Result<Vec<u8>, InstallError>,
 ) -> Result<PathBuf, InstallError> {
-    let tag = plan.manifest.tag.as_str();
+    let digest = plan.manifest.digest;
+    install_tree(root, &plan.manifest.tag, Some(digest), claim, async |staging| {
+        fill(&plan, staging, &mut fetch).await?;
+        Ok(digest)
+    })
+    .await
+}
+
+/// Publishes what `fill` writes into an empty folder as `root/versions/<tag>`
+/// and points `current` at it, returning its launcher. `fill` must have checked
+/// everything it wrote against a release signature, and returns the build's
+/// digest: a release published again under `tag` replaces the build installed
+/// from it, one that was rolled back here is refused, and only the very same
+/// build counts as already installed. `known` is that digest when it is known
+/// beforehand, which saves filling the folder for nothing.
+///
+/// Until `current` is switched any failure leaves everything as it was; after
+/// it, old versions that can't be pruned are only logged. `_claim` must be of
+/// the same `root`.
+pub(super) async fn install_tree(
+    root: &Path,
+    tag: &str,
+    known: Option<Sha256Digest>,
+    _claim: &Claim,
+    fill: impl AsyncFnOnce(&Path) -> Result<Sha256Digest, InstallError>,
+) -> Result<PathBuf, InstallError> {
     let versions = root.join(VERSIONS);
-    let version = versions.join(tag);
+    let launcher = versions.join(tag).join(LAUNCHER);
     let previous = current_tag(root);
-    if previous.as_deref() == Some(tag) {
-        tracing::info!(tag, "release already installed file by file");
-        return Ok(version.join(LAUNCHER));
+    if let Some(build) = known
+        && is_installed(root, tag, build)?
+    {
+        tracing::info!(tag, %build, "release already installed");
+        return Ok(launcher);
     }
     let staging = versions.join(format!(".{tag}.partial"));
     remove_entry(&staging)
@@ -181,25 +208,26 @@ pub(super) async fn build(
         platform::create_private_dir(&staging)
             .await
             .map_err(|err| write_error(&staging, &err))?;
-        fill(&plan, &staging, &mut fetch).await?;
-        remove_entry(&version)
-            .await
-            .map_err(|err| write_error(&version, &err))?;
-        tokio::fs::rename(&staging, &version)
-            .await
-            .map_err(|err| write_error(&version, &err))?;
-        super::sync_dir(&versions).await;
-        let (root, tag) = (root.to_owned(), tag.to_owned());
-        blocking(move || switch(&root, &tag)).await
+        let build = fill(&staging).await?;
+        if known.is_none() && is_installed(root, tag, build)? {
+            return Ok((build, false));
+        }
+        let (root, tag, staging) = (root.to_owned(), tag.to_owned(), staging.clone());
+        blocking(move || publish(&root, &tag, build, &staging)).await?;
+        Ok((build, true))
     }
     .await;
-    if let Err(err) = built {
-        if let Err(remove) = remove_entry(&staging).await {
-            tracing::warn!(staging = %staging.display(), error = %remove, "cannot remove the partial release");
-        }
-        return Err(err);
+    if !matches!(built, Ok((_, true)))
+        && let Err(remove) = remove_entry(&staging).await
+    {
+        tracing::warn!(staging = %staging.display(), error = %remove, "cannot remove the partial release");
     }
-    tracing::info!(tag, previous = previous.as_deref(), "release installed file by file");
+    let (build, is_new) = built?;
+    if !is_new {
+        tracing::info!(tag, %build, "release already installed");
+        return Ok(launcher);
+    }
+    tracing::info!(tag, %build, previous = previous.as_deref(), "release installed in decanter's own folder");
     let running = running_version(root);
     let [trusted, on_trial, before_trial] = trial::kept(root);
     let keep = [
@@ -211,7 +239,54 @@ pub(super) async fn build(
         before_trial.as_deref(),
     ];
     prune(&versions, &keep).await;
-    Ok(version.join(LAUNCHER))
+    Ok(launcher)
+}
+
+/// Whether `current` is this very `build` of release `tag`.
+fn is_installed(root: &Path, tag: &str, build: Sha256Digest) -> Result<bool, InstallError> {
+    if trial::is_bad(root, build) {
+        tracing::warn!(tag, %build, "this build was rolled back after it failed to start, not installing it again");
+        return Err(InstallError::RolledBack(tag.to_owned()));
+    }
+    Ok(current_tag(root).as_deref() == Some(tag) && build_of(root, tag) == Some(build))
+}
+
+/// Moves `staging` to `versions/<tag>` and switches `current` to it; blocking.
+/// Under the trial's lock, so no start sees one build's folder with the other's
+/// record. A build it replaces is moved aside whole, for the prune to remove.
+fn publish(root: &Path, tag: &str, build: Sha256Digest, staging: &Path) -> Result<(), InstallError> {
+    let record = staging.join(BUILD);
+    trial::write_private(&record, &format!("{build}\n")).map_err(|err| write_error(&record, &err))?;
+    let version = version_dir(root, tag);
+    let replaced = root.join(VERSIONS).join(format!(".{tag}.replaced"));
+    remove_now(&replaced).map_err(|err| write_error(&replaced, &err))?;
+    let state = trial::State::lock(root);
+    if let Some(state) = &state
+        && build_of(root, tag) != Some(build)
+    {
+        state.renew(tag);
+    }
+    match std::fs::rename(&version, &replaced) {
+        Err(err) if err.kind() != io::ErrorKind::NotFound => return Err(write_error(&version, &err)),
+        Ok(()) | Err(_) => {}
+    }
+    if let Err(err) = std::fs::rename(staging, &version) {
+        if let Err(restore) = std::fs::rename(&replaced, &version)
+            && restore.kind() != io::ErrorKind::NotFound
+        {
+            tracing::warn!(version = %version.display(), error = %restore, "cannot put the replaced build back");
+        }
+        return Err(write_error(&version, &err));
+    }
+    flush_dir(&root.join(VERSIONS));
+    switch(root, tag)
+}
+
+/// The digest of the build installed as `versions/<tag>`: of its signed
+/// manifest, or of its AppImage when it was installed whole. `None` for one
+/// that an older decanter installed, which recorded none.
+pub(super) fn build_of(root: &Path, tag: &str) -> Option<Sha256Digest> {
+    trial::read(&version_dir(root, tag), BUILD).and_then(|text| Sha256Digest::parse(text.trim()))
 }
 
 async fn fill(
@@ -487,7 +562,7 @@ fn remove_link(path: &Path) -> io::Result<()> {
     }
 }
 
-/// [`super::sync_dir`] for the callers that run before the async runtime exists.
+/// A rename only survives a crash once the folder's own entry is on disk; blocking.
 pub(super) fn flush_dir(dir: &Path) {
     if let Err(err) = std::fs::File::open(dir).and_then(|folder| folder.sync_all()) {
         tracing::warn!(dir = %dir.display(), %err, "cannot sync the folder");
@@ -530,9 +605,17 @@ async fn prune(versions: &Path, keep: &[Option<&str>]) {
 /// Removes a file, link or whole folder, never following a link; `Ok` when
 /// nothing is there.
 async fn remove_entry(path: &Path) -> io::Result<()> {
-    let removed = match tokio::fs::symlink_metadata(path).await {
-        Ok(metadata) if metadata.is_dir() => tokio::fs::remove_dir_all(path).await,
-        Ok(_) => tokio::fs::remove_file(path).await,
+    let path = path.to_owned();
+    tokio::task::spawn_blocking(move || remove_now(&path))
+        .await
+        .map_err(io::Error::other)?
+}
+
+/// [`remove_entry`], blocking.
+fn remove_now(path: &Path) -> io::Result<()> {
+    let removed = match std::fs::symlink_metadata(path) {
+        Ok(metadata) if metadata.is_dir() => std::fs::remove_dir_all(path),
+        Ok(_) => std::fs::remove_file(path),
         Err(err) => Err(err),
     };
     match removed {
@@ -545,8 +628,12 @@ pub(super) fn is_tag(tag: &str) -> bool {
     tag.strip_prefix('v').and_then(crate::releases::version).is_some()
 }
 
+pub(super) fn versions_dir(root: &Path) -> PathBuf {
+    root.join(VERSIONS)
+}
+
 pub(super) fn version_dir(root: &Path, tag: &str) -> PathBuf {
-    root.join(VERSIONS).join(tag)
+    versions_dir(root).join(tag)
 }
 
 /// The tag `current` names, when it is the `versions/vX.Y.Z` link this
@@ -561,12 +648,18 @@ pub(super) fn current_tag(root: &Path) -> Option<String> {
     (versions.as_os_str() == VERSIONS && is_tag(tag)).then(|| tag.to_owned())
 }
 
-/// The version folder this process runs from, when it was started from one.
+/// The version folder this process runs from, when it was started from one. A
+/// whole AppImage runs from its own mount, and only `$APPIMAGE` says where it is.
 pub(super) fn running_version(root: &Path) -> Option<String> {
     let versions = root.join(VERSIONS).canonicalize().ok()?;
-    let exe = std::env::current_exe().ok()?;
-    let inside = exe.strip_prefix(&versions).ok()?;
-    inside.components().next()?.as_os_str().to_str().map(str::to_owned)
+    let version_of = |path: PathBuf| {
+        let inside = path.strip_prefix(&versions).ok()?;
+        inside.components().next()?.as_os_str().to_str().map(str::to_owned)
+    };
+    std::env::current_exe().ok().and_then(version_of).or_else(|| {
+        let appimage = PathBuf::from(std::env::var_os("APPIMAGE")?);
+        appimage.canonicalize().ok().and_then(version_of)
+    })
 }
 
 /// The release whose launcher `launcher` is, as [`build`] returns it.
@@ -580,7 +673,7 @@ pub(super) fn launcher_tag(root: &Path, launcher: &Path) -> Option<String> {
     (file.as_os_str() == LAUNCHER && is_tag(tag)).then(|| tag.to_owned())
 }
 
-/// A release installed file by file that is newer than the running decanter.
+/// A release in decanter's own folder that is newer than the running decanter.
 pub(super) struct Installed {
     pub(super) tag: String,
     pub(super) version: (u64, u64, u64),
@@ -623,48 +716,70 @@ mod tests {
     use super::super::manifest::TreePath;
     use super::*;
 
+    const TAG: &str = "v9.0.0";
     const CONTENT: &[u8] = b"#!/bin/sh\n";
 
-    async fn install(root: &Path, tag: &str) -> Result<PathBuf, InstallError> {
-        let claim = Claim::take(root).await?;
-        let packed = zstd::encode_all(CONTENT, 1).map_err(|err| write_error(root, &err))?;
-        let manifest = Manifest {
+    fn manifest(tag: &str, content: &[u8], packed: &[u8]) -> Result<Manifest, InstallError> {
+        Ok(Manifest {
+            digest: Sha256Digest::new(Sha256::digest([tag.as_bytes(), content].concat()).into()),
             tag: tag.to_owned(),
             files: vec![File {
                 path: TreePath::parse(LAUNCHER).map_err(InstallError::BadManifest)?,
                 mode: 0o755,
-                size: u64::try_from(CONTENT.len()).unwrap_or_default(),
-                sha256: Sha256Digest::new(Sha256::digest(CONTENT).into()),
+                size: u64::try_from(content.len()).unwrap_or_default(),
+                sha256: Sha256Digest::new(Sha256::digest(content).into()),
                 object_size: u64::try_from(packed.len()).unwrap_or_default(),
                 patches: Vec::new(),
             }],
             links: Vec::new(),
-        };
+        })
+    }
+
+    async fn install(root: &Path, tag: &str, content: &[u8]) -> Result<PathBuf, InstallError> {
+        let claim = Claim::take(root).await?;
+        let packed = zstd::encode_all(content, 1).map_err(|err| write_error(root, &err))?;
         let fetch = async |_: Asset<'_>| {
             // Long enough for the other install to reach its own staging.
             tokio::time::sleep(Duration::from_millis(100)).await;
             Ok(packed.clone())
         };
-        build(plan(manifest, None), root, &claim, fetch).await
+        let plan = plan(manifest(tag, content, &packed)?, Some(&root.join(CURRENT)));
+        build(plan, root, &claim, fetch).await
+    }
+
+    async fn temp_root(name: &str) -> Result<PathBuf, InstallError> {
+        let root = std::env::temp_dir().join(format!("decanter-{name}-{}", std::process::id()));
+        platform::create_private_dir(&root)
+            .await
+            .map_err(|err| write_error(&root, &err))?;
+        Ok(root)
+    }
+
+    fn started(root: &Path) -> Option<Vec<u8>> {
+        newer(root, (0, 0, 1)).and_then(|installed| std::fs::read(installed.launcher).ok())
     }
 
     #[tokio::test]
     async fn two_decanters_installing_at_once_both_finish() -> Result<(), InstallError> {
-        for (name, tags) in [("same", ["v9.0.0", "v9.0.0"]), ("other", ["v9.0.0", "v9.0.1"])] {
-            let root = std::env::temp_dir().join(format!("decanter-claim-{name}-{}", std::process::id()));
-            platform::create_private_dir(&root)
-                .await
-                .map_err(|err| write_error(&root, &err))?;
-            let (first, second) = tokio::join!(install(&root, tags[0]), async {
+        // The last case is a release published again between the two.
+        for (name, tags, second_build) in [
+            ("same", [TAG, TAG], b"one"),
+            ("other", [TAG, "v9.0.1"], b"one"),
+            ("again", [TAG, TAG], b"two"),
+        ] {
+            let root = temp_root(&format!("claim-{name}")).await?;
+            let (first, second) = tokio::join!(install(&root, tags[0], b"one"), async {
                 tokio::time::sleep(Duration::from_millis(50)).await;
-                install(&root, tags[1]).await
+                install(&root, tags[1], second_build).await
             });
-            let is_whole = root.join(CURRENT).join(LAUNCHER).is_file();
+            let content = started(&root);
+            let is_clean = !root.join(VERSIONS).join(format!(".{TAG}.replaced")).exists();
             remove_entry(&root).await.map_err(|err| write_error(&root, &err))?;
 
             first?;
             second?;
-            assert!(is_whole);
+            assert_eq!(content.as_deref(), Some(second_build.as_slice()), "{name}");
+            assert!(is_clean);
         }
         Ok(())
     }
@@ -730,6 +845,65 @@ mod tests {
         std::fs::remove_file(&out).map_err(|err| write_error(&out, &err))?;
         assert!(result.is_err());
         assert_eq!(kept, b"kept");
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn a_release_published_again_under_the_same_tag_replaces_the_bad_build() -> Result<(), InstallError> {
+        let root = temp_root("again").await?;
+        let updated = async {
+            install(&root, TAG, b"bad").await?;
+            for _ in 0..3 {
+                trial::fail_start(&root, TAG);
+            }
+            let rolled_back = (current_tag(&root), version_dir(&root, TAG).is_dir());
+            let same = install(&root, TAG, b"bad").await;
+            install(&root, TAG, b"fixed").await?;
+            let fixed = started(&root);
+            let is_allowed = trial::State::lock(&root).is_some_and(|state| state.allows(TAG));
+            // The bad build's failures aren't the fixed one's.
+            trial::fail_start(&root, TAG);
+            trial::fail_start(&root, TAG);
+            let survives = current_tag(&root);
+            Ok::<_, InstallError>((rolled_back, same, fixed, is_allowed, survives))
+        }
+        .await;
+        remove_entry(&root).await.map_err(|err| write_error(&root, &err))?;
+
+        let (rolled_back, same, fixed, is_allowed, survives) = updated?;
+        assert_eq!(rolled_back, (None, true));
+        assert!(matches!(same, Err(InstallError::RolledBack(tag)) if tag == TAG));
+        assert_eq!(fixed.as_deref(), Some(b"fixed".as_slice()));
+        assert!(is_allowed);
+        assert_eq!(survives.as_deref(), Some(TAG));
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn a_build_replaced_while_on_trial_or_trusted_leaves_nothing_to_the_next() -> Result<(), InstallError> {
+        let root = temp_root("renew").await?;
+        let updated = async {
+            install(&root, TAG, b"bad").await?;
+            trial::fail_start(&root, TAG);
+            trial::fail_start(&root, TAG);
+            install(&root, TAG, b"second").await?;
+            trial::fail_start(&root, TAG);
+            let after_trial = started(&root);
+            if let Some(state) = trial::State::lock(&root) {
+                state.confirm(TAG);
+            }
+            install(&root, TAG, b"third").await?;
+            for _ in 0..3 {
+                trial::fail_start(&root, TAG);
+            }
+            Ok::<_, InstallError>((after_trial, current_tag(&root)))
+        }
+        .await;
+        remove_entry(&root).await.map_err(|err| write_error(&root, &err))?;
+
+        let (after_trial, after_trusted) = updated?;
+        assert_eq!(after_trial.as_deref(), Some(b"second".as_slice()));
+        assert_eq!(after_trusted, None);
         Ok(())
     }
 }

@@ -60,6 +60,11 @@ pub const fn process_start(_pid: u32) -> Option<u64> {
     None
 }
 
+/// No start is ever on trial here, so nobody asks.
+pub const fn parent_process() -> Option<(u32, u64)> {
+    None
+}
+
 /// `CREATE_NO_WINDOW`, so a console program decanter runs doesn't flash a
 /// console window over everything.
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
