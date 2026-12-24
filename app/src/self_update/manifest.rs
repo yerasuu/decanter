@@ -270,7 +270,8 @@ fn validate(raw: Raw, tag: &str, digest: Sha256Digest) -> Result<Manifest, Strin
 /// writable by group or others (so `hand_over` still trusts the tree), and
 /// readable by its owner.
 fn parse_mode(text: &str) -> Option<u32> {
-    if text.is_empty() || text.len() > 4 {
+    // from_str_radix takes a leading `+`.
+    if text.is_empty() || text.len() > 4 || !text.bytes().all(|byte| byte.is_ascii_digit()) {
         return None;
     }
     let mode = u32::from_str_radix(text, 8).ok()?;
@@ -520,7 +521,7 @@ mod tests {
         assert_eq!(parse_mode("644"), Some(0o644));
         assert_eq!(parse_mode("0755"), Some(0o755));
         for bad in [
-            "", "4755", "2755", "1755", "775", "757", "044", "000", "00644", "8", "rwx", "-644", " 644",
+            "", "4755", "2755", "1755", "775", "757", "044", "000", "00644", "8", "rwx", "-644", "+755", " 644",
         ] {
             assert_eq!(parse_mode(bad), None, "{bad:?}");
         }

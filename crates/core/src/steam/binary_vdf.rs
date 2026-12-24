@@ -114,6 +114,8 @@ pub enum Error {
     InvalidUtf8,
     #[error("nested deeper than {MAX_DEPTH} levels")]
     TooDeep,
+    #[error("data follows the closing marker")]
+    TrailingData,
 }
 
 impl fmt::Display for Value {
@@ -184,7 +186,8 @@ fn write_cstr(out: &mut Vec<u8>, value: &str) {
 ///
 /// # Errors
 /// Returns an error if `bytes` ends mid-node, carries an unrecognized type
-/// byte, or a string isn't valid UTF-8.
+/// byte, a string isn't valid UTF-8, or anything follows the closing marker,
+/// since a rewrite would drop it.
 #[inline]
 pub fn decode(bytes: &[u8]) -> Result<(String, Value), Error> {
     let mut cursor = Cursor { bytes, pos: 0 };
@@ -199,6 +202,9 @@ pub fn decode(bytes: &[u8]) -> Result<(String, Value), Error> {
     let closing = cursor.read_u8()?;
     if closing != TYPE_END {
         return Err(Error::UnknownType(closing));
+    }
+    if cursor.pos < bytes.len() {
+        return Err(Error::TrailingData);
     }
     Ok((key, value))
 }
@@ -305,6 +311,13 @@ mod tests {
         for length in 0..bytes.len() {
             assert!(decode(bytes.get(..length).unwrap_or_default()).is_err(), "{length}");
         }
+    }
+
+    #[test]
+    fn bytes_after_the_closing_marker_are_refused() {
+        let mut bytes = encode("shortcuts", &Value::map([("0", Value::Int(1))]));
+        bytes.push(TYPE_END);
+        assert!(matches!(decode(&bytes), Err(Error::TrailingData)));
     }
 
     #[test]
