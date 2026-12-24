@@ -304,7 +304,7 @@ async fn clear(account_id: &str) -> anyhow::Result<()> {
 /// One lock per account, from a registry whose own lock is held only to look an entry up.
 ///
 /// Epic may rotate the refresh token on every renewal (spec, 3.5 item 5), so two renewals racing
-/// from the same stored token can leave the keyring holding the one Epic just invalidated. Like
+/// from the same stored token can leave the keyring holding the one Epic just invalidated. Unlike
 /// GOG's, the lock covers this process only; [`swap`] covers the rest.
 fn session_lock(account_id: &str) -> Arc<AsyncMutex<()>> {
     static LOCKS: OnceLock<StdMutex<Locks>> = OnceLock::new();

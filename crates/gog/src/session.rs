@@ -11,6 +11,7 @@ use decanter_core::secrets::Secret;
 
 use crate::api::client::{Client, Error, Token};
 use crate::auth::Account;
+use crate::session_lock;
 
 pub enum SessionState {
     Valid(Account),
@@ -126,14 +127,13 @@ pub(crate) async fn live_token(account_id: &str) -> anyhow::Result<Token> {
 /// request that then fails, so skipping the store would leave only a spent
 /// refresh token in the keyring. No two callers may start from the same
 /// stored refresh token, so loading, the renewal due at the start and each
-/// store run under the account's [`crate::session_lock`]; `call` itself runs
+/// store run under the account's [`session_lock`]; `call` itself runs
 /// without it, since a long pass (the order history, the library listing)
 /// would otherwise keep a game launch waiting for its session. The final store
 /// replaces only the session this call stored at the start: if another caller
 /// stored a newer one meanwhile, that one stays.
 async fn locked<T>(account_id: &str, call: impl AsyncFnOnce(&Client) -> T) -> anyhow::Result<Option<T>> {
-    let lock = crate::session_lock(account_id);
-    let guard = lock.lock().await;
+    let guard = session_lock::hold(account_id).await;
 
     let Some(stored) = crate::achv_try!(crate::read_session(account_id).await) else {
         tracing::debug!(account_id, "no GOG session stored for this account");
@@ -164,7 +164,7 @@ async fn locked<T>(account_id: &str, call: impl AsyncFnOnce(&Client) -> T) -> an
 
     let ended = crate::achv_try!(serialize(&client).await);
     if ended.expose() != started.expose() {
-        let _guard = lock.lock().await;
+        let _guard = session_lock::hold(account_id).await;
         let current = crate::achv_try!(crate::read_session(account_id).await);
         if current.is_some_and(|stored_now| stored_now.expose() == started.expose()) {
             crate::achv_try!(crate::write_session(account_id, ended).await);

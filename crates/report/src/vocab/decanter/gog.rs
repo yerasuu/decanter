@@ -79,6 +79,9 @@ pub const TEMPLATES: &[Template] = &[
     t("decanter.gog.session.gog_user_data_has_no", "GOG user data has no user id or name"),
     t("decanter.gog.session.gog_request_failed", "GOG request failed"),
     t("decanter.gog.session.gog_did_not_answer", "GOG did not answer"),
+    t("decanter.gog.session_lock.cannot_open_the_gog_session", "cannot open the GOG session lock"),
+    t("decanter.gog.session_lock.another_decanter_process_keeps_the", "another decanter process keeps the GOG session lock, going on without it"),
+    t("decanter.gog.session_lock.cannot_take_the_gog_session", "cannot take the GOG session lock"),
     t("decanter.gog.steam_export.steam_is_installed_but_no", "Steam is installed but no local user could be resolved, skipping Steam export"),
     t("decanter.gog.steam_export.could_not_create_a_temp", "could not create a temp dir for artwork downloads, skipping Steam export"),
 ];

@@ -9,14 +9,11 @@
 //! prefix launches it. This crate has no notion of a profile grouping
 //! several accounts — see `decanter_core::profiles` for that.
 
-use std::collections::HashMap;
-use std::sync::{Arc, Mutex as StdMutex, OnceLock};
 use std::time::Duration;
 
 use anyhow::Context;
 use decanter_core::secrets::{self, Secret, SecretKey};
 use decanter_core::{CachedAchievement, Db, Storefront};
-use tokio::sync::Mutex as AsyncMutex;
 
 pub mod api;
 mod auth;
@@ -33,6 +30,7 @@ mod mods;
 mod orders;
 pub mod save_location;
 mod session;
+mod session_lock;
 mod steam_export;
 mod updates;
 mod user_stats;
@@ -135,29 +133,6 @@ async fn clear_session(account_id: &str) -> anyhow::Result<()> {
     .context("clearing GOG session from keyring")?;
     tracing::debug!(%account_id, "cleared GOG session from keyring");
     Ok(())
-}
-
-/// One lock per account, handed out from a registry guarded by a plain
-/// `Mutex` (held only long enough to look up or insert the entry, never
-/// across an `.await`).
-///
-/// GOG rotates the refresh token on use: whichever of two concurrent
-/// `session::with_client` calls for the *same* account
-/// refreshes first leaves the other holding an already-spent refresh token,
-/// which GOG then reports as
-/// revoked — not a real logout, just two callers racing to renew the same
-/// session (e.g. the library's own fetch and the settings screen's session
-/// check, both starting right after a fresh login). Serializing access per
-/// account closes that window; unrelated accounts still run concurrently.
-fn session_lock(account_id: &str) -> Arc<AsyncMutex<()>> {
-    static LOCKS: OnceLock<StdMutex<HashMap<String, Arc<AsyncMutex<()>>>>> = OnceLock::new();
-    let locks = LOCKS.get_or_init(|| StdMutex::new(HashMap::new()));
-    let mut locks = locks.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-    Arc::clone(
-        locks
-            .entry(account_id.to_owned())
-            .or_insert_with(|| Arc::new(AsyncMutex::new(()))),
-    )
 }
 
 /// Polls GOG, updates the local cache, and returns whichever achievements

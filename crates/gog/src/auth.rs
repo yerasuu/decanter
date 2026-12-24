@@ -84,8 +84,7 @@ pub async fn log_in(pasted_code: &str) -> anyhow::Result<Account> {
     // Under the account's lock so that a call still running on a previous
     // session finishes first, instead of storing its token over this one.
     {
-        let lock = crate::session_lock(&user.id);
-        let _guard = lock.lock().await;
+        let _guard = crate::session_lock::hold(&user.id).await;
         crate::achv_try!(crate::write_session(&user.id, credentials).await);
     }
     tracing::info!(account_id = %user.id, "GOG login succeeded");
