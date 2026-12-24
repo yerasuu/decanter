@@ -676,6 +676,17 @@ pub async fn installed_manifest(
     read_saved(&disk::saved_manifest(&root, app_name)?).await.map(Some)
 }
 
+/// Where in the library folder `root` the manifests `game` and its DLC were installed from are kept,
+/// whether they are there or not: what has to follow the game to another folder.
+#[inline]
+#[must_use]
+pub fn saved_manifests(root: &Path, game: &InstalledGame) -> Vec<PathBuf> {
+    core::iter::once(&game.game_id)
+        .chain(game.dlcs.keys())
+        .filter_map(|name| disk::saved_manifest(root, name).ok())
+        .collect()
+}
+
 async fn read_saved(path: &Path) -> anyhow::Result<Manifest> {
     let raw = tokio::fs::read(path)
         .await

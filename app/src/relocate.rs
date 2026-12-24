@@ -10,7 +10,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 
-use decanter_core::{InstalledGame, Storefront};
+use decanter_core::{InstalledGame, Library, Storefront};
 use decanter_ps::library::{Game, Refusal};
 
 use crate::external::transfer::{self, Mode, Progress};
@@ -31,78 +31,81 @@ pub fn move_game(account_id: &str, game_id: &str, to: &Path, progress: &Progress
         return Ok(());
     }
     let game = crate::achv_try!(
-        [Storefront::Gog, Storefront::Unspecified]
-            .into_iter()
-            .find_map(|storefront| library.read_manifest(account_id, storefront, game_id))
-            .ok_or_else(|| Text::new("messages.errors.not_installed"))
+        movable(&library, account_id, game_id).ok_or_else(|| Text::new("messages.errors.not_installed"))
     );
     if game.prefix_of.is_some() {
         return Err(Text::new("storage.errors.hosted"));
     }
-    let old_prefix = from.join("compatdata").join(account_id).join(game_id);
     if crate::launch::is_running(account_id, game_id) {
         return Err(Text::new("storage.errors.running"));
     }
+    move_between(&library, game, &from, to, progress)
+}
 
+/// A game decanter installed or added itself; a Steam entry's files are Steam's to move.
+fn movable(library: &Library, account_id: &str, game_id: &str) -> Option<InstalledGame> {
+    [
+        Storefront::Gog,
+        Storefront::AmazonGames,
+        Storefront::EpicGames,
+        Storefront::Unspecified,
+    ]
+    .into_iter()
+    .find_map(|storefront| library.read_manifest(account_id, storefront, game_id))
+}
+
+/// A folder of the game and where it goes.
+type Folder = (PathBuf, PathBuf);
+
+fn move_between(
+    library: &Library,
+    game: InstalledGame,
+    from: &Path,
+    to: &Path,
+    progress: &Progress,
+) -> Result<(), Text> {
+    let (account_id, game_id) = (game.account_id.clone(), game.game_id.clone());
     // Storefront files under `common/`, which another account in the same
     // folder may share — moving them would pull them out from under it.
     let files = (game.storefront != Storefront::Unspecified)
         .then(|| library.install_dir(&game.install_dir))
         .flatten()
-        .filter(|dir| dir.starts_with(&from) && dir.is_dir());
-    if files.is_some() && library.install_dir_is_shared(&game.install_dir, account_id, game_id) {
+        .filter(|dir| dir.starts_with(from) && dir.is_dir());
+    if files.is_some() && library.install_dir_is_shared(&game.install_dir, &account_id, &game_id) {
         return Err(Text::new("storage.errors.shared"));
     }
-    let new_files = files.as_ref().map(|_| to.join("common").join(&game.install_dir));
-    let new_prefix = to.join("compatdata").join(account_id).join(game_id);
-    for target in new_files.iter().chain(std::iter::once(&new_prefix)) {
+    let prefix = |root: &Path| root.join("compatdata").join(&account_id).join(&game_id);
+    let mut folders: Vec<Folder> = Vec::new();
+    folders.extend(files.map(|files| (files, to.join("common").join(&game.install_dir))));
+    folders.push((prefix(from), prefix(to)));
+    for (_, target) in &folders {
         if target.exists() && std::fs::read_dir(target).is_ok_and(|mut entries| entries.next().is_some()) {
             return Err(Text::new("storage.errors.exists").arg("path", target.display()));
         }
-        if let Some(parent) = target.parent() {
-            crate::achv_try!(std::fs::create_dir_all(parent).map_err(|err| {
-                Text::new("messages.errors.create_dir")
-                    .arg("path", parent.display())
-                    .arg("error", err)
-            }));
-        }
+        crate::achv_try!(create_parent(target));
     }
     tracing::info!(account_id, game_id, from = %from.display(), to = %to.display(), "moving game to another library folder");
 
-    if let (Some(files), Some(new_files)) = (&files, &new_files) {
-        crate::achv_try!(
-            transfer::bring(files, new_files, Mode::Move, progress.stop_flag(), |done| progress.record(done)).inspect_err(
-                |err| tracing::error!(account_id, game_id, from = %files.display(), %err, "could not move the game's files")
-            )
-        );
-    }
-    if old_prefix.is_dir()
-        && let Err(err) = transfer::bring(&old_prefix, &new_prefix, Mode::Move, progress.stop_flag(), |done| {
-            progress.record(done);
-        })
-    {
-        tracing::error!(account_id, game_id, from = %old_prefix.display(), %err, "could not move the game's prefix");
-        // Half a game in each folder runs from neither: the files go back.
-        if let (Some(files), Some(new_files)) = (&files, &new_files)
-            && let Err(undo) = transfer::bring(new_files, files, Mode::Move, &AtomicBool::new(false), |_| {})
-        {
-            tracing::error!(account_id, game_id, %undo, "could not move the files back after the prefix failed to move");
+    crate::achv_try!(move_folders(&folders, progress).map_err(|err| err.localized()));
+    let records = match copy_records(&game, from, to) {
+        Ok(records) => records,
+        Err(err) => {
+            put_back(&folders);
+            return Err(err);
         }
-        return Err(err.localized());
-    }
+    };
 
     // External games, and the games their launchers installed, record an
     // absolute executable path; one inside the prefix moved with it.
     let hosted: Vec<InstalledGame> = library
-        .scan(account_id)
+        .scan(&account_id)
         .into_values()
-        .filter(|other| other.prefix_of.as_deref() == Some(game_id))
+        .filter(|other| other.prefix_of.as_deref() == Some(game_id.as_str()))
         .collect();
     for record in std::iter::once(game).chain(hosted) {
         let mut record = record;
-        record.rebase_paths(&old_prefix, &new_prefix);
-        if let (Some(files), Some(new_files)) = (&files, &new_files) {
-            record.rebase_paths(files, new_files);
+        for (old, new) in &folders {
+            record.rebase_paths(old, new);
         }
         crate::achv_try!(
             library
@@ -115,8 +118,77 @@ pub fn move_game(account_id: &str, game_id: &str, to: &Path, progress: &Progress
                     .arg("error", err))
         );
     }
+    for record in records {
+        if let Err(err) = std::fs::remove_file(&record) {
+            tracing::warn!(path = %record.display(), %err, "could not remove a store's record of the moved game");
+        }
+    }
     tracing::info!(account_id, game_id, to = %to.display(), "game moved to another library folder");
     Ok(())
+}
+
+fn create_parent(path: &Path) -> Result<(), Text> {
+    let Some(parent) = path.parent() else {
+        return Ok(());
+    };
+    std::fs::create_dir_all(parent).map_err(|err| {
+        Text::new("messages.errors.create_dir")
+            .arg("path", parent.display())
+            .arg("error", err)
+    })
+}
+
+/// Moves each folder that is there. Half a game in each library folder runs
+/// from neither, so when one fails the ones before it go back.
+fn move_folders(folders: &[Folder], progress: &Progress) -> Result<(), transfer::Error> {
+    for (index, (old, new)) in folders.iter().enumerate() {
+        if !old.is_dir() {
+            continue;
+        }
+        if let Err(err) = transfer::bring(old, new, Mode::Move, progress.stop_flag(), |done| progress.record(done)) {
+            tracing::error!(from = %old.display(), %err, "could not move a folder of the game");
+            put_back(folders.get(..index).unwrap_or_default());
+            return Err(err);
+        }
+    }
+    Ok(())
+}
+
+fn put_back(folders: &[Folder]) {
+    for (old, new) in folders.iter().rev().filter(|(_, new)| new.is_dir()) {
+        if let Err(err) = transfer::bring(new, old, Mode::Move, &AtomicBool::new(false), |_| {}) {
+            tracing::error!(from = %new.display(), to = %old.display(), %err, "could not move a folder back after the move failed");
+        }
+    }
+}
+
+/// Copies the manifests a store's install is verified, updated and uninstalled by, which are beside
+/// neither its files nor its prefix. The ones in `from` come back, to go once the game is recorded in `to`.
+fn copy_records(game: &InstalledGame, from: &Path, to: &Path) -> Result<Vec<PathBuf>, Text> {
+    let records = match game.storefront {
+        Storefront::AmazonGames => decanter_amazon::saved_manifests(from, game),
+        Storefront::EpicGames => decanter_epic::saved_manifests(from, game),
+        _ => Vec::new(),
+    };
+    let mut copied = Vec::with_capacity(records.len());
+    for record in records.into_iter().filter(|record| record.is_file()) {
+        let Ok(relative) = record.strip_prefix(from) else {
+            continue;
+        };
+        let target = to.join(relative);
+        crate::achv_try!(create_parent(&target));
+        crate::achv_try!(
+            std::fs::copy(&record, &target)
+                .inspect_err(
+                    |err| tracing::error!(path = %record.display(), %err, "could not copy a store's record of the game")
+                )
+                .map_err(|err| Text::new("storage.errors.manifest")
+                    .arg("game", &game.name)
+                    .arg("error", err))
+        );
+        copied.push(record);
+    }
+    Ok(copied)
 }
 
 /// Moves the PS dump in `dir` into `library_root`'s games folder, keeping
@@ -302,4 +374,120 @@ fn unfinished_wrap(games: &Path) -> Option<(PathBuf, String)> {
 /// A copy or wrap under way in a games folder, never part of a dump.
 fn is_staging(name: &str) -> bool {
     name.starts_with('.') && (name.ends_with(".partial") || name.ends_with(".wrapping"))
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use std::error::Error;
+    use std::fs;
+    use std::os::unix::fs::PermissionsExt as _;
+
+    use super::*;
+
+    type Tested = Result<(), Box<dyn Error>>;
+
+    /// Two library folders, the game in the first; deleted when dropped, so also by a test that fails.
+    struct Lab {
+        base: PathBuf,
+        from: PathBuf,
+        to: PathBuf,
+        library: Library,
+    }
+
+    impl Drop for Lab {
+        fn drop(&mut self) {
+            if let Err(err) = fs::remove_dir_all(&self.base) {
+                tracing::warn!(%err, "a test's library was left behind");
+            }
+        }
+    }
+
+    impl Lab {
+        fn new(name: &str, storefront: Storefront, extra: &str) -> Result<Self, Box<dyn Error>> {
+            let base = std::env::temp_dir().join(format!("decanter-move-{name}-{}", std::process::id()));
+            let (from, to) = (base.join("from"), base.join("to"));
+            let library = Library::new(&from).with_extra_roots([to.clone()]);
+            let manifest = library.manifest_path("1", storefront, "2").ok_or("ids")?;
+            let lab = Self {
+                base,
+                from,
+                to,
+                library,
+            };
+            put(&lab.from.join("common/Game/game.exe"), "game")?;
+            put(&lab.from.join("compatdata/1/2/system.reg"), "registry")?;
+            put(
+                &manifest,
+                &format!(
+                    r#""AppState" {{ "storefront" "{}" "accountid" "1" "gameid" "2" "installdir" "Game" {extra} }}"#,
+                    storefront.as_str_name()
+                ),
+            )?;
+            fs::create_dir_all(&lab.to)?;
+            Ok(lab)
+        }
+
+        fn move_it(&self) -> Result<(), Box<dyn Error>> {
+            let game = movable(&self.library, "1", "2").ok_or("not movable")?;
+            move_between(&self.library, game, &self.from, &self.to, &Progress::default())
+                .map_err(|err| err.to_string().into())
+        }
+    }
+
+    fn put(path: &Path, text: &str) -> Tested {
+        fs::create_dir_all(path.parent().ok_or("parent")?)?;
+        fs::write(path, text)?;
+        Ok(())
+    }
+
+    fn read(path: &Path) -> Option<String> {
+        fs::read_to_string(path).ok()
+    }
+
+    #[test]
+    fn every_stores_game_moves_with_its_own_records() -> Tested {
+        for (storefront, records) in [
+            (Storefront::Gog, &[][..]),
+            (Storefront::AmazonGames, &["decanter/amazon/manifests/2.raw"]),
+            (
+                Storefront::EpicGames,
+                &[
+                    "decanter/epic/manifests/2.manifest",
+                    "decanter/epic/manifests/3.manifest",
+                ],
+            ),
+        ] {
+            let extra = r#""InstalledDLC" { "3" { "title" "DLC" "buildid" "A" } }"#;
+            let lab = Lab::new(&format!("{storefront:?}"), storefront, extra)?;
+            for record in records {
+                put(&lab.from.join(record), record)?;
+            }
+            lab.move_it()?;
+            assert_eq!(lab.library.root_of("1", "2").as_ref(), Some(&lab.to), "{storefront:?}");
+            assert!(lab.to.join("common/Game/game.exe").is_file());
+            assert!(lab.to.join("compatdata/1/2/system.reg").is_file());
+            for record in records {
+                assert_eq!(read(&lab.to.join(record)).as_deref(), Some(*record));
+                assert!(!lab.from.join(record).exists(), "{record}");
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_move_that_fails_halfway_puts_everything_back() -> Tested {
+        let lab = Lab::new("undone", Storefront::Gog, "")?;
+        let closed = lab.to.join("compatdata/1");
+        fs::create_dir_all(&closed)?;
+        fs::set_permissions(&closed, fs::Permissions::from_mode(0o555))?;
+        let failed = lab.move_it().is_err();
+        fs::set_permissions(&closed, fs::Permissions::from_mode(0o755))?;
+
+        assert!(failed);
+        assert_eq!(lab.library.root_of("1", "2").as_ref(), Some(&lab.from));
+        assert_eq!(read(&lab.from.join("common/Game/game.exe")).as_deref(), Some("game"));
+        assert!(lab.from.join("compatdata/1/2/system.reg").is_file());
+        assert!(!lab.to.join("common/Game").exists());
+        Ok(())
+    }
 }

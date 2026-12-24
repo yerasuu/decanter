@@ -372,18 +372,21 @@ pub fn library_for_account(account_id: &str) -> Result<Library, StoreError> {
 }
 
 fn profile_for_account(account_id: &str) -> Result<Option<String>, StoreError> {
-    let db = db()?;
-    let profile_id = crate::achv_try!(
-        db.profile_id_for_account(account_id, Storefront::Gog)
-            .and_then(|found| match found {
-                Some(profile_id) => Ok(Some(profile_id)),
-                None => db.profile_id_for_account(account_id, Storefront::AmazonGames),
-            })
-            .inspect_err(|err| tracing::warn!(account_id, %err, "failed to resolve profile for account, using default"))
-            .map_err(StoreError::Query)
-    );
-    if profile_id.is_some() {
-        return Ok(profile_id);
+    profile_in(&db()?, account_id)
+}
+
+fn profile_in(db: &Db, account_id: &str) -> Result<Option<String>, StoreError> {
+    for storefront in [Storefront::Gog, Storefront::AmazonGames, Storefront::EpicGames] {
+        let found = crate::achv_try!(
+            db.profile_id_for_account(account_id, storefront)
+                .inspect_err(
+                    |err| tracing::warn!(account_id, %err, "failed to resolve profile for account, using default")
+                )
+                .map_err(StoreError::Query)
+        );
+        if found.is_some() {
+            return Ok(found);
+        }
     }
     let is_profile = db
         .list_profiles()
@@ -767,4 +770,32 @@ pub fn load_hiding_enabled(cx: &mut App) {
         .inspect_err(|err| tracing::warn!(error = %err, "failed to read hiding_enabled setting, defaulting to off"))
         .unwrap_or(false);
     set_hiding_enabled(enabled, cx);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_account_of_any_store_resolves_to_its_profile() -> Result<(), Box<dyn std::error::Error>> {
+        let base = std::env::temp_dir().join(format!("decanter-profile-of-{}", std::process::id()));
+        std::fs::create_dir_all(&base)?;
+        let db = Db::open(base.join("decanter.db"))?;
+        db.upsert_profile("profile", "Profile", 0)?;
+        let mut found = Vec::new();
+        for storefront in [Storefront::Gog, Storefront::AmazonGames, Storefront::EpicGames] {
+            db.upsert_account(storefront.as_str_name(), storefront, "profile", "Name", 0)?;
+            found.push(profile_in(&db, storefront.as_str_name())?);
+        }
+        found.extend([profile_in(&db, "profile")?, profile_in(&db, "nobody")?]);
+        drop(db);
+        std::fs::remove_dir_all(&base)?;
+
+        let profile = Some("profile".to_owned());
+        assert_eq!(
+            found,
+            [profile.clone(), profile.clone(), profile.clone(), profile, None]
+        );
+        Ok(())
+    }
 }

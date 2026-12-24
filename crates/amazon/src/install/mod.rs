@@ -537,6 +537,14 @@ async fn saved_manifest(root: &Path, product_id: &str, is_installed: bool) -> Op
     }
 }
 
+/// Where in the library folder `root` the manifest `game` was installed from is kept, whether it is
+/// there or not: what has to follow the game to another folder.
+#[inline]
+#[must_use]
+pub fn saved_manifests(root: &Path, game: &InstalledGame) -> Vec<PathBuf> {
+    disk::saved_manifest(root, &game.game_id).into_iter().collect()
+}
+
 async fn read_saved(path: &Path) -> anyhow::Result<Manifest> {
     let raw = tokio::fs::read(path)
         .await

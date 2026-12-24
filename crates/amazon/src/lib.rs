@@ -73,7 +73,8 @@ mod updates;
 
 pub use install::{
     BrokenFile, BrokenReason, Differences, FuelLaunch, Imported, SdkDirs, Target, VerifyReport, cancel, discard,
-    ensure_sdk, import, install, pause, pause_for_quit, read_fuel, repair, unfinished_downloads, uninstall, verify,
+    ensure_sdk, import, install, pause, pause_for_quit, read_fuel, repair, saved_manifests, unfinished_downloads,
+    uninstall, verify,
 };
 pub use library::{AmazonGame, Library, Listing, list_games};
 pub use login::{PendingLogin, complete_login, extract_code};

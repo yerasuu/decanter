@@ -81,7 +81,8 @@ pub use error::CallError;
 pub use hosts::Host;
 pub use install::{
     BrokenFile, BrokenReason, Differences, DlcError, Imported, Target, VerifyReport, cancel, discard, import, install,
-    installed_manifest, pause, pause_for_quit, repair, unfinished_downloads, uninstall, uninstall_dlc, verify,
+    installed_manifest, pause, pause_for_quit, repair, saved_manifests, unfinished_downloads, uninstall, uninstall_dlc,
+    verify,
 };
 pub use launch::{OfflineLaunch, offline_arguments};
 pub use library::{AssetList, CatalogRegion, EpicGame, LaunchAttributes, Library, Listing, list_games};
