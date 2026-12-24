@@ -276,7 +276,8 @@ Decanter treats content as the same when any of these hold, in this order of cos
    reports (true for objects decanter itself uploaded);
 3. only when the decision would otherwise be *conflict*: the cloud object is downloaded to memory and compared
    byte for byte with the local file. Equal means no conflict and no transfer (the local mtime is then set to
-   the cloud's time).
+   the cloud's time). A pair proved equal this way is remembered while decanter runs, keyed by the listed hash
+   and time and the md5 of the local file's own gzip, so that the same object is not downloaded again.
 
 Never decide anything else from a hash alone.
 

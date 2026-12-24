@@ -2,14 +2,15 @@
 //! Syncing a save folder the user chose against the game's GOG cloud storage.
 //!
 //! GOG documents none of it; `docs/gog-cloud-saves-behaviour-spec.md` records what the service
-//! does and states the design followed here (its section 4): the only memory is the `last_sync`
-//! instant decanter already keeps per game, every path is decided before anything moves, and a
-//! conflict on any path moves nothing at all.
+//! does and states the design followed here (its section 4): the only memory kept on disk is the
+//! `last_sync` instant decanter already keeps per game, every path is decided before anything
+//! moves, and a conflict on any path moves nothing at all.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read as _, Write as _};
 use std::path::{Component, Path, PathBuf};
+use std::sync::{LazyLock, PoisonError, RwLock};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use core::time::Duration;
@@ -45,6 +46,20 @@ const MAX_SAVE_FILE: usize = 256 << 20;
 /// Level 6 with a zero header time makes the gzip of unchanged content byte-identical on every
 /// upload, so that its md5 matches what the listing reports for it (spec 2.3).
 const GZIP_LEVEL: u32 = 6;
+
+/// What a download has already proved equal, so that it is asked for once: an object Galaxy wrote
+/// never hashes like decanter's own gzip of the same content. The listed time is part of the key so
+/// that an answer never outlives the upload it was read from.
+type Verified = RwLock<HashMap<VerifiedKey, Option<Timestamp>>>;
+
+#[derive(PartialEq, Eq, Hash)]
+struct VerifiedKey {
+    cloud_hash: String,
+    listed: Option<Timestamp>,
+    local_hash: String,
+}
+
+static VERIFIED: LazyLock<Verified> = LazyLock::new(Verified::default);
 
 #[derive(Debug, Clone)]
 #[non_exhaustive]
@@ -645,7 +660,8 @@ async fn decided<'cloud>(
                         remote,
                     },
                     (true, true) | (false, false) => {
-                        let Some(modified) = equal_content(store, file, remote).await? else {
+                        let Some(modified) = equal_content(&VERIFIED, file, remote, download(store, remote)).await?
+                        else {
                             return Ok(Plan::Conflict {
                                 relative: relative.clone(),
                             });
@@ -705,18 +721,52 @@ async fn is_same_by_hash(file: &LocalFile, remote: &Remote) -> Result<bool> {
     Ok(format!("{:x}", md5::compute(&gzipped)) == hash)
 }
 
-/// Downloads `remote` to compare it with `file` byte for byte: `Some` with the cloud's recorded
-/// time (`None` when it has none) when they are equal, `None` when they differ.
-async fn equal_content(store: &Store<'_>, file: &LocalFile, remote: &Remote) -> Result<Option<Option<Timestamp>>> {
-    let (body, modified) = download(store, remote).await?;
+/// Compares `file` with `remote` byte for byte, running `fetch` to download it unless the same pair
+/// is already in `verified`: `Some` with the cloud's recorded time (`None` when it has none) when
+/// they are equal, `None` when they differ.
+async fn equal_content(
+    verified: &Verified,
+    file: &LocalFile,
+    remote: &Remote,
+    fetch: impl Future<Output = Result<(Vec<u8>, Option<Timestamp>)>>,
+) -> Result<Option<Option<Timestamp>>> {
     let path = file.path.clone();
-    let (local, _) = blocking(move || read_local(&path))
-        .await
-        .inspect_err(|err| {
-            tracing::error!(path = %file.path.display(), error = %format_args!("{err:#}"), "reading save file to upload failed, aborting sync");
-        })
-        .with_context(|| format!("reading the save file {}", file.path.display()))?;
-    Ok((local == body).then_some(modified))
+    let (local, local_hash) = blocking(move || {
+        let (body, _) = read_local(&path)?;
+        let hash = format!("{:x}", md5::compute(gzip(&body)?));
+        Ok((body, hash))
+    })
+    .await
+    .inspect_err(|err| {
+        tracing::error!(path = %file.path.display(), error = %format_args!("{err:#}"), "reading save file to upload failed, aborting sync");
+    })
+    .with_context(|| format!("reading the save file {}", file.path.display()))?;
+    let key = remote.hash.clone().map(|cloud_hash| VerifiedKey {
+        cloud_hash,
+        listed: remote.modified,
+        local_hash,
+    });
+    let known = key.as_ref().and_then(|pair| {
+        verified
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(pair)
+            .copied()
+    });
+    if known.is_some() {
+        return Ok(known);
+    }
+    let (body, modified) = fetch.await?;
+    if local != body {
+        return Ok(None);
+    }
+    if let Some(pair) = key {
+        verified
+            .write()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(pair, modified);
+    }
+    Ok(Some(modified))
 }
 
 /// The body of `remote` with its gzip undone, and the file's own time: the uploader's header, else
@@ -981,6 +1031,39 @@ mod tests {
         };
         let plan = decided(&store, &BTreeMap::new(), &cloud, Some(100), 200).await?;
         assert!(matches!(plan, Plan::Steps(steps) if matches!(steps.as_slice(), [Step::Download { .. }])));
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn content_already_compared_is_not_downloaded_again() -> Result<()> {
+        let path = std::env::temp_dir().join(format!("decanter-equal-{}", std::process::id()));
+        fs::write(&path, b"save")?;
+        let file = LocalFile {
+            path: path.clone(),
+            modified: 50,
+        };
+        let remote = Remote {
+            name: "__default/slot.sav".to_owned(),
+            hash: Some("written by another client".to_owned()),
+            modified: Timestamp::from_second(50).ok(),
+        };
+        let verified = Verified::default();
+        let mut downloads = 0_usize;
+        let mut answers = Vec::new();
+        for _ in 0..2 {
+            let fetch = async {
+                downloads = downloads.saturating_add(1);
+                Ok((b"save".to_vec(), remote.modified))
+            };
+            answers.push(equal_content(&verified, &file, &remote, fetch).await?);
+        }
+        fs::write(&path, b"changed")?;
+        let changed = equal_content(&verified, &file, &remote, async { Ok((b"save".to_vec(), None)) }).await?;
+        fs::remove_file(&path)?;
+
+        assert_eq!(downloads, 1);
+        assert_eq!(answers, [Some(remote.modified), Some(remote.modified)]);
+        assert_eq!(changed, None);
         Ok(())
     }
 
