@@ -26,19 +26,44 @@ use gpui::{
     Window,
 };
 use image::{DynamicImage, ImageFormat, ImageReader, Limits, imageops::FilterType};
+use reqwest::redirect;
 use tokio::io::AsyncReadExt as _;
 
 static TOKIO: OnceLock<tokio::runtime::Handle> = OnceLock::new();
-static CLIENT: LazyLock<reqwest::Client> = LazyLock::new(|| {
+/// `None` when it can't be built: a default client would follow a link or a redirect to plain HTTP.
+static CLIENT: LazyLock<Option<reqwest::Client>> = LazyLock::new(|| {
+    client(Scheme::HttpsOnly)
+        .inspect_err(|err| tracing::error!(%err, "could not build the artwork client, no artwork is downloaded"))
+        .ok()
+});
+
+const MAX_REDIRECTS: usize = 5;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Scheme {
+    HttpsOnly,
+    /// A test's own server speaks no TLS.
+    #[cfg(test)]
+    Any,
+}
+
+fn client(scheme: Scheme) -> reqwest::Result<reqwest::Client> {
+    let is_https_only = scheme == Scheme::HttpsOnly;
     reqwest::Client::builder()
+        .https_only(is_https_only)
+        .redirect(redirect::Policy::custom(move |attempt| {
+            if attempt.previous().len() > MAX_REDIRECTS {
+                attempt.error("too many redirects")
+            } else if is_https_only && attempt.url().scheme() != "https" {
+                attempt.error("redirected to plain HTTP")
+            } else {
+                attempt.follow()
+            }
+        }))
         .connect_timeout(Duration::from_secs(15))
         .read_timeout(Duration::from_secs(30))
         .build()
-        .unwrap_or_else(|err| {
-            tracing::error!(%err, "could not build the artwork client, using one without timeouts");
-            reqwest::Client::default()
-        })
-});
+}
 
 /// Caps on art, far above any cover or hero, so that a wrong or hostile file can't exhaust memory.
 const MAX_ART_BYTES: usize = 32 << 20;
@@ -102,7 +127,14 @@ fn webp_variant(url: &str) -> Option<String> {
 }
 
 async fn get(url: &str) -> anyhow::Result<Vec<u8>> {
-    let response = match CLIENT.get(url).send().await {
+    match CLIENT.as_ref() {
+        Some(client) => get_with(client, url).await,
+        None => Err(anyhow::anyhow!("no artwork client to request {url} with")),
+    }
+}
+
+async fn get_with(client: &reqwest::Client, url: &str) -> anyhow::Result<Vec<u8>> {
+    let response = match client.get(url).send().await {
         Ok(response) => response,
         Err(err) => return Err(anyhow::anyhow!("requesting {url}: {err}")),
     };
@@ -427,6 +459,17 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn plain_http_art_is_never_requested() -> anyhow::Result<()> {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0")?;
+        listener.set_nonblocking(true)?;
+        let url = format!("http://{}/art", listener.local_addr()?);
+        assert!(get(&url).await.is_err());
+        let accepted = listener.accept();
+        assert!(accepted.is_err_and(|err| err.kind() == std::io::ErrorKind::WouldBlock));
+        Ok(())
+    }
+
+    #[tokio::test]
     async fn an_oversized_download_is_cut_off() -> anyhow::Result<()> {
         let listener = std::net::TcpListener::bind("127.0.0.1:0")?;
         let url = format!("http://{}/art", listener.local_addr()?);
@@ -436,7 +479,7 @@ mod tests {
             stream.write_all(b"HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n")?;
             stream.write_all(&vec![0; MAX_ART_BYTES + 1])
         });
-        assert!(get(&url).await.is_err());
+        assert!(get_with(&client(Scheme::Any)?, &url).await.is_err());
         // The client may hang up before the last byte, which the server sees as a failed write.
         drop(server.join());
         Ok(())
