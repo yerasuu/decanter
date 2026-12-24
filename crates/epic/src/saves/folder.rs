@@ -19,6 +19,7 @@ use decanter_runtime::install::files;
 use decanter_runtime::install::{ManifestPath, PathFault};
 use tokio::task::spawn_blocking;
 
+use super::base::LocalState;
 use super::{MAX_SAVE_BYTES, MAX_SAVE_FILES, SaveError, Shown};
 use crate::library::is_id;
 use crate::manifest::Sha1Digest;
@@ -366,6 +367,8 @@ pub(super) struct LocalFile {
     pub(super) path: PathBuf,
     pub(super) relative: ManifestPath,
     pub(super) size: u64,
+    /// In Unix seconds.
+    pub(super) modified: i64,
     /// Kept by the catalog's filters, and so part of an upload.
     pub(super) is_included: bool,
 }
@@ -377,6 +380,16 @@ pub(super) struct Scan {
     pub(super) included: usize,
     pub(super) included_bytes: u64,
     pub(super) newest: Option<i64>,
+}
+
+impl Scan {
+    pub(super) fn state(&self) -> LocalState {
+        self.files
+            .iter()
+            .filter(|file| file.is_included)
+            .map(|file| (file.relative.as_str().to_owned(), file.modified))
+            .collect()
+    }
 }
 
 pub(super) fn scan(folder: &SaveFolder) -> Result<Scan, SaveError> {
@@ -444,6 +457,7 @@ pub(super) fn scan(folder: &SaveFolder) -> Result<Scan, SaveError> {
                 path,
                 relative,
                 size: meta.len(),
+                modified,
                 is_included,
             });
         }
@@ -574,4 +588,39 @@ fn write_atomically(target: &Path, body: &[u8], modified: SystemTime) -> io::Res
     #[cfg(unix)]
     File::open(dir)?.sync_all()?;
     Ok(())
+}
+
+#[cfg(test)]
+pub(super) mod tests {
+    use super::*;
+
+    pub(in crate::saves) fn folder(path: &Path) -> SaveFolder {
+        SaveFolder {
+            path: path.to_path_buf(),
+            include: Vec::new(),
+            exclude: Vec::new(),
+        }
+    }
+
+    /// Files that are nowhere, by name and time.
+    pub(in crate::saves) fn scan_of(files: &[(&str, i64)]) -> Scan {
+        let files: Vec<LocalFile> = files
+            .iter()
+            .filter_map(|&(name, modified)| {
+                Some(LocalFile {
+                    path: PathBuf::from(name),
+                    relative: ManifestPath::parse(name).ok()?,
+                    size: 0,
+                    modified,
+                    is_included: true,
+                })
+            })
+            .collect();
+        Scan {
+            included: files.len(),
+            included_bytes: 0,
+            newest: files.iter().map(|file| file.modified).max(),
+            files,
+        }
+    }
 }

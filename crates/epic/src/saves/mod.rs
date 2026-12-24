@@ -9,8 +9,8 @@
 //!   puts only chunks the listing does not hold yet, and a restore writes the snapshot's files over
 //!   their local copies and leaves every other local file alone;
 //! - a direction moves on its own only when the other side has not changed since the last clean
-//!   sync and holds nothing newer (spec 9's newest-manifest-time against newest-local-file-time,
-//!   with its 60-second window); any other case is [`SaveError::NeedsConfirmation`], which only an
+//!   sync, told by comparing it with what that sync left and not by a clock as spec 9 does, since
+//!   the clocks of two devices need not agree; any other case is [`SaveError::NeedsConfirmation`], which only an
 //!   [`Approval::Confirmed`] naming the snapshot the user was shown gets past;
 //! - what a write would move is logged, as counts and sizes, before the first byte moves, and every
 //!   chunk and file is checked before any of them is written or put.
@@ -21,25 +21,26 @@
 //! three segments as its manifest. A listing that does not fit is refused as
 //! [`SaveError::UnexpectedShape`], with a log of what did not fit, and nothing moves.
 
+mod base;
 mod folder;
 mod pack;
 mod remote;
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt;
 
 use jiff::Timestamp;
 use tokio::task::spawn_blocking;
 
+use self::base::Base;
 pub use self::folder::{FolderFault, SaveFolder, SaveRoots, SaveSpec, save_folder};
 use self::folder::{LocalFile, Scan};
 use self::remote::{Listing, SnapshotEntry};
 use crate::install::chunk::{self, Want};
 use crate::library::is_id;
 use crate::manifest::{MAX_CHUNK_FILE, Manifest, ManifestFile, Sha1Digest, parse_manifest};
+use crate::session::Session;
 
-/// Spec 9: a snapshot and the newest local file this close in time are the same age.
-const SAME_AGE_SECS: u64 = 60;
 /// A save folder past these is refused rather than read into memory or pushed to the account.
 const MAX_SAVE_FILES: usize = 10_000;
 const MAX_SAVE_BYTES: u64 = 256 << 20;
@@ -54,14 +55,13 @@ pub enum SaveVerdict {
     RemoteOnly,
     /// Only the folder has one: an upload supersedes nothing.
     LocalOnly,
-    /// The newest snapshot and the newest local file are within spec 9's 60 seconds, or neither
-    /// changed since the last clean sync.
+    /// Neither side changed since the last clean sync, or both hold the same files.
     SameAge,
     /// The cloud changed since the last clean sync and the folder did not.
     RemoteNewer,
     /// The folder changed since the last clean sync and the cloud did not.
     LocalNewer,
-    /// Both changed, or no sync is recorded to tell which one did.
+    /// The two differ, and both changed or nothing recorded tells which one did.
     Conflict,
 }
 
@@ -219,9 +219,7 @@ impl<'target> SaveTarget<'target> {
 /// Every [`SaveError`] but the confirmation ones.
 #[inline]
 pub async fn check_saves(target: SaveTarget<'_>, last_sync: Option<i64>) -> Result<SaveCheck, SaveError> {
-    let (listing, _) = remote::list(target.account_id, target.app_name).await?;
-    let scan = scan(target.folder).await?;
-    let check = assess(&listing, &scan, last_sync);
+    let Found { check, .. } = look(target, last_sync).await?;
     tracing::info!(
         account_id = target.account_id,
         app_name = target.app_name,
@@ -248,11 +246,11 @@ pub async fn download_saves(
     last_sync: Option<i64>,
     approval: Approval,
 ) -> Result<SaveOutcome, SaveError> {
-    let (listing, _) = remote::list(target.account_id, target.app_name).await?;
-    let scan = scan(target.folder).await?;
-    let check = assess(&listing, &scan, last_sync);
+    let Found {
+        listing, scan, check, ..
+    } = look(target, last_sync).await?;
     if let Some(outcome) = gate(&check, &approval, Direction::Download, &scan)? {
-        return Ok(outcome);
+        return Ok(settled(target, &listing, &scan, outcome));
     }
     let Some(newest) = listing.newest() else {
         return Ok(unmoved(check.verdict, None));
@@ -273,12 +271,17 @@ pub async fn upload_saves(
     last_sync: Option<i64>,
     approval: Approval,
 ) -> Result<SaveOutcome, SaveError> {
-    let (listing, session) = remote::list(target.account_id, target.app_name).await?;
-    let scan = scan(target.folder).await?;
-    let check = assess(&listing, &scan, last_sync);
+    let Found {
+        listing,
+        session,
+        scan,
+        check,
+    } = look(target, last_sync).await?;
     if let Some(outcome) = gate(&check, &approval, Direction::Upload, &scan)? {
-        return Ok(outcome);
+        return Ok(settled(target, &listing, &scan, outcome));
     }
+    // As scanned: a file written while it is packed then reads as changed next time.
+    let state = scan.state();
     let included: Vec<LocalFile> = scan.files.into_iter().filter(|file| file.is_included).collect();
     if included.is_empty() {
         return Ok(unmoved(check.verdict, None));
@@ -288,7 +291,8 @@ pub async fn upload_saves(
         .await
         .map_err(|_| SaveError::Local("the save packing task panicked".to_owned()))??;
     let started = Timestamp::now();
-    let name = format!("{}.manifest", started.strftime("%Y.%m.%d-%H.%M.%S"));
+    let named = snapshot_time(started, listing.newest().map(|newest| newest.time));
+    let name = format!("{}.manifest", named.strftime("%Y.%m.%d-%H.%M.%S"));
     if listing.has_snapshot(&name) {
         return Err(SaveError::Changed);
     }
@@ -345,6 +349,7 @@ pub async fn upload_saves(
         snapshot = name,
         "epic cloud saves uploaded"
     );
+    base::keep(target, &name, state);
     Ok(SaveOutcome {
         verdict: check.verdict,
         moved: Some(Direction::Upload),
@@ -361,44 +366,84 @@ async fn scan(folder: &SaveFolder) -> Result<Scan, SaveError> {
         .map_err(|_| SaveError::Local("the save scan task panicked".to_owned()))?
 }
 
-fn assess(listing: &Listing, scan: &Scan, last_sync: Option<i64>) -> SaveCheck {
-    let snapshot = listing.newest().map(|newest| Snapshot {
-        name: newest.name.clone(),
-        time: newest.time,
-    });
-    let verdict = verdict(snapshot.as_ref().map(|snapshot| snapshot.time), scan.newest, last_sync);
-    SaveCheck {
+/// How the cloud and the folder stand, read before anything moves.
+struct Found {
+    listing: Listing,
+    session: Session,
+    scan: Scan,
+    check: SaveCheck,
+}
+
+async fn look(target: SaveTarget<'_>, last_sync: Option<i64>) -> Result<Found, SaveError> {
+    let (listing, session) = remote::list(target.account_id, target.app_name).await?;
+    let scan = scan(target.folder).await?;
+    let mut verdict = Base::load(target, last_sync).verdict(listing.newest(), &scan);
+    if verdict == SaveVerdict::Conflict
+        && let Some(newest) = listing.newest()
+    {
+        match holds_snapshot(newest, &scan).await {
+            Ok(true) => verdict = SaveVerdict::SameAge,
+            Ok(false) => {}
+            Err(err) => {
+                tracing::warn!(app_name = target.app_name, snapshot = newest.name, error = %err, "the newest epic cloud save could not be compared with the folder");
+            }
+        }
+    }
+    let check = SaveCheck {
         verdict,
-        snapshot,
+        snapshot: listing.newest().map(|newest| Snapshot {
+            name: newest.name.clone(),
+            time: newest.time,
+        }),
         snapshots: listing.snapshots.len(),
         local_files: scan.included,
         local_bytes: scan.included_bytes,
         local_newest: scan.newest,
-    }
+    };
+    Ok(Found {
+        listing,
+        session,
+        scan,
+        check,
+    })
 }
 
-/// Spec 9's comparison of the newest snapshot with the newest local file, each side read as changed
-/// when it is newer than `last_sync`, or always when no sync is recorded.
-fn verdict(remote: Option<i64>, local: Option<i64>, last_sync: Option<i64>) -> SaveVerdict {
-    let (remote, local) = match (remote, local) {
-        (None, None) => return SaveVerdict::NoSaves,
-        (Some(_), None) => return SaveVerdict::RemoteOnly,
-        (None, Some(_)) => return SaveVerdict::LocalOnly,
-        (Some(remote), Some(local)) => (remote, local),
-    };
-    if remote.abs_diff(local) <= SAME_AGE_SECS {
-        return SaveVerdict::SameAge;
+/// Whether the folder holds the files of `newest` and no other save, by their contents.
+async fn holds_snapshot(newest: &SnapshotEntry, scan: &Scan) -> Result<bool, SaveError> {
+    let manifest = snapshot_manifest(&remote::anonymous()?, newest).await?;
+    is_alike(&manifest, scan).await
+}
+
+async fn is_alike(manifest: &Manifest, scan: &Scan) -> Result<bool, SaveError> {
+    let listed: HashSet<String> = manifest.files().iter().map(|file| file.path().folded()).collect();
+    let mut included = scan.files.iter().filter(|file| file.is_included);
+    if !included.all(|file| listed.contains(&file.relative.folded())) {
+        return Ok(false);
     }
-    let is_remote_changed = last_sync.is_none_or(|synced| remote > synced);
-    let is_local_changed = last_sync.is_none_or(|synced| local > synced);
-    match (is_remote_changed, is_local_changed) {
-        // After an upload the snapshot is named at the upload's time, later than the files in it,
-        // so two sides that both stayed as the last sync left them read as in step.
-        (false, false) => SaveVerdict::SameAge,
-        (true, false) if remote > local => SaveVerdict::RemoteNewer,
-        (false, true) if local > remote => SaveVerdict::LocalNewer,
-        (true, false) | (false, true) | (true, true) => SaveVerdict::Conflict,
+    Ok(plan_restore(manifest, scan).await?.files.is_empty())
+}
+
+async fn snapshot_manifest(client: &reqwest::Client, newest: &SnapshotEntry) -> Result<Manifest, SaveError> {
+    let raw = remote::fetch(client, newest.link.as_ref(), remote::MAX_SNAPSHOT_MANIFEST).await?;
+    parse_manifest(&raw).map_err(|err| SaveError::Corrupt(err.to_string()))
+}
+
+/// The time an upload is named by: `now`, but after the newest snapshot's, since one named before it by
+/// a clock that is behind would not be the newest, and the older save would come back over the folder.
+fn snapshot_time(now: Timestamp, newest: Option<i64>) -> Timestamp {
+    newest
+        .and_then(|time| Timestamp::from_second(time.saturating_add(1)).ok())
+        .map_or(now, |after| after.max(now))
+}
+
+/// Records the two sides as they are when `outcome` found them in step.
+fn settled(target: SaveTarget<'_>, listing: &Listing, scan: &Scan, outcome: SaveOutcome) -> SaveOutcome {
+    if outcome.last_sync.is_some()
+        && let Some(newest) = listing.newest()
+    {
+        base::keep(target, &newest.name, scan.state());
     }
+    outcome
 }
 
 /// `Some` outcome when the transfer stops here without an error, `None` when it goes ahead.
@@ -431,12 +476,7 @@ fn gate(
             if is_safe {
                 Ok(None)
             } else if verdict == SaveVerdict::SameAge {
-                let settled = check
-                    .snapshot
-                    .as_ref()
-                    .map(|snapshot| snapshot.time)
-                    .max(check.local_newest);
-                Ok(Some(unmoved(verdict, settled)))
+                Ok(Some(unmoved(verdict, Some(Timestamp::now().as_second()))))
             } else {
                 Err(SaveError::NeedsConfirmation {
                     verdict,
@@ -472,8 +512,7 @@ async fn restore(
     verdict: SaveVerdict,
 ) -> Result<SaveOutcome, SaveError> {
     let client = remote::anonymous()?;
-    let raw = remote::fetch(&client, newest.link.as_ref(), remote::MAX_SNAPSHOT_MANIFEST).await?;
-    let manifest = parse_manifest(&raw).map_err(|err| SaveError::Corrupt(err.to_string()))?;
+    let manifest = snapshot_manifest(&client, newest).await?;
     if manifest.total_size() > MAX_SAVE_BYTES {
         return Err(SaveError::TooLarge {
             what: "snapshot",
@@ -524,6 +563,7 @@ async fn restore(
         "epic cloud saves restore planned"
     );
     if plan.files.is_empty() {
+        base::keep(target, &newest.name, scan.state());
         return Ok(SaveOutcome {
             verdict,
             moved: None,
@@ -554,6 +594,12 @@ async fn restore(
         snapshot = newest.name,
         "epic cloud saves restored"
     );
+    match self::scan(target.folder).await {
+        Ok(restored) => base::keep(target, &newest.name, restored.state()),
+        Err(err) => {
+            tracing::warn!(app_name = target.app_name, error = %err, "the restored epic saves could not be read back, the next sync compares with an earlier one");
+        }
+    }
     Ok(SaveOutcome {
         verdict,
         moved: Some(Direction::Download),
@@ -692,5 +738,41 @@ impl fmt::Display for Shown<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let shown: String = self.0.chars().take(120).collect();
         write!(f, "{shown:?}")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::folder::tests::folder;
+    use super::*;
+
+    #[test]
+    fn an_upload_is_named_after_the_newest_snapshot() {
+        let now = Timestamp::from_second(1000).unwrap_or_default();
+        let named = |newest| snapshot_time(now, newest).as_second();
+        assert_eq!(named(None), 1000);
+        assert_eq!(named(Some(900)), 1000);
+        assert_eq!(named(Some(1500)), 1501);
+    }
+
+    #[tokio::test]
+    async fn only_the_same_files_are_alike() -> anyhow::Result<()> {
+        let base = std::env::temp_dir().join(format!("decanter-epic-alike-{}", std::process::id()));
+        let saves = folder(&base);
+        std::fs::create_dir_all(&base)?;
+        std::fs::write(base.join("slot.sav"), b"save")?;
+        let packed = pack::pack("App", &scan(&saves).await?.files)?;
+        let manifest = parse_manifest(&packed.manifest)?;
+
+        let same = is_alike(&manifest, &scan(&saves).await?).await?;
+        std::fs::write(base.join("extra.sav"), b"more")?;
+        let with_another = is_alike(&manifest, &scan(&saves).await?).await?;
+        std::fs::remove_file(base.join("extra.sav"))?;
+        std::fs::write(base.join("slot.sav"), b"SAVE")?;
+        let changed = is_alike(&manifest, &scan(&saves).await?).await?;
+        std::fs::remove_dir_all(&base)?;
+
+        assert_eq!((same, with_another, changed), (true, false, false));
+        Ok(())
     }
 }

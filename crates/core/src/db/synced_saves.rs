@@ -11,7 +11,8 @@ use crate::Storefront;
 pub struct SyncedSaves {
     /// The save folder that was synced. What another folder lacks says nothing about a deletion.
     pub folder: String,
-    /// Only the saves both sides had alike when the sync ended.
+    /// Only the saves both sides had alike when the sync ended; for Epic Games, whose cloud keeps
+    /// whole snapshots, every save of the folder.
     pub files: Vec<SyncedSave>,
 }
 
@@ -21,6 +22,7 @@ pub struct SyncedSave {
     pub path: String,
     /// The local file's own time, in Unix seconds.
     pub local_modified: i64,
+    /// For Epic Games, the name of the snapshot the sync ended at.
     pub cloud_hash: String,
     /// When the cloud listed that upload, as an RFC 3339 instant; `None` for one this device made in
     /// that same sync, whose time it was not told.
