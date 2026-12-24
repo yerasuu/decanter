@@ -6,7 +6,7 @@
 //! asset list answers or times out. Where that listing stands is kept per account for its row in
 //! Settings.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 
 use decanter_core::{CachedGame, Db, Game, Storefront};
 use decanter_epic::{AssetList, CatalogRegion, EpicGame, Library, Listing};
