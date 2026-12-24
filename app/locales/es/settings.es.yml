@@ -97,6 +97,7 @@ settings.general.updates.checking: Comprobando…
 settings.general.updates.up_to_date: Tienes la última versión publicada (%{tag}).
 settings.general.updates.ahead: Esta compilación es más reciente que la última versión publicada (%{tag}).
 settings.general.updates.available: 'Hay una versión nueva: %{tag}.'
+settings.general.updates.republished: 'La %{tag} se ha vuelto a publicar con una compilación distinta de la tuya.'
 settings.general.updates.install: Descargar e instalar
 settings.general.updates.no_key: Esta compilación no trae clave de firma, así que no puede comprobar ni instalar versiones nuevas por sí misma.
 settings.general.updates.downloading: Descargando… %{done}

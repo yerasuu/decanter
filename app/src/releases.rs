@@ -175,6 +175,8 @@ async fn ask(repo: &str, etag: Option<&str>) -> Result<Asked, ReleaseError> {
 pub enum Standing {
     UpToDate(Release),
     Newer(Release),
+    /// This build's own version, published again as another build (decision #1858).
+    Republished(Release),
     /// A build from after the latest release, such as one from `develop`.
     Ahead(Release),
     NoRelease,
@@ -193,7 +195,19 @@ pub fn version(text: &str) -> Option<(u64, u64, u64)> {
     }
 }
 
-/// Compares this build with decanter's latest release, whose tag must be `vX.Y.Z`.
+impl Standing {
+    /// A release already known to be an update for this build.
+    pub fn update(release: Release) -> Self {
+        if release.tag.strip_prefix('v') == Some(env!("CARGO_PKG_VERSION")) {
+            Self::Republished(release)
+        } else {
+            Self::Newer(release)
+        }
+    }
+}
+
+/// Compares this build with decanter's latest release, whose tag must be `vX.Y.Z`, by number alone:
+/// [`crate::update_check::standing`] also tells another build of the same number.
 pub async fn decanter() -> Result<Standing, ReleaseError> {
     standing(crate::achv_try!(latest(DECANTER_REPO).await))
 }

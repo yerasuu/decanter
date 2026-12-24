@@ -97,6 +97,7 @@ settings.general.updates.checking: Checking…
 settings.general.updates.up_to_date: You have the latest published version (%{tag}).
 settings.general.updates.ahead: This build is newer than the latest published version (%{tag}).
 settings.general.updates.available: 'A new version is out: %{tag}.'
+settings.general.updates.republished: '%{tag} was published again with a different build from yours.'
 settings.general.updates.install: Download and install
 settings.general.updates.no_key: This build carries no signing key, so it can't verify or install new versions by itself.
 settings.general.updates.downloading: Downloading… %{done}

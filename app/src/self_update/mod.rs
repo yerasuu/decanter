@@ -15,6 +15,10 @@
 //! is the fallback whenever that path can't finish. Either way it is on trial
 //! until it opens its window (`trial`): one that keeps failing to is rolled
 //! back, and that build isn't installed again.
+//!
+//! A release published again under the version already running is another build
+//! of it, and is offered like a newer one (decision #1858): the running build
+//! is held against the published signature or signed manifest, never its number.
 
 mod files;
 mod manifest;
@@ -357,14 +361,157 @@ pub async fn install(tag: &str, mut progress: impl FnMut(u64, Option<u64>)) -> R
     };
     let key = PublicKey::decode(RELEASE_KEY).map_err(|err| InstallError::BrokenKey(err.to_string()))?;
     let client = client()?;
-    match install_files(&key, &client, tag, &root, &mut progress).await {
-        Ok(Some(launcher)) => return Ok(launcher),
-        Ok(None) => tracing::info!(tag, "release has no file manifest for this architecture"),
+    let by_files = match install_files(&key, &client, tag, &root, &mut progress).await {
+        Ok(Some(launcher)) => Some(launcher),
+        Ok(None) => {
+            tracing::info!(tag, "release has no file manifest for this architecture");
+            None
+        }
         // The whole AppImage holds the same build under another digest.
         Err(err @ InstallError::RolledBack(_)) => return Err(err),
-        Err(err) => tracing::warn!(tag, error = %err, "file-level update failed, installing the whole AppImage"),
+        Err(err) => {
+            tracing::warn!(tag, error = %err, "file-level update failed, installing the whole AppImage");
+            None
+        }
+    };
+    let launcher = match by_files {
+        Some(launcher) => launcher,
+        None => install_appimage(&key, &client, tag, &root, progress).await?,
+    };
+    if is_running_version(tag)
+        && let Some(opened) = running_appimage()
+        && let Err(err) = files::take_over(&root, tag, &opened)
+    {
+        tracing::warn!(tag, %err, "cannot record that the release replaces this AppImage, it will start its own build again");
     }
-    install_appimage(&key, &client, tag, &root, progress).await
+    Ok(launcher)
+}
+
+fn is_running_version(tag: &str) -> bool {
+    tag.strip_prefix('v') == Some(env!("CARGO_PKG_VERSION"))
+}
+
+/// A build of decanter on this disk, to be held against the one published under its tag.
+enum Held {
+    /// The version folder of a release installed file by file.
+    Files(PathBuf),
+    AppImage(PathBuf),
+}
+
+/// The build kept as `versions/<tag>`.
+fn installed_build(root: &Path, tag: &str) -> Option<Held> {
+    let version = files::version_dir(root, tag);
+    let launcher = version.join(manifest::LAUNCHER);
+    if version.join("usr").is_dir() {
+        Some(Held::Files(version))
+    } else {
+        launcher.is_file().then_some(Held::AppImage(launcher))
+    }
+}
+
+/// Whether `held` is the build published under `tag`, whose AppImage `signature` signs. A build
+/// installed by files counts as the published one when the release has no manifest to tell.
+async fn is_published(held: Held, key: &PublicKey, tag: &str, signature: &str) -> Result<bool, InstallError> {
+    let worker_error = |err: tokio::task::JoinError| InstallError::Io {
+        path: String::from("update worker"),
+        error: err.to_string(),
+    };
+    match held {
+        Held::Files(version) => {
+            let Some(manifest) = manifest::fetch(&client()?, key, tag).await? else {
+                return Ok(true);
+            };
+            tokio::task::spawn_blocking(move || files::is_build(&version, manifest))
+                .await
+                .map_err(worker_error)
+        }
+        Held::AppImage(path) => {
+            let signature = Signature::decode(signature).map_err(|err| signature_error(&err))?;
+            let (key, tag) = (key.clone(), tag.to_owned());
+            tokio::task::spawn_blocking(move || is_signed_by(&key, &signature, &tag, &path))
+                .await
+                .map_err(worker_error)?
+        }
+    }
+}
+
+/// Whether `signature` is of the file at `path`, as release `tag`; blocking.
+fn is_signed_by(key: &PublicKey, signature: &Signature, tag: &str, path: &Path) -> Result<bool, InstallError> {
+    let mut verifier = key.verify_stream(signature).map_err(|err| signature_error(&err))?;
+    let mut file = std::fs::File::open(path).map_err(|err| write_error(path, &err))?;
+    let mut buffer = vec![0u8; 1024 * 1024];
+    loop {
+        let read = file.read(&mut buffer).map_err(|err| write_error(path, &err))?;
+        let Some(chunk) = buffer.get(..read).filter(|chunk| !chunk.is_empty()) else {
+            break;
+        };
+        verifier.update(chunk);
+    }
+    match verifier.finalize() {
+        Ok(()) => check_release(signature, tag).map(|()| true),
+        Err(minisign_verify::Error::InvalidSignature) => Ok(false),
+        Err(err) => Err(signature_error(&err)),
+    }
+}
+
+/// Which build a published release would take the place of.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Over {
+    /// One of an older version.
+    Older,
+    /// One of the release's own version, so only another build of it is an update.
+    SameVersion,
+}
+
+/// Whether release `tag`, whose published AppImage signature is `signature` ([`signed`]), is an update
+/// for this decanter: not when it is the very build that runs, nor one that was rolled back here.
+/// Nothing is trusted by this answer, since [`install`] verifies all it downloads.
+pub async fn is_update(tag: &str, signature: &str, over: Over) -> Result<bool, InstallError> {
+    let Some(root) = managed_dir() else {
+        return Ok(over == Over::Older);
+    };
+    let running = match over {
+        Over::Older => None,
+        Over::SameVersion => match running_build(&root) {
+            Some(running) => Some(running),
+            None => return Ok(false),
+        },
+    };
+    let key = PublicKey::decode(RELEASE_KEY).map_err(|err| InstallError::BrokenKey(err.to_string()))?;
+    is_update_over(running, &root, &key, tag, signature).await
+}
+
+async fn is_update_over(
+    running: Option<Held>,
+    root: &Path,
+    key: &PublicKey,
+    tag: &str,
+    signature: &str,
+) -> Result<bool, InstallError> {
+    if let Some(running) = running
+        && is_published(running, key, tag, signature).await?
+    {
+        return Ok(false);
+    }
+    let is_bad = files::build_of(root, tag).is_some_and(|build| trial::is_bad(root, build));
+    let vetoed = if is_bad { installed_build(root, tag) } else { None };
+    Ok(match vetoed {
+        Some(vetoed) => !is_published(vetoed, key, tag, signature).await?,
+        None => true,
+    })
+}
+
+fn running_build(root: &Path) -> Option<Held> {
+    match running_release() {
+        Some((_, tag)) => installed_build(root, &tag),
+        None => running_appimage().map(Held::AppImage),
+    }
+}
+
+/// Whether this process is a release decanter installed. Any other AppImage of a release's version may
+/// be one its user built, which nothing should replace unasked.
+pub fn is_installed_release() -> bool {
+    running_release().is_some()
 }
 
 /// `None` when the release has no manifest for this architecture.
@@ -482,15 +629,7 @@ async fn store_appimage<C: AsRef<[u8]>>(
     }
     progress(done);
     verifier.finalize().map_err(|err| signature_error(&err))?;
-    // Only authenticated once the signature verified: a valid signature
-    // of an older release must not install as this one.
-    let expected = format!("decanter {tag}");
-    if signature.trusted_comment() != expected {
-        return Err(InstallError::WrongRelease {
-            expected,
-            found: signature.trusted_comment().to_owned(),
-        });
-    }
+    check_release(signature, tag)?;
     writer.flush().await.map_err(|err| write_error(out, &err))?;
     writer
         .into_inner()
@@ -504,6 +643,19 @@ async fn store_appimage<C: AsRef<[u8]>>(
     }
     tracing::info!(tag, bytes = done, "release AppImage verified");
     Ok(Sha256Digest::new(hasher.finalize().into()))
+}
+
+/// Only once `signature` verified, which is what authenticates its comment: a
+/// valid signature of an older release must not pass as this one's.
+fn check_release(signature: &Signature, tag: &str) -> Result<(), InstallError> {
+    let expected = format!("decanter {tag}");
+    if signature.trusted_comment() == expected {
+        return Ok(());
+    }
+    Err(InstallError::WrongRelease {
+        expected,
+        found: signature.trusted_comment().to_owned(),
+    })
 }
 
 enum ManagedCopy {
@@ -579,7 +731,7 @@ fn managed_version(managed: &Path) -> Option<(u64, u64, u64)> {
 /// The first thing `main` does, before the arguments are parsed (a newer
 /// release may take ones this one doesn't): an AppImage runs the newest
 /// release decanter installed in its own folder instead, while that is newer
-/// than itself, so the user's own menu entry and the game entries written from
+/// than itself or another build installed over it, so the user's own menu entry and the game entries written from
 /// this AppImage start the update. Returns only when there's none, or it
 /// couldn't start.
 ///
@@ -602,7 +754,7 @@ pub fn hand_over() {
         ManagedCopy::Newer { copy, version } => Some((version, copy)),
         ManagedCopy::Absent | ManagedCopy::Running | ManagedCopy::Stale(_) => None,
     };
-    let installed = files::newer(&dir, running)
+    let installed = files::newer(&dir, running, &appimage)
         .filter(|installed| copy.as_ref().is_none_or(|(copy, _)| installed.version >= *copy))
         .filter(|installed| state.as_ref().is_none_or(|state| state.allows(&installed.tag)));
     if let Some(installed) = installed {
@@ -789,9 +941,9 @@ mod tests {
             .map_err(|err| write_error(&root, &err))?;
         let tampered = install_whole(&root, TAG, b"tampered", FIRST).await;
         let renamed = install_whole(&root, "v9.0.1", b"first build", FIRST).await;
-        let refused = files::newer(&root, (0, 0, 1)).is_none();
+        let refused = files::newer(&root, (0, 0, 1), Path::new("")).is_none();
         let installed = install_whole(&root, TAG, b"first build", FIRST).await;
-        let launcher = files::newer(&root, (0, 0, 1)).map(|release| release.launcher);
+        let launcher = files::newer(&root, (0, 0, 1), Path::new("")).map(|release| release.launcher);
         for _ in 0..3 {
             trial::fail_start(&root, TAG);
         }
@@ -808,6 +960,54 @@ mod tests {
         assert_eq!(rolled_back, None);
         assert!(matches!(same, Err(InstallError::RolledBack(_))));
         assert_eq!(content.as_deref(), Some(b"second build".as_slice()));
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn another_build_of_the_running_version_is_offered_once_and_never_after_a_veto() -> Result<(), InstallError> {
+        const RUNNING: (u64, u64, u64) = (9, 0, 0);
+        let root = std::env::temp_dir().join(format!("decanter-republished-{}", std::process::id()));
+        crate::platform::create_private_dir(&root)
+            .await
+            .map_err(|err| write_error(&root, &err))?;
+        let key = PublicKey::from_base64(KEY).map_err(|err| signature_error(&err))?;
+        let opened = root.join("Decanter.AppImage");
+        let write = |content: &[u8]| std::fs::write(&opened, content).map_err(|err| write_error(&opened, &err));
+        let offered = async |running: &Path, signature: &str| {
+            is_update_over(Some(Held::AppImage(running.to_owned())), &root, &key, TAG, signature).await
+        };
+        write(b"first build")?;
+
+        let same = offered(&opened, FIRST).await?;
+        let regenerated = offered(&opened, SECOND).await?;
+        let launcher = install_whole(&root, TAG, b"second build", SECOND).await?;
+        let before = files::newer(&root, RUNNING, &opened).is_some();
+        files::take_over(&root, TAG, &opened).map_err(|err| write_error(&root, &err))?;
+        let started = files::newer(&root, RUNNING, &opened).map(|release| release.launcher);
+        let after_installing = offered(&launcher, SECOND).await?;
+        for _ in 0..3 {
+            trial::fail_start(&root, TAG);
+        }
+        let rolled_back = files::newer(&root, RUNNING, &opened).is_none();
+        let vetoed = offered(&opened, SECOND).await?;
+        let vetoed_as_newer = is_update_over(None, &root, &key, TAG, SECOND).await?;
+        let another = is_update_over(None, &root, &key, TAG, FIRST).await?;
+        install_whole(&root, TAG, b"first build", FIRST).await?;
+        files::take_over(&root, TAG, &opened).map_err(|err| write_error(&root, &err))?;
+        write(b"downloaded again by hand")?;
+        let kept = files::newer(&root, RUNNING, &opened).is_none();
+        std::fs::remove_dir_all(&root).map_err(|err| write_error(&root, &err))?;
+
+        assert!(!same);
+        assert!(regenerated);
+        assert!(!before);
+        assert_eq!(started, Some(launcher));
+        assert!(!after_installing);
+        assert!(rolled_back);
+        assert!(!vetoed);
+        assert!(!vetoed_as_newer);
+        assert!(another);
+        assert!(kept);
         Ok(())
     }
 

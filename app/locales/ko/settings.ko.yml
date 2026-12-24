@@ -97,6 +97,7 @@ settings.general.updates.checking: 확인 중…
 settings.general.updates.up_to_date: '게시된 최신 버전을 사용 중입니다 (%{tag}).'
 settings.general.updates.ahead: '이 빌드는 게시된 최신 버전보다 최신입니다 (%{tag}).'
 settings.general.updates.available: '새 버전이 나왔습니다: %{tag}'
+settings.general.updates.republished: '%{tag} 버전이 현재 설치된 것과 다른 빌드로 다시 게시되었습니다.'
 settings.general.updates.install: 다운로드 및 설치
 settings.general.updates.no_key: 이 빌드에는 서명 키가 없어 새 버전을 직접 검증하거나 설치할 수 없습니다.
 settings.general.updates.downloading: '다운로드 중… %{done}'

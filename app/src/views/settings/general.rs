@@ -23,7 +23,7 @@ use super::{Tab, column, field_row, inline, section};
 use crate::capabilities::Caps;
 use crate::i18n::{self, Language, Text};
 use crate::platform;
-use crate::releases::{self, Release, ReleaseError, Standing};
+use crate::releases::{Release, ReleaseError, Standing};
 use crate::self_update::{self, Availability, InstallError};
 use crate::state::{AppState, UpdateReady};
 use crate::theme;
@@ -123,7 +123,7 @@ impl GeneralTab {
         if self.release.is_none()
             && let Some(release) = &AppState::get(cx).updates.read(cx).available
         {
-            self.release = Some(Ok(Standing::Newer(release.clone())));
+            self.release = Some(Ok(Standing::update(release.clone())));
         }
     }
 
@@ -442,7 +442,7 @@ impl GeneralTab {
         self.checking_release = true;
         cx.notify();
         cx.spawn(async move |this, cx| {
-            let outcome = releases::decanter().await;
+            let outcome = crate::update_check::standing().await;
             if let Err(err) = &outcome {
                 tracing::warn!(error = %err, "could not check decanter's latest release");
             }
@@ -613,7 +613,7 @@ impl GeneralTab {
             t!("settings.general.updates.download_page")
         };
         let newer = match &self.release {
-            Some(Ok(Standing::Newer(release))) => Some(release),
+            Some(Ok(Standing::Newer(release) | Standing::Republished(release))) => Some(release),
             None | Some(Ok(Standing::UpToDate(_) | Standing::Ahead(_) | Standing::NoRelease) | Err(_)) => None,
         };
         let (text, page) = match &self.release {
@@ -623,6 +623,10 @@ impl GeneralTab {
             Some(Ok(Standing::Ahead(release))) => (Some(t!("settings.general.updates.ahead", tag = release.tag)), None),
             Some(Ok(Standing::Newer(release))) => (
                 Some(t!("settings.general.updates.available", tag = release.tag)),
+                Some(release.url.clone()),
+            ),
+            Some(Ok(Standing::Republished(release))) => (
+                Some(t!("settings.general.updates.republished", tag = release.tag)),
                 Some(release.url.clone()),
             ),
             Some(Ok(Standing::NoRelease)) => (Some(t!("settings.general.updates.none")), None),

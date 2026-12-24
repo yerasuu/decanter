@@ -97,6 +97,7 @@ settings.general.updates.checking: Controllo…
 settings.general.updates.up_to_date: "Hai l'ultima versione pubblicata (%{tag})."
 settings.general.updates.ahead: "Questa build è più recente dell'ultima versione pubblicata (%{tag})."
 settings.general.updates.available: "È disponibile una nuova versione: %{tag}."
+settings.general.updates.republished: "La %{tag} è stata ripubblicata con una build diversa dalla tua."
 settings.general.updates.install: Scarica e installa
 settings.general.updates.no_key: "Questa build non include una chiave di firma, quindi non può verificare né installare da sola nuove versioni."
 settings.general.updates.downloading: "Download… %{done}"

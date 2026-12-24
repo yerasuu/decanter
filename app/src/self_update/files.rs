@@ -23,6 +23,9 @@ const VERSIONS: &str = "versions";
 const CURRENT: &str = "current";
 /// In each version folder: the digest that tells one build of a tag from another.
 const BUILD: &str = ".decanter-build";
+/// In a version folder installed over an AppImage of its own version: which one, since the number no
+/// longer says that the installed build is the later of the two.
+const REPLACES: &str = ".decanter-replaces";
 const BUFFER: usize = 1024 * 1024;
 /// The release patches are made with `--long=31` (scripts/release-manifest).
 const WINDOW_LOG_MAX: u32 = 31;
@@ -95,6 +98,18 @@ impl Plan {
                 Source::Object => file.object_size,
             })
             .fold(0, u64::saturating_add)
+    }
+}
+
+/// Whether `dir`, an installed release's AppDir, holds the build of `manifest`; blocking. One that an
+/// older decanter installed recorded no digest, so its files are compared instead.
+pub(super) fn is_build(dir: &Path, manifest: Manifest) -> bool {
+    match recorded_build(dir) {
+        Some(build) => build == manifest.digest,
+        None => plan(manifest, Some(dir))
+            .sources
+            .iter()
+            .all(|source| matches!(source, Source::Reuse(_))),
     }
 }
 
@@ -288,7 +303,32 @@ fn publish(root: &Path, tag: &str, build: Sha256Digest, staging: &Path) -> Resul
 /// manifest, or of its AppImage when it was installed whole. `None` for one
 /// that an older decanter installed, which recorded none.
 pub(super) fn build_of(root: &Path, tag: &str) -> Option<Sha256Digest> {
-    trial::read(&version_dir(root, tag), BUILD).and_then(|text| Sha256Digest::parse(text.trim()))
+    recorded_build(&version_dir(root, tag))
+}
+
+fn recorded_build(dir: &Path) -> Option<Sha256Digest> {
+    trial::read(dir, BUILD).and_then(|text| Sha256Digest::parse(text.trim()))
+}
+
+/// Tells the AppImage at `path` from another one put in its place, without reading it whole at
+/// every start.
+fn stamp(path: &Path) -> io::Result<String> {
+    let metadata = std::fs::metadata(path)?;
+    let modified = metadata
+        .modified()?
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_err(io::Error::other)?;
+    Ok(format!("{} {}\n", metadata.len(), modified.as_nanos()))
+}
+
+/// Records that release `tag`, installed in `root`, takes over from `opened`, an AppImage of that same
+/// version; blocking.
+pub(super) fn take_over(root: &Path, tag: &str, opened: &Path) -> io::Result<()> {
+    trial::write_private(&version_dir(root, tag).join(REPLACES), &stamp(opened)?)
+}
+
+fn takes_over(version: &Path, opened: &Path) -> bool {
+    trial::read(version, REPLACES).is_some_and(|recorded| stamp(opened).is_ok_and(|now| now == recorded))
 }
 
 async fn fill(
@@ -675,7 +715,7 @@ pub(super) fn launcher_tag(root: &Path, launcher: &Path) -> Option<String> {
     (file.as_os_str() == LAUNCHER && is_tag(tag)).then(|| tag.to_owned())
 }
 
-/// A release in decanter's own folder that is newer than the running decanter.
+/// A release in decanter's own folder to start instead of the running decanter.
 pub(super) struct Installed {
     pub(super) tag: String,
     pub(super) version: (u64, u64, u64),
@@ -683,20 +723,21 @@ pub(super) struct Installed {
 }
 
 /// The launcher of the release `current` holds, when it is newer than
-/// `running` and everything on the way to it is this user's alone; never
+/// `running`, the version of the AppImage `opened`, or another build of that
+/// version installed over it ([`take_over`]), and everything on the way to it is this user's alone; never
 /// for a process already started from a version folder, so a release whose
 /// own version reads older than its tag can't hand over to itself forever.
-pub(super) fn newer(root: &Path, running: (u64, u64, u64)) -> Option<Installed> {
+pub(super) fn newer(root: &Path, running: (u64, u64, u64), opened: &Path) -> Option<Installed> {
     if running_version(root).is_some() {
         return None;
     }
     let tag = current_tag(root)?;
     let installed = tag.strip_prefix('v').and_then(crate::releases::version)?;
-    if installed <= running {
-        return None;
-    }
     let versions = root.join(VERSIONS);
     let version = versions.join(&tag);
+    if installed < running || (installed == running && !takes_over(&version, opened)) {
+        return None;
+    }
     let launcher = version.join(LAUNCHER);
     let trusted = [root, versions.as_path(), version.as_path(), launcher.as_path()]
         .into_iter()
@@ -758,7 +799,7 @@ mod tests {
     }
 
     fn started(root: &Path) -> Option<Vec<u8>> {
-        newer(root, (0, 0, 1)).and_then(|installed| std::fs::read(installed.launcher).ok())
+        newer(root, (0, 0, 1), Path::new("")).and_then(|installed| std::fs::read(installed.launcher).ok())
     }
 
     #[tokio::test]
@@ -783,6 +824,24 @@ mod tests {
             assert_eq!(content.as_deref(), Some(second_build.as_slice()), "{name}");
             assert!(is_clean);
         }
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn a_build_is_told_apart_by_its_digest_or_else_by_its_files() -> Result<(), InstallError> {
+        let root = temp_root("told-apart").await?;
+        install(&root, TAG, b"one").await?;
+        let dir = version_dir(&root, TAG);
+        let (one, two) = (manifest(TAG, b"one", b"packed")?, manifest(TAG, b"two", b"packed")?);
+        let by_digest = [is_build(&dir, one), is_build(&dir, two)];
+        let record = dir.join(BUILD);
+        std::fs::remove_file(&record).map_err(|err| write_error(&record, &err))?;
+        let (one, two) = (manifest(TAG, b"one", b"packed")?, manifest(TAG, b"two", b"packed")?);
+        let by_files = [is_build(&dir, one), is_build(&dir, two)];
+        remove_entry(&root).await.map_err(|err| write_error(&root, &err))?;
+
+        assert_eq!(by_digest, [true, false]);
+        assert_eq!(by_files, [true, false]);
         Ok(())
     }
 
