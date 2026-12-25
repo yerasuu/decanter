@@ -127,7 +127,7 @@ After "Buy", the product page shows "Bought it? Refresh library"; decanter canno
 | Batch product details, GamesDB | `galaxy_products.rs`, `gamesdb.rs` | Product page |
 | `html_to_text` | `crates/gog/src/library/enrich.rs` | Descriptions (needs the hardening in 6) |
 | `printable_title`, `store_url`, capped on-disk cache | `crates/gog/src/mods.rs` | Validation and cache pattern |
-| Art cache: size, side and allocation caps, scaled copies, decoded budget | `app/src/art.rs` | Covers and screenshots |
+| Art cache: size, side and allocation caps, scaled copies, decoded and disk budgets | `app/src/art.rs` | Covers and screenshots |
 | `store_page`, `desktop::open` | `action_bar.rs`, `app/src/desktop.rs` | Purchase link |
 | Lazy `Page` views | `app/src/views/shell.rs` | A `Page::Store` |
 | Epic HTTP shape (redirects held to host, capped bodies) | `crates/epic/src/http.rs` | A separate anonymous client |
@@ -175,8 +175,8 @@ Everything from a store is hostile until checked, once, where it enters.
   and others, to be measured), redirects held to it, no `file://` (which `art.rs` also reads, for local dumps),
   and no userinfo or port. Existing byte, side and allocation caps stay. Animated or unexpected formats are not
   decoded.
-- **Disk:** store art and responses need their own capped, expiring cache; `decanter/art` never evicts from disk,
-  so browsing would grow it without bound.
+- **Disk:** store art and responses need their own capped, expiring cache; `decanter/art` is bounded (2 GiB, least
+  recently used out first), so browsing in it would push out the library's own art.
 - **URLs:** ids are digits (GOG); slugs are limited to `[a-z0-9_-]` and a length before they join a URL; queries
   go through `Url` encoding. Video links, if ever shown, are opened only for listed hosts.
 - **Requests:** body caps and timeouts, no cookies, no session token, no account id. An honest user agent

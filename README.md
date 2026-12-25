@@ -229,7 +229,7 @@ library can be moved or copied with its profiles:
 | Path | Contents |
 |---|---|
 | `<root>/decanter/decanter.db` | Profiles, accounts, game cache, achievements, playtime, collections, settings |
-| `<root>/decanter/art/` | Art cache |
+| `<root>/decanter/art/` | Art cache, up to 2 GiB: what was drawn longest ago goes first |
 | `<root>/decanter/bin/` | `umu-run` |
 | `<root>/decanter/desktop/`, `<root>/decanter/icons/` | Per-game desktop entries and icons |
 | `<root>/decanter/mods/<store>/<game>/` | A game's mods, each account's set and play tree |

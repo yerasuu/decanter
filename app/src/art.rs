@@ -13,7 +13,10 @@
 //! used to decode from a 392×220 source, 30 times the pixels it needed.
 //! GPUI's asset cache also never lets go of anything, so decoded images
 //! are tracked here and the least recently drawn are dropped once
-//! [`DECODED_BUDGET`] is passed.
+//! [`DECODED_BUDGET`] is passed. The files on disk are bounded the same way
+//! by [`disk`].
+
+mod disk;
 
 use std::collections::HashMap;
 use std::io::Cursor;
@@ -304,6 +307,9 @@ async fn store(key: &ArtKey, path: &Path, bytes: Vec<u8>) -> anyhow::Result<()> 
     if let Err(err) = tokio::fs::rename(&partial, path).await {
         return Err(anyhow::anyhow!("moving {} into place: {err}", path.display()));
     }
+    if let Some(dir) = path.parent() {
+        disk::stored(dir, fitted.len());
+    }
     Ok(())
 }
 
@@ -375,6 +381,10 @@ fn remember(path: &Arc<Path>, image: &Arc<RenderImage>, window: &mut Window, cx:
     }
     decoded.bytes = decoded.bytes.saturating_add(decoded_bytes(image));
     decoded.images.insert(Arc::clone(path), (Arc::clone(image), now));
+    if let Some(tokio) = TOKIO.get() {
+        let path = Arc::clone(path);
+        drop(tokio.spawn_blocking(move || disk::touch(&path)));
+    }
     // Deferred to the next frame: images later in this one haven't been
     // marked drawn yet, and would look like the oldest.
     if decoded.bytes > DECODED_BUDGET && !decoded.eviction_scheduled {
@@ -408,6 +418,10 @@ fn evict(window: &mut Window, cx: &mut App) {
     }
 }
 
+fn is_missing(err: &ImageCacheError) -> bool {
+    matches!(err, ImageCacheError::Io(err) if err.kind() == std::io::ErrorKind::NotFound)
+}
+
 /// An image source for a remote artwork URL, stored and decoded at `size`
 /// (logical pixels — the box the image is laid out in); the view
 /// re-renders once it has arrived. Pair with `img(..).with_fallback(..)`
@@ -424,8 +438,17 @@ pub fn source(url: &str, size: Size<f32>) -> ImageSource {
         match window.use_asset::<CachedArt>(&key, cx)? {
             Ok(path) => {
                 let loaded = window.use_asset::<ImageAssetLoader>(&Resource::Path(Arc::clone(&path)), cx);
-                if let Some(Ok(image)) = &loaded {
-                    remember(&path, image, window, cx);
+                match &loaded {
+                    Some(Ok(image)) => remember(&path, image, window, cx),
+                    // Dropped from disk since this session first drew it: GPUI would keep the failure
+                    // until the next start, so both assets are forgotten and it's downloaded again.
+                    Some(Err(err)) if is_missing(err) => {
+                        cx.remove_asset::<ImageAssetLoader>(&Resource::Path(path));
+                        cx.remove_asset::<CachedArt>(&key);
+                        drop(window.use_asset::<CachedArt>(&key, cx));
+                        return None;
+                    }
+                    Some(Err(_)) | None => {}
                 }
                 loaded
             }
@@ -456,6 +479,46 @@ mod tests {
         std::fs::remove_file(&path)?;
         assert!(read.is_err());
         Ok(())
+    }
+
+    #[tokio::test]
+    async fn storing_art_trims_a_cache_over_its_budget() -> anyhow::Result<()> {
+        let dir = std::env::temp_dir().join(format!("decanter-art-store-{}", std::process::id()));
+        std::fs::create_dir_all(&dir)?;
+        let old = dir.join(format!("{:x}-1600x400", md5::compute("old")));
+        let file = std::fs::File::create(&old)?;
+        // Sparse: it takes no room on disk.
+        file.set_len(2 << 30)?;
+        file.set_modified(std::time::SystemTime::UNIX_EPOCH)?;
+        drop(file);
+
+        let mut png = Cursor::new(Vec::new());
+        DynamicImage::new_luma8(4, 4).write_to(&mut png, ImageFormat::Png)?;
+        let key = ArtKey {
+            url: "https://images.gog.com/new.png".into(),
+            width: 4,
+            height: 4,
+        };
+        let new = dir.join(format!("{:x}-4x4", md5::compute(key.url.as_bytes())));
+        store(&key, &new, png.into_inner()).await?;
+        for _ in 0..500 {
+            if !old.exists() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        let (is_old_kept, is_new_kept) = (old.exists(), new.exists());
+        std::fs::remove_dir_all(&dir)?;
+        assert!(!is_old_kept && is_new_kept);
+        Ok(())
+    }
+
+    #[test]
+    fn only_a_missing_file_is_downloaded_again() {
+        let io = |kind: std::io::ErrorKind| ImageCacheError::from(std::io::Error::from(kind));
+        assert!(is_missing(&io(std::io::ErrorKind::NotFound)));
+        assert!(!is_missing(&io(std::io::ErrorKind::PermissionDenied)));
+        assert!(!is_missing(&ImageCacheError::Asset("broken".into())));
     }
 
     #[tokio::test]
