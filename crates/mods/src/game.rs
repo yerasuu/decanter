@@ -907,6 +907,11 @@ impl GameMods {
     /// folder under the game's id.
     #[inline]
     pub fn remove_all(&self) -> Result<()> {
+        // A pass still copying would leave the install with files no ledger lists.
+        self.alone(Guarded::Install, || self.remove_dir())
+    }
+
+    fn remove_dir(&self) -> Result<()> {
         let Some(parent) = self.dir.parent() else {
             return Err(Error::NotAnInstall(self.dir.display().to_string()));
         };
@@ -948,7 +953,7 @@ impl GameMods {
         if !self.copies_into_install() {
             return Ok(Deployment::default());
         }
-        deploy::run(self, account, takeover)
+        self.alone(Guarded::Install, || deploy::run(self, account, takeover))
     }
 
     /// The files in `account`'s play tree that decanter did not place: the game's saves and

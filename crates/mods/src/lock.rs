@@ -14,17 +14,22 @@ use crate::Result;
 use crate::game::GameMods;
 use crate::import::hex;
 
-/// What a writer has for itself. The work done under one can't take it again.
+/// What a writer has for itself. Whoever needs both takes [`Self::Install`] first, and the work done
+/// under one can't take it again.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) enum Guarded {
     /// The accounts' sets and the mods' `mod.toml`, between reading one and writing it back.
     Records,
+    /// A Steam game's install with its ledger and saved files, for a whole pass. Apart from the
+    /// records because a pass may copy for minutes, which no toggle should wait for.
+    Install,
 }
 
 impl Guarded {
     const fn as_str(self) -> &'static str {
         match self {
             Self::Records => "records",
+            Self::Install => "install",
         }
     }
 }
@@ -73,8 +78,8 @@ impl GameMods {
 
 #[cfg(test)]
 mod tests {
+    use core::time::Duration;
     use std::sync::mpsc;
-    use std::time::Duration;
 
     use super::*;
     use crate::game::Store;

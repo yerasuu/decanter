@@ -11,7 +11,8 @@
 //! its saved copy dropped since the install's file is now the one to keep. Nothing is written
 //! outside the install and the game's mods folder, no link in the install is followed or written
 //! through, and a file is only replaced by renaming a finished copy over it, so a pass cut short
-//! leaves every file whole and a ledger the next pass finishes or undoes from.
+//! leaves every file whole and a ledger the next pass finishes or undoes from. One pass runs over an
+//! install at a time ([`Guarded::Install`]), since two would save each other's copies as the game's.
 
 mod ledger;
 
@@ -746,4 +747,57 @@ fn finish(game: &GameMods, ledger: &Ledger) -> Result<()> {
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use core::error::Error as StdError;
+
+    use super::*;
+
+    const FILES_EACH: usize = 40;
+
+    fn passes_at_once(game: &GameMods) -> Vec<Result<Deployment>> {
+        std::thread::scope(|scope| {
+            [(); 4]
+                .map(|()| scope.spawn(|| game.deploy("1", Takeover::Never)))
+                .into_iter()
+                .filter_map(|pass| pass.join().ok())
+                .collect()
+        })
+    }
+
+    fn check(base: &Path) -> core::result::Result<(), Box<dyn StdError>> {
+        let (install, source) = (base.join("steamapps/common/Game"), base.join("added"));
+        fs::create_dir_all(&install)?;
+        fs::create_dir_all(&source)?;
+        let names: Vec<String> = (0..FILES_EACH).map(|index| format!("{index}.pak")).collect();
+        for name in &names {
+            fs::write(install.join(name), format!("game {name}"))?;
+            fs::write(source.join(name), format!("mod {name}"))?;
+        }
+        let game = GameMods::steam(&install, &base.join("library"), "10")?;
+        game.import_folder(&source, "1", true)?;
+        for (active, owner) in [(true, "mod"), (false, "game")] {
+            game.set_active("1", active)?;
+            let passes = passes_at_once(&game);
+            assert_eq!(passes.len(), 4);
+            for pass in passes {
+                assert_eq!(pass?.changed, 0);
+            }
+            for name in &names {
+                assert_eq!(fs::read_to_string(install.join(name))?, format!("{owner} {name}"));
+            }
+            assert_eq!(fs::read_dir(&install)?.count(), FILES_EACH);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn passes_at_once_over_an_install_lose_none_of_its_files() -> core::result::Result<(), Box<dyn StdError>> {
+        let base = std::env::temp_dir().join(format!("decanter-deploy-{}", uuid::Uuid::new_v4()));
+        let checked = check(&base);
+        fs::remove_dir_all(&base)?;
+        checked
+    }
 }
