@@ -92,8 +92,10 @@ listed or camel-case words. The stored form (`CleanLog`, closed JSON, unknown fi
 `decanter_report::validate_clean_log` every time a page reads it: shape, product, counts, increasing line numbers,
 every template and slot against the vocabulary and the public rule. A report's own `failure.message` is held to the
 image and constant parts of that rule (`is_reportable_slot`), not to the call and valid-usage id ones, and its
-images, like those of `fault.frames`, also to a closed list of names (`is_known_image`). One that fails is not shown: the page answers
-500 and the log line `stored clean log refused by the validator` names nothing of it.
+images, like those of `fault.frames`, also to a closed list of names (`is_known_image`); a frame may name any image a
+message may (`is_reportable_image`), Windows' own modules and the GPU drivers included (`ntdll.dll`, `vulkan-1.dll`).
+A clean log that fails is not shown: the page answers 500 and the log line `stored clean log refused by the
+validator` names nothing of it.
 
 **Limits.** At most 2000 kept lines; once reached, the rest of the log is not examined and the page says so. Only
 the first 5 MiB are read (the attachment cap), a line longer than 4096 bytes is counted without being matched, and

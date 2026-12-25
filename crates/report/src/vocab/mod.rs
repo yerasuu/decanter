@@ -12,6 +12,7 @@ mod decanter;
 mod pattern;
 mod psport;
 
+pub use pattern::is_image;
 use pattern::{Kind, Segment};
 
 use crate::clean::is_reportable_slot;

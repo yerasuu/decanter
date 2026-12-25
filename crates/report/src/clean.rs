@@ -273,14 +273,20 @@ fn is_public_slot(slot: &Slot) -> bool {
     }
 }
 
+/// An image a report's message may name, which a fault's frames then may too: the extension of an
+/// executable on a public name from the closed list.
+pub fn is_reportable_image(name: &str) -> bool {
+    vocab::is_image(name) && is_public_image(name) && is_known_image(name)
+}
+
 /// What a report's message slots are held to beyond their shape. An image or a constant is read out of
 /// text the port does not write (a module path, a driver's words), so it could be a third-party file
-/// or a device; an image is also held to the names a fault's frames may hold, since both name the same
+/// or a device; an image is also held to the closed list, as a fault's frames are, since both name the same
 /// one. A call is the port's own function or an import, and holding it to the public rule
 /// would drop mangled symbols and one-word functions, which tell one failure from another.
 pub fn is_reportable_slot(slot: &Slot) -> bool {
     match slot {
-        Slot::Image(name) => is_public_image(name) && is_known_image(name),
+        Slot::Image(name) => is_reportable_image(name),
         Slot::Const(_) => is_public_slot(slot),
         Slot::Call(_)
         | Slot::Vuid(_)

@@ -2,6 +2,7 @@
 //! optional value only when it fits, rather than producing a report this check then refuses.
 
 use super::{Rejection, Rule, text_rejections};
+use crate::clean::is_reportable_image;
 use crate::schema::{
     Build, Calls, DecanterReport, Failure, FailureKind, Fault, Game, Gpu, GpuVendor, Perf, Product, PsportReport,
     Report, SCHEMA, Setting, System,
@@ -94,9 +95,11 @@ pub fn is_symbol(text: &str, max: usize) -> bool {
         && text.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
 }
 
-/// The image a fault's frame is in: decanter's, the system's or the console's, never a third party's.
+/// The image a fault's frame is in: decanter's, the system's or the console's, never a third party's. Any
+/// a message may name is taken too, because both name the image a crash was in and Windows' own have no
+/// `lib` for [`is_image`] to go by.
 pub fn is_module(text: &str) -> bool {
-    text.len() <= 64 && is_image(text) && is_known_image(text)
+    is_reportable_image(text) || (text.len() <= 64 && is_image(text) && is_known_image(text))
 }
 
 /// Whether the GPU's model starts with its own vendor's brand, as Vulkan and DXGI word it.

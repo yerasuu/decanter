@@ -359,6 +359,9 @@ subcommands `secret` and `user add` are the interface the server work delivers.
 
 ## Operating it
 
+- **Updating.** Update this server before releasing a decanter whose report rules accept more: a report is refused
+  whole (422) over one value the server's copy of the rules does not know. The Windows modules in
+  `fault.frames[].module` (`ntdll.dll`, `vulkan-1.dll`) are such a change.
 - **Flooded group.** Find it on the index, look at it with `GET /admin/reports?fingerprint=<fp>&day=<day>`, then
   hide it in one call (`POST /admin/groups/<fp>/hide`, reversible with `/restore`), resolve it, or delete it with its
   attachments (`DELETE /admin/groups/<fp>`). Hiding and deleting clear the cached index at once.

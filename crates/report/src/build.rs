@@ -351,6 +351,11 @@ mod tests {
             "scenejohn.dll",
             "psportJohn.exe",
             "libSceJohn.dll",
+            "john2.dll",
+            "john64.dll",
+            "JohnsTrainer.dll",
+            "ntdll-john.dll",
+            "vulkan-john.dll",
         ] {
             assert_eq!(frames_sent(module), 0, "{module}");
             assert!(!is_accepted(module), "{module}");
@@ -373,6 +378,34 @@ mod tests {
         ] {
             assert_eq!(frames_sent(module), 1, "{module}");
             assert!(is_accepted(module), "{module}");
+        }
+    }
+
+    #[test]
+    fn a_fault_names_the_windows_modules_a_message_does() {
+        for module in [
+            "ntdll.dll",
+            "KERNELBASE.dll",
+            "ucrtbase.dll",
+            "kernel32.dll",
+            "d3d12.dll",
+            "vulkan-1.dll",
+            "nvoglv64.dll",
+            "amdvlk64.dll",
+            "igvk64.dll",
+        ] {
+            let line = format!("Host fault (signal 11) in C:\\x\\{module}+0x10, address 0x0");
+            assert!(vocab::normalize(&line, Family::Psport).is_some(), "{module}");
+            assert_eq!(frames_sent(module), 1, "{module}");
+            assert!(is_accepted(module), "{module}");
+        }
+    }
+
+    #[test]
+    fn a_listed_name_on_another_kind_of_file_is_not_a_module() {
+        for file in ["ntdll.john", "vulkan-1.txt", "ntdll", "ntdll.dll.john"] {
+            assert_eq!(frames_sent(file), 0, "{file}");
+            assert!(!is_accepted(file), "{file}");
         }
     }
 }
