@@ -111,22 +111,28 @@ fn read_profile(body: &[u8]) -> Result<Profile> {
     parse_list(&list)
 }
 
-/// The block-style YAML `export.r2x` is written in; any shape beyond it is refused.
+/// The block-style YAML `export.r2x` is written in, its list indented under `mods` or level with it as
+/// [YAML allows](https://yaml.org/spec/1.2.2/#example-block-sequence-entry-types); any shape beyond it is refused.
 fn parse_list(text: &str) -> Result<Profile> {
     let bad = |reason: &str| Error::malformed(CALL, reason);
     let mut name = None;
     let mut mods: Vec<Draft> = Vec::new();
+    let mut has_mods = false;
     let mut in_mods = false;
     let mut in_version = false;
     for line in text.lines().map(str::trim_end).filter(|line| !line.trim().is_empty()) {
         let indent = line.len().saturating_sub(line.trim_start().len());
         let content = line.trim_start();
-        if indent == 0 {
+        if indent == 0 && !(in_mods && content.starts_with("- ")) {
             in_mods = false;
             let (key, value) = split(content).ok_or_else(|| bad("a line is not `key: value`"))?;
             match key {
                 "profileName" => name = Some(scalar(value).ok_or_else(|| bad("profileName is empty"))?),
-                "mods" => in_mods = value.is_empty(),
+                "mods" if value.is_empty() || value == "[]" => {
+                    has_mods = true;
+                    in_mods = value.is_empty();
+                }
+                "mods" => return Err(bad("mods is not a list of one mod per line")),
                 _ => {}
             }
             continue;
@@ -169,6 +175,9 @@ fn parse_list(text: &str) -> Result<Profile> {
         }
     }
     let name = name.ok_or_else(|| bad("export.r2x has no profileName"))?;
+    if !has_mods {
+        return Err(bad("export.r2x has no mods"));
+    }
     let mods = mods.into_iter().map(Draft::finish).collect::<Result<Vec<_>>>()?;
     Ok(Profile {
         name: name
@@ -241,6 +250,55 @@ mods:
 ";
         let enabled: Vec<bool> = parse_list(list)?.mods.iter().map(|listed| listed.enabled).collect();
         assert_eq!(enabled, [true, true, false]);
+        Ok(())
+    }
+
+    #[test]
+    fn a_list_level_with_its_key_is_read_whole() -> Result<()> {
+        let list = "profileName: Test
+mods:
+- name: Team-First
+  version:
+    major: 1
+    minor: 2
+    patch: 3
+  enabled: false
+- name: Team-Second
+  version: 2.0.0
+ignoredUpdates: []
+";
+        let profile = parse_list(list)?;
+        let read: Vec<_> = profile
+            .mods
+            .iter()
+            .map(|listed| (listed.package.to_string(), listed.version.to_string(), listed.enabled))
+            .collect();
+        assert_eq!(
+            read,
+            [
+                ("Team-First".to_owned(), "1.2.3".to_owned(), false),
+                ("Team-Second".to_owned(), "2.0.0".to_owned(), true),
+            ]
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn a_list_in_a_shape_not_read_is_refused_rather_than_empty() {
+        for mods in [
+            "mods: [{name: Team-Mod, version: 1.0.0}]",
+            "mods: &list\n  - name: Team-Mod\n    version: 1.0.0",
+            "\"mods\":\n  - name: Team-Mod\n    version: 1.0.0",
+            "mods:\n-\n  name: Team-Mod\n  version: 1.0.0",
+            "",
+        ] {
+            assert!(parse_list(&format!("profileName: Test\n{mods}\n")).is_err(), "{mods}");
+        }
+    }
+
+    #[test]
+    fn a_profile_that_says_it_has_no_mods_is_empty() -> Result<()> {
+        assert!(parse_list("profileName: Test\nmods: []\n")?.mods.is_empty());
         Ok(())
     }
 }
