@@ -10,6 +10,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use decanter_core::secrets::Secret;
+use decanter_runtime::artwork::https_link;
 use reqwest::Method;
 use serde_json::{Map, Value};
 use url::form_urlencoded::Serializer;
@@ -32,7 +33,6 @@ const COMMAND_LINE_MAX_CHARS: usize = 1024;
 /// A save folder template or filter list cut short would name another folder or other files, so
 /// one past this is dropped whole instead.
 const SAVE_ATTRIBUTE_MAX_CHARS: usize = 2048;
-const IMAGE_URL_MAX_LEN: usize = 1024;
 const MAX_IMAGES: usize = 64;
 /// Bounds on what is gathered for the log, since both come from Epic's answers.
 const MAX_SEEN: usize = 64;
@@ -224,7 +224,7 @@ fn art(raw: &Value, seen: &mut Seen) -> Art {
                     remember(&mut seen.image_types, kind);
                     Some(Image {
                         kind,
-                        url: https_image(image.get("url").and_then(Value::as_str))?,
+                        url: https_link(image.get("url").and_then(Value::as_str))?,
                         width: image.get("width").and_then(Value::as_u64).unwrap_or_default(),
                         height: image.get("height").and_then(Value::as_u64).unwrap_or_default(),
                     })
@@ -261,16 +261,6 @@ fn art(raw: &Value, seen: &mut Seen) -> Art {
 
 fn contains_ignore_case(text: &str, word: &str) -> bool {
     text.to_ascii_lowercase().contains(word)
-}
-
-/// An image address the interface may fetch: HTTPS, bounded, with no control characters or
-/// spaces, as Amazon's art is checked.
-pub(crate) fn https_image(url: Option<&str>) -> Option<String> {
-    let url = url?.trim();
-    (url.len() <= IMAGE_URL_MAX_LEN
-        && url.starts_with("https://")
-        && !url.chars().any(|c| c.is_control() || c.is_whitespace()))
-    .then(|| url.to_owned())
 }
 
 /// Names from Epic's answer go to the log only when they look like identifiers.

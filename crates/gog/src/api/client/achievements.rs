@@ -7,6 +7,7 @@ use serde_json::Value;
 
 use super::Error;
 use super::auth::is_account_id;
+use super::gamesdb::image_link;
 use super::http::{Call, Client, Host, SESSION_REFUSED};
 
 const ACHIEVEMENTS: Call = Call {
@@ -23,8 +24,12 @@ pub struct Achievement {
     pub achievement_key: String,
     pub name: String,
     pub description: String,
-    pub image_url_unlocked: String,
-    pub image_url_locked: String,
+    /// `None` when GOG's is not an HTTPS link.
+    #[serde(deserialize_with = "lenient_image")]
+    pub image_url_unlocked: Option<String>,
+    /// As [`Self::image_url_unlocked`].
+    #[serde(deserialize_with = "lenient_image")]
+    pub image_url_locked: Option<String>,
     /// GOG's own text, such as `2021-10-12T00:00:56+0000`; `None` while locked.
     #[serde(default)]
     pub date_unlocked: Option<String>,
@@ -86,6 +91,13 @@ where
     Ok(value.filter(|text| !text.is_empty() && text.len() <= MAX && !text.chars().any(char::is_control)))
 }
 
+fn lenient_image<'de, D>(deserializer: D) -> Result<Option<String>, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    Ok(Value::deserialize(deserializer)?.as_str().and_then(image_link))
+}
+
 impl Client {
     /// Every achievement of `product_id`, unlocked or not. GOG answers the whole list at once,
     /// so no paging is done.
@@ -118,5 +130,40 @@ impl Client {
             Ok(items)
         })
         .await
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_image_that_is_not_https_costs_the_image_and_not_the_listing() -> serde_json::Result<()> {
+        let item = |unlocked: Value, locked: Value| {
+            serde_json::json!({
+                "achievement_key": "key",
+                "name": "Name",
+                "description": "",
+                "image_url_unlocked": unlocked,
+                "image_url_locked": locked,
+            })
+        };
+        let link = "https://images.gog.com/a.jpg";
+        let listing: Listing = serde_json::from_value(serde_json::json!({ "items": [
+            item(link.into(), "//images.gog.com/a.jpg".into()),
+            item("file:///etc/passwd".into(), " FILE:///etc/passwd".into()),
+            item("http://images.gog.com/a.jpg".into(), Value::Null),
+            item(3.into(), "/etc/passwd".into()),
+        ] }))?;
+        let images: Vec<_> = listing
+            .items
+            .iter()
+            .map(|item| (item.image_url_unlocked.as_deref(), item.image_url_locked.as_deref()))
+            .collect();
+        assert_eq!(
+            images,
+            [(Some(link), Some(link)), (None, None), (None, None), (None, None)]
+        );
+        Ok(())
     }
 }

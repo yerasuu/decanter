@@ -305,8 +305,8 @@ stops when `page >= max(total_pages, 1)`); products filed under no media type ap
 | `achievement_key` | `String` | yes |
 | `name` | `String` | yes |
 | `description` | `String` | yes |
-| `image_url_unlocked` | `String` | yes |
-| `image_url_locked` | `String` | yes |
+| `image_url_unlocked` | `Option<String>` | yes; `None` unless an HTTPS link |
+| `image_url_locked` | `Option<String>` | yes; `None` unless an HTTPS link |
 | `date_unlocked` | `Option<String>` | `null` or absent while locked |
 
 `date_unlocked` is kept as GOG writes it, e.g. `2021-10-12T00:00:56+0000` (format observed by decanter's app,

@@ -8,6 +8,7 @@
 
 use core::fmt::Write as _;
 
+use decanter_runtime::artwork::https_link;
 use reqwest::StatusCode;
 use reqwest::header::{HeaderName, HeaderValue};
 use serde::{Deserialize, Serialize};
@@ -41,7 +42,6 @@ const ID_MAX_LEN: usize = 128;
 const TITLE_MAX_CHARS: usize = 256;
 const MAX_GENRES: usize = 16;
 const GENRE_MAX_CHARS: usize = 64;
-const IMAGE_URL_MAX_LEN: usize = 1024;
 
 /// One owned game, as the entitlement describes it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -267,12 +267,12 @@ fn game(raw: Value) -> Option<AmazonGame> {
         detail,
     } = entitlement.product;
     let title = printable(&raw_title?, TITLE_MAX_CHARS)?;
-    let icon_url = detail.as_ref().and_then(|found| image(found.icon_url.as_deref()));
+    let icon_url = detail.as_ref().and_then(|found| https_link(found.icon_url.as_deref()));
     let details = detail.and_then(|found| found.details);
     let (cover_url, background_url) = details.as_ref().map_or((None, None), |found| {
         (
-            image(found.crown_image_url.as_deref()),
-            image(found.background_url_1.as_deref()).or_else(|| image(found.background_url_2.as_deref())),
+            https_link(found.crown_image_url.as_deref()),
+            https_link(found.background_url_1.as_deref()).or_else(|| https_link(found.background_url_2.as_deref())),
         )
     });
     let genres = details
@@ -296,15 +296,6 @@ fn game(raw: Value) -> Option<AmazonGame> {
         cover_url,
         background_url,
     })
-}
-
-/// An image address the interface may fetch: HTTPS, bounded, with no control characters.
-fn image(url: Option<&str>) -> Option<String> {
-    let url = url?.trim();
-    (url.len() <= IMAGE_URL_MAX_LEN
-        && url.starts_with("https://")
-        && !url.chars().any(|c| c.is_control() || c.is_whitespace()))
-    .then(|| url.to_owned())
 }
 
 /// Ids become a database key and, in later stages, a folder name and a request field.

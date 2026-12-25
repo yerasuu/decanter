@@ -6,7 +6,7 @@ use std::collections::HashMap;
 
 use futures_util::StreamExt;
 
-use crate::api::client::{Image, Localized, PRODUCT_BATCH, Product, Sessionless, parse_release_date};
+use crate::api::client::{Image, Localized, PRODUCT_BATCH, Product, Release, Sessionless, parse_release_date};
 
 use super::{Batch, GameKind, LibraryEntry};
 
@@ -251,7 +251,10 @@ async fn apply_gamesdb(game: &mut decanter_core::Game, id: i64, catalog: &Sessio
     else {
         return false;
     };
+    layer_release(game, id, &release)
+}
 
+fn layer_release(game: &mut decanter_core::Game, id: i64, release: &Release) -> bool {
     // GamesDB indexes by canonical release, not by GOG's own SKU — an
     // edition variant ("Agony: Unrated Edition") and its base game can
     // resolve to the same GamesDB record, so trusting this title always
@@ -268,17 +271,20 @@ async fn apply_gamesdb(game: &mut decanter_core::Game, id: i64, catalog: &Sessio
     // square icon, so a base icon GOG's own owned-products listing already
     // set is kept in preference to it — only fills the gap when there was
     // none yet.
-    game.icon_url = game.icon_url.take().or(release.icon.as_ref().map(Image::resolve));
+    game.icon_url = game
+        .icon_url
+        .take()
+        .or_else(|| release.icon.as_ref().and_then(Image::resolve));
     // GamesDB's portrait crop is a real cover; GOG's product shot is
     // square, so prefer the former when it exists.
     game.cover_url = release
         .game
         .vertical_cover
         .as_ref()
-        .or(release.game.cover.as_ref())
-        .map(Image::resolve)
-        .or(game.cover_url.take());
-    game.background_url = release.game.background.as_ref().map(Image::resolve);
+        .and_then(Image::resolve)
+        .or_else(|| release.game.cover.as_ref().and_then(Image::resolve))
+        .or_else(|| game.cover_url.take());
+    game.background_url = release.game.background.as_ref().and_then(Image::resolve);
     game.developer = release.game.developers.first().map(|c| c.name.clone());
     game.publisher = release.game.publishers.first().map(|c| c.name.clone());
     game.genres = release
@@ -433,4 +439,32 @@ fn html_to_text(html: &str) -> String {
 
     // Collapse the whitespace the tag stripping just introduced.
     text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_hostile_release_leaves_the_art_already_known() -> serde_json::Result<()> {
+        let release: Release = serde_json::from_value(serde_json::json!({
+            "title": { "*": "Game" },
+            "icon": { "url_format": "file:///etc/passwd" },
+            "game": {
+                "vertical_cover": { "url_format": "file:///etc/passwd" },
+                "cover": { "url_format": "http://images.gog.com/cover.{ext}" },
+                "background": { "url_format": "file:///etc/passwd" },
+            },
+        }))?;
+        let known = "https://images.gog.com/known.jpg".to_owned();
+        let mut game = decanter_core::Game {
+            cover_url: Some(known.clone()),
+            ..decanter_core::Game::default()
+        };
+        layer_release(&mut game, 1, &release);
+        assert_eq!(game.cover_url, Some(known));
+        assert_eq!(game.icon_url, None);
+        assert_eq!(game.background_url, None);
+        Ok(())
+    }
 }

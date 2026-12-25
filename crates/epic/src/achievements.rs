@@ -14,6 +14,7 @@ use std::collections::HashMap;
 use anyhow::Context as _;
 use decanter_core::secrets::Secret;
 use decanter_core::{CachedAchievement, Db, Storefront};
+use decanter_runtime::artwork::https_link;
 use jiff::Timestamp;
 use reqwest::Method;
 use reqwest::header::CONTENT_TYPE;
@@ -22,7 +23,6 @@ use serde_json::{Map, Value, json};
 use crate::error::CallError;
 use crate::hosts::Host;
 use crate::http::{self, Call, Kind};
-use crate::library::catalog::https_image;
 use crate::library::{CatalogRegion, is_id, printable};
 use crate::session::{self, Live, Session};
 
@@ -318,7 +318,7 @@ fn row(key: String, definition: &Map<String, Value>, tally: &mut Tally) -> Row {
     let text = |member: &str, max_chars: usize| printable(definition.get(member)?.as_str()?, max_chars);
     let mut icon = |member: &str| {
         let link = definition.get(member).and_then(Value::as_str);
-        let checked = https_image(link);
+        let checked = https_link(link);
         if link.is_some() && checked.is_none() {
             tally.icons_dropped = tally.icons_dropped.saturating_add(1);
         }

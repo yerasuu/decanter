@@ -3,6 +3,7 @@
 //! 0.5.0's `get_game_details`, which hits `embed.gog.com/account/...` and rate limits
 //! hard under the one-call-per-owned-game pattern a full library listing needs.
 
+use decanter_runtime::artwork::https_link;
 use serde::Deserialize;
 
 use super::Error;
@@ -79,19 +80,26 @@ pub struct Image {
 }
 
 impl Image {
-    /// GamesDB's `url_format` is normally already a fully-qualified `https://` URL, but only
-    /// prepend a scheme when it's actually missing: the webview serves the app under its own
-    /// internal scheme, not `https:`, so a bare `//host/...` URL (the convention every other GOG
-    /// endpoint uses) never resolves to a real request and the image just shows as broken.
+    /// `None` when what the template makes is no [`image_link`].
     #[inline]
     #[must_use]
-    pub fn resolve(&self) -> String {
-        let resolved = self.url_format.replace("{formatter}", "").replace("{ext}", "jpg");
-        match resolved.strip_prefix("//") {
-            Some(base) => format!("https://{base}"),
-            None => resolved,
-        }
+    pub fn resolve(&self) -> Option<String> {
+        image_link(&self.url_format.replace("{formatter}", "").replace("{ext}", "jpg"))
     }
+}
+
+/// An image link from a GOG answer, given the scheme GOG's `//host/...` ones leave out and refused
+/// unless it is HTTPS.
+pub(super) fn image_link(raw: &str) -> Option<String> {
+    let raw = raw.trim();
+    let link = match raw.strip_prefix("//") {
+        Some(base) => https_link(Some(&format!("https://{base}"))),
+        None => https_link(Some(raw)),
+    };
+    if link.is_none() && !raw.is_empty() {
+        tracing::debug!(link = ?raw, "dropping an image link that is not HTTPS");
+    }
+    link
 }
 
 /// Parses GamesDB's `first_release_date` (e.g. `"2012-04-17T00:00:00+0000"`) into unix seconds;
@@ -124,5 +132,33 @@ impl Sessionless {
             None,
         )
         .await
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_template_only_makes_https_links() -> serde_json::Result<()> {
+        for (template, expected) in [
+            (
+                "https://images.gog.com/a{formatter}.{ext}?namespace=gamesdb",
+                Some("https://images.gog.com/a.jpg?namespace=gamesdb"),
+            ),
+            (
+                "//images.gog.com/a{formatter}.{ext}",
+                Some("https://images.gog.com/a.jpg"),
+            ),
+            ("file:///home/user/a.{ext}", None),
+            ("fi{formatter}le:///etc/passwd", None),
+            ("http://images.gog.com/a.jpg", None),
+            ("/etc/passwd", None),
+            ("", None),
+        ] {
+            let image: Image = serde_json::from_value(serde_json::json!({ "url_format": template }))?;
+            assert_eq!(image.resolve().as_deref(), expected, "{template}");
+        }
+        Ok(())
     }
 }

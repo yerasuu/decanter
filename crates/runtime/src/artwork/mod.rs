@@ -18,6 +18,8 @@ pub const MAX_BYTES: usize = 32 << 20;
 
 const MAX_REDIRECTS: usize = 5;
 
+const MAX_LINK_LEN: usize = 1024;
+
 /// `None` when it can't be built: a default client would follow a link or a redirect to plain HTTP,
 /// or into the local network.
 static CLIENT: LazyLock<Option<ArtClient>> = LazyLock::new(|| {
@@ -51,6 +53,19 @@ pub async fn download(url: &str) -> Result<Vec<u8>, Error> {
         Some(client) => client.download(url).await,
         None => Err(Error::NoClient),
     }
+}
+
+/// `url` when it may be kept as an artwork link: HTTPS, bounded, with no control characters or
+/// spaces. For every link a store's API answers with, because the app reads a `file://` one from
+/// this machine: those are only its own.
+#[must_use]
+#[inline]
+pub fn https_link(url: Option<&str>) -> Option<String> {
+    let url = url?.trim();
+    (url.len() <= MAX_LINK_LEN
+        && url.starts_with("https://")
+        && !url.chars().any(|c| c.is_control() || c.is_whitespace()))
+    .then(|| url.to_owned())
 }
 
 struct ArtClient {
@@ -204,5 +219,27 @@ mod tests {
         let accepted = listener.accept();
         assert!(accepted.is_err_and(|err| err.kind() == std::io::ErrorKind::WouldBlock));
         Ok(())
+    }
+
+    #[test]
+    fn only_https_links_are_kept() {
+        let link = "https://images.gog.com/a.jpg?namespace=gamesdb";
+        assert_eq!(https_link(Some(&format!(" {link}\n"))).as_deref(), Some(link));
+        let long = format!("https://images.gog.com/{}", "a".repeat(MAX_LINK_LEN));
+        for refused in [
+            "",
+            "file:///etc/passwd",
+            "FILE:///etc/passwd",
+            "http://images.gog.com/a.jpg",
+            "data:image/png;base64,AA==",
+            "/etc/passwd",
+            "//images.gog.com/a.jpg",
+            "https://images.gog.com/a b.jpg",
+            "https://images.gog.com/a\0.jpg",
+            &long,
+        ] {
+            assert_eq!(https_link(Some(refused)), None, "{refused}");
+        }
+        assert_eq!(https_link(None), None);
     }
 }
