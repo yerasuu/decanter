@@ -6,6 +6,8 @@
 //! Formats: [RAR 5.0 technical note](https://www.rarlab.com/technote.htm); RAR 1.5 to 4.x only
 //! as that source reads it.
 
+use core::ops::Range;
+use std::collections::HashMap;
 use std::fs;
 use std::io::{self, Read as _, Seek as _, SeekFrom};
 use std::path::Path;
@@ -144,7 +146,8 @@ impl Walk<'_> {
 
     fn rar5(&mut self) -> Result<()> {
         let mut pos = u64::try_from(SIGNATURE_5.len()).unwrap_or(u64::MAX);
-        let mut quick_open = Vec::new();
+        let mut quick_open = None;
+        let mut services = HashMap::new();
         loop {
             self.count_block()?;
             let first = self.read_at(pos, FIRST_READ_5)?;
@@ -169,7 +172,8 @@ impl Walk<'_> {
             }
             let mut fields = Raw::new(&header);
             fields.skip(size_bytes.saturating_add(4));
-            let kind = fields.vint();
+            // UnRAR keeps the type in an `int`-sized enum, so a wider value is one of the known types to it.
+            let kind = fields.vint() & u64::from(u32::MAX);
             let flags = fields.vint();
             let extra_size = if flags & HFL_EXTRA == 0 { 0 } else { fields.vint() };
             if usize::try_from(extra_size).map_or(true, |extra| extra >= header_size) {
@@ -195,13 +199,17 @@ impl Walk<'_> {
                         return Err(Error::MultiVolume);
                     }
                     self.headers.solid |= archive_flags & MHFL_SOLID != 0;
-                    quick_open.extend(quick_open_offsets(extra).filter_map(|offset| pos.checked_add(offset)));
+                    // Wrapping as UnRAR's own sum does, which may then point before this header.
+                    quick_open = quick_open_offset(extra).map(|offset| pos.wrapping_add(offset));
                 }
                 HEAD5_FILE | HEAD5_SERVICE => {
                     let (file, solid) = file5(&mut fields, flags, data_size, extra)?;
                     if kind == HEAD5_FILE {
                         self.headers.solid |= solid;
                         self.headers.files.push(file);
+                    } else {
+                        let start = pos.saturating_add(u64::try_from(header_size).unwrap_or(u64::MAX));
+                        services.insert(pos, start..start.saturating_add(file.size));
                     }
                 }
                 HEAD5_END => break,
@@ -209,51 +217,27 @@ impl Walk<'_> {
             }
             pos = next;
         }
-        for at in quick_open {
-            self.compare_quick_open(at)?;
-        }
-        Ok(())
+        let Some(at) = quick_open else {
+            return Ok(());
+        };
+        // One in another file's data or past the end would have UnRAR read headers nothing here checked.
+        let data = services.remove(&at).ok_or_else(quick_open_mismatch)?;
+        self.compare_quick_open(at, data)
     }
 
     /// UnRAR reads headers from the quick-open copy wherever it holds them, so the copy must be
     /// what the walk above read: any record differing from the bytes at its place refuses the
-    /// archive rather than let UnRAR list other files than were checked.
-    fn compare_quick_open(&mut self, at: u64) -> Result<()> {
-        let mismatch = || Error::Archive("its quick-open copy of the headers doesn't match them".to_owned());
-        let first = self.read_at(at, FIRST_READ_5)?;
-        let size_bytes = vint_size(first.get(4..).unwrap_or_default());
-        let mut prefix = Raw::new(&first);
-        prefix.skip(4);
-        let Some(header_size) = usize::try_from(prefix.vint())
-            .ok()
-            .filter(|&size| size_bytes != 0 && size != 0 && size <= MAX_HEADER_5)
-            .map(|size| size.saturating_add(size_bytes).saturating_add(4))
-            .filter(|&size| size >= FIRST_READ_5)
-        else {
-            return Ok(());
-        };
-        let header = self.read_at(at, header_size)?;
-        let mut fields = Raw::new(&header);
-        fields.skip(size_bytes.saturating_add(4));
-        if fields.vint() != HEAD5_SERVICE {
-            return Ok(());
-        }
-        let flags = fields.vint();
-        if flags & HFL_EXTRA != 0 {
-            fields.vint();
-        }
-        if flags & HFL_DATA != 0 {
-            fields.vint();
-        }
-        fields.vint();
-        // UnRAR takes the unpacked size as the copy's length, quick-open data being stored.
-        let length = fields.vint();
-        let start = at.saturating_add(u64::try_from(header_size).unwrap_or(u64::MAX));
+    /// archive rather than let UnRAR list other files than were checked. `data` is as long as the
+    /// service header at `at` says it unpacks to, which UnRAR takes as the copy's length since
+    /// quick-open data is stored.
+    fn compare_quick_open(&mut self, at: u64, data: Range<u64>) -> Result<()> {
         // A handle of its own, since the comparison below moves the walk's.
         let copy = fs::File::open(self.source).map_err(Error::io(self.source))?;
-        let mut data = io::BufReader::new(copy);
-        data.seek(SeekFrom::Start(start)).map_err(Error::io(self.source))?;
-        let mut data = data.take(length);
+        let mut reader = io::BufReader::new(copy);
+        reader
+            .seek(SeekFrom::Start(data.start))
+            .map_err(Error::io(self.source))?;
+        let mut data = reader.take(data.end.saturating_sub(data.start));
         let mut records = 0_usize;
         loop {
             records = records.saturating_add(1);
@@ -293,9 +277,9 @@ impl Walk<'_> {
             }
             let mut cached = record_fields.bytes(cached_size).to_vec();
             cached.resize(cached_size, 0);
-            let place = at.checked_sub(offset).ok_or_else(mismatch)?;
+            let place = at.checked_sub(offset).ok_or_else(quick_open_mismatch)?;
             if self.read_at(place, cached_size)? != cached {
-                return Err(mismatch());
+                return Err(quick_open_mismatch());
             }
         }
     }
@@ -487,24 +471,32 @@ fn next_block(pos: u64, header_size: usize, data_size: u64) -> Option<u64> {
         .filter(|&next| next > pos && i64::try_from(next).is_ok())
 }
 
-/// The locator records' quick-open offsets, relative to the main header.
-fn quick_open_offsets(extra: &[u8]) -> impl Iterator<Item = u64> + '_ {
-    extra_records(extra).filter_map(|(kind, body)| {
-        if kind != MHEXTRA_LOCATOR {
-            return None;
-        }
-        let mut raw = Raw::new(body);
-        let flags = raw.vint();
-        let offset = if flags & MHEXTRA_LOCATOR_QLIST == 0 {
-            0
-        } else {
-            raw.vint()
-        };
-        (offset != 0).then_some(offset)
-    })
+fn quick_open_mismatch() -> Error {
+    Error::Archive("its quick-open copy of the headers doesn't match them".to_owned())
 }
 
-/// A RAR 5.0 extra area as `(type, body)` records, ending where UnRAR stops reading it.
+/// Where the main header's locator says the quick-open copy is, relative to that header; with
+/// several, the last one, as UnRAR keeps it.
+fn quick_open_offset(extra: &[u8]) -> Option<u64> {
+    extra_records(extra)
+        .filter_map(|(kind, body)| {
+            if kind != MHEXTRA_LOCATOR {
+                return None;
+            }
+            let mut raw = Raw::new(body);
+            let flags = raw.vint();
+            let offset = if flags & MHEXTRA_LOCATOR_QLIST == 0 {
+                0
+            } else {
+                raw.vint()
+            };
+            (offset != 0).then_some(offset)
+        })
+        .last()
+}
+
+/// A RAR 5.0 extra area as `(type, body)` records, ending where UnRAR stops reading it. A body runs
+/// to the area's end, since UnRAR doesn't stop a field that overruns its record.
 fn extra_records(extra: &[u8]) -> impl Iterator<Item = (u64, &[u8])> + '_ {
     let mut raw = Raw::new(extra);
     core::iter::from_fn(move || {
@@ -516,7 +508,7 @@ fn extra_records(extra: &[u8]) -> impl Iterator<Item = (u64, &[u8])> + '_ {
             .filter(|&size| size != 0 && size <= raw.left())?;
         let end = raw.pos.saturating_add(size);
         let kind = raw.vint();
-        let body = raw.data.get(raw.pos..end)?;
+        let body = raw.data.get(raw.pos..).filter(|_| raw.pos <= end)?;
         raw.pos = end;
         Some((kind, body))
     })
@@ -615,4 +607,235 @@ fn read_full(reader: &mut impl io::Read, buffer: &mut [u8]) -> io::Result<usize>
         }
     }
     Ok(read)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::PathBuf;
+
+    use unrar::Archive;
+
+    use super::*;
+
+    type TestResult = core::result::Result<(), Box<dyn std::error::Error>>;
+
+    /// Wide enough for any offset of these archives, so that writing one moves nothing.
+    const OFFSET_WIDTH: usize = 3;
+    const STORED_REGULAR_FILE: [u64; 3] = [0o100_644, 0, HOST5_UNIX];
+    /// Compressed with a dictionary of 4 `GiB`, past what decanter lets UnRAR allocate.
+    const HUGE_DICTIONARY: [u64; 3] = [0o100_644, (15 << 10) | (3 << 7), HOST5_UNIX];
+
+    fn vint(mut value: u64) -> Vec<u8> {
+        let mut bytes = Vec::new();
+        loop {
+            let low = u8::try_from(value & 0x7F).unwrap_or_default();
+            value >>= 7_u32;
+            if value == 0 {
+                bytes.push(low);
+                return bytes;
+            }
+            bytes.push(low | 0x80);
+        }
+    }
+
+    fn wide_vint(value: u64) -> Vec<u8> {
+        let mut bytes = vint(value);
+        while bytes.len() < OFFSET_WIDTH {
+            if let Some(last) = bytes.last_mut() {
+                *last |= 0x80;
+            }
+            bytes.push(0);
+        }
+        bytes
+    }
+
+    fn crc32(bytes: &[u8]) -> u32 {
+        !bytes.iter().fold(u32::MAX, |crc, &byte| {
+            (0..8).fold(crc ^ u32::from(byte), |crc, _| {
+                (crc >> 1_u32) ^ if crc & 1 == 0 { 0 } else { 0xEDB8_8320 }
+            })
+        })
+    }
+
+    fn sealed(content: &[u8]) -> Vec<u8> {
+        let body = [vint(content.len() as u64).as_slice(), content].concat();
+        [crc32(&body).to_le_bytes().as_slice(), &body].concat()
+    }
+
+    fn header(kind: u64, fields: &[u8], extra: &[u8], data_size: usize) -> Vec<u8> {
+        let mut content = vint(kind);
+        content.extend(vint(HFL_EXTRA | HFL_DATA));
+        content.extend(vint(extra.len() as u64));
+        content.extend(vint(data_size as u64));
+        content.extend(fields);
+        content.extend(extra);
+        sealed(&content)
+    }
+
+    fn entry(kind: u64, name: &str, flags: u64, size: usize, rest: [u64; 3], data_size: usize) -> Vec<u8> {
+        let mut fields = [flags, size as u64].map(vint).concat();
+        fields.extend(rest.map(vint).concat());
+        fields.extend(vint(name.len() as u64));
+        fields.extend(name.as_bytes());
+        header(kind, &fields, &[], data_size)
+    }
+
+    /// A quick-open record holding `cached` as the header `offset` bytes before the service's.
+    fn record(offset: usize, cached: &[u8]) -> Vec<u8> {
+        let mut content = vint(0);
+        content.extend(vint(offset as u64));
+        content.extend(vint(cached.len() as u64));
+        content.extend(cached);
+        sealed(&content)
+    }
+
+    fn locator(offset: u64) -> Vec<u8> {
+        let mut extra = vec![2 + u8::try_from(OFFSET_WIDTH).unwrap_or_default(), 1, 1];
+        extra.extend(wide_vint(offset));
+        extra
+    }
+
+    /// Its record ends before its offset, which UnRAR reads all the same.
+    fn short_locator(offset: u64) -> Vec<u8> {
+        let mut extra = vec![2, 1, 1];
+        extra.extend(wide_vint(offset));
+        extra
+    }
+
+    #[derive(Clone, Copy)]
+    enum Place {
+        /// A block of the archive.
+        Block,
+        /// The data of its file, with the size it unpacks to left unknown.
+        FileData,
+    }
+
+    #[derive(Clone, Copy)]
+    enum Cached {
+        Same,
+        /// As long as the header it stands for, so that UnRAR finds the next one.
+        Hostile,
+    }
+
+    const FILE: &[u8] = b"data";
+
+    fn file_header(data_size: usize) -> Vec<u8> {
+        entry(HEAD5_FILE, "real.bin", 0, FILE.len(), STORED_REGULAR_FILE, data_size)
+    }
+
+    /// An archive of one file, `real.bin`, and a quick-open copy of its header.
+    fn archive(main_kind: u64, locator: fn(u64) -> Vec<u8>, place: Place, cached: Cached) -> Vec<u8> {
+        let main_size = header(main_kind, &vint(0), &locator(1), 0).len();
+        let mut service = Vec::new();
+        let mut data_size = FILE.len();
+        let mut file = file_header(data_size);
+        // Again until the sizes, which each hold the other's, settle.
+        for _ in 0..3 {
+            let to_service = match place {
+                Place::Block => file.len() + FILE.len(),
+                Place::FileData => file.len(),
+            };
+            let records = match cached {
+                Cached::Same => record(to_service, &file),
+                Cached::Hostile => {
+                    let hostile = entry(HEAD5_FILE, "evl.bin", 0, FILE.len(), HUGE_DICTIONARY, data_size);
+                    record(to_service, &hostile)
+                }
+            };
+            let (flags, size) = match place {
+                Place::Block => (0, records.len()),
+                Place::FileData => (FHFL_UNPUNKNOWN, 0),
+            };
+            service = entry(HEAD5_SERVICE, "QO", flags, size, STORED_REGULAR_FILE, records.len());
+            service.extend(records);
+            if matches!(place, Place::FileData) {
+                data_size = service.len();
+            }
+            file = file_header(data_size);
+        }
+        let to_service = main_size + file.len() + if matches!(place, Place::Block) { FILE.len() } else { 0 };
+        let mut bytes = SIGNATURE_5.to_vec();
+        bytes.extend(header(main_kind, &vint(0), &locator(to_service as u64), 0));
+        bytes.extend(file);
+        if matches!(place, Place::Block) {
+            bytes.extend(FILE);
+        }
+        bytes.extend(service);
+        bytes.extend(header(HEAD5_END, &vint(0), &[], 0));
+        bytes
+    }
+
+    struct Fixture(PathBuf);
+
+    impl Fixture {
+        fn new(name: &str, bytes: &[u8]) -> io::Result<Self> {
+            let path = std::env::temp_dir().join(format!("decanter-rar-{name}-{}.rar", std::process::id()));
+            fs::write(&path, bytes)?;
+            Ok(Self(path))
+        }
+
+        fn listed_by_unrar(&self) -> core::result::Result<Vec<PathBuf>, unrar::error::UnrarError> {
+            Archive::new(&self.0)
+                .open_for_listing()?
+                .map(|entry| entry.map(|entry| entry.filename))
+                .collect()
+        }
+    }
+
+    impl Drop for Fixture {
+        fn drop(&mut self) {
+            drop(fs::remove_file(&self.0));
+        }
+    }
+
+    /// UnRAR takes the header the quick-open copy holds, and this side must refuse the archive.
+    fn assert_refused(name: &str, bytes: &[u8]) -> TestResult {
+        let fixture = Fixture::new(name, bytes)?;
+        assert_eq!(fixture.listed_by_unrar()?, [PathBuf::from("evl.bin")], "{name}");
+        assert!(matches!(read(&fixture.0), Err(Error::Archive(_))), "{name}");
+        Ok(())
+    }
+
+    #[test]
+    fn a_quick_open_copy_that_matches_is_read() -> TestResult {
+        let fixture = Fixture::new("honest", &archive(HEAD5_MAIN, locator, Place::Block, Cached::Same))?;
+        assert_eq!(read(&fixture.0)?.files.len(), 1);
+        assert_eq!(fixture.listed_by_unrar()?, [PathBuf::from("real.bin")]);
+        Ok(())
+    }
+
+    #[test]
+    fn a_quick_open_copy_of_other_headers_is_refused() -> TestResult {
+        assert_refused("block", &archive(HEAD5_MAIN, locator, Place::Block, Cached::Hostile))
+    }
+
+    #[test]
+    fn a_quick_open_copy_hidden_in_a_file_is_refused() -> TestResult {
+        assert_refused(
+            "hidden",
+            &archive(HEAD5_MAIN, locator, Place::FileData, Cached::Hostile),
+        )
+    }
+
+    #[test]
+    fn a_locator_whose_offset_overruns_its_record_is_followed() -> TestResult {
+        assert_refused(
+            "short",
+            &archive(HEAD5_MAIN, short_locator, Place::Block, Cached::Hostile),
+        )
+    }
+
+    #[test]
+    fn a_main_header_type_wider_than_unrar_keeps_is_a_main_header() -> TestResult {
+        let main_kind = (1 << 32_u32) | HEAD5_MAIN;
+        assert_refused("wide", &archive(main_kind, locator, Place::Block, Cached::Hostile))
+    }
+
+    #[test]
+    fn a_locator_past_the_offsets_a_file_has_is_refused() -> TestResult {
+        let wrapping = |_: u64| [vec![12, 1, 1], vint(u64::MAX)].concat();
+        let fixture = Fixture::new("wrapping", &archive(HEAD5_MAIN, wrapping, Place::Block, Cached::Same))?;
+        assert!(matches!(read(&fixture.0), Err(Error::Archive(_))));
+        Ok(())
+    }
 }
