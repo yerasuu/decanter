@@ -1,5 +1,7 @@
 # In-app store: design proposal
 
+**Status: rejected by the owner (2026-12-25). No in-app store is planned; kept as research.**
+
 Research and design only, 2026-12-25. The accepted shape is "mixed": catalog and product pages are drawn by
 decanter from store APIs; purchase and login happen in the system browser (no webview).
 
