@@ -209,6 +209,7 @@ fn put_back(folders: &[Folder]) {
 /// neither its files nor its prefix. The ones in `from` stay until the game is recorded in `to`.
 fn copy_records(game: &InstalledGame, from: &Path, to: &Path) -> Result<(), Text> {
     let records = match game.storefront {
+        #[cfg(target_os = "linux")]
         Storefront::AmazonGames => decanter_amazon::saved_manifests(from, to, game),
         Storefront::EpicGames => decanter_epic::saved_manifests(from, to, game),
         _ => Vec::new(),
@@ -230,6 +231,7 @@ fn copy_records(game: &InstalledGame, from: &Path, to: &Path) -> Result<(), Text
 
 fn forget_records(game: &InstalledGame, from: &Path) {
     let forgotten = match game.storefront {
+        #[cfg(target_os = "linux")]
         Storefront::AmazonGames => decanter_amazon::forget_saved_manifests(from, game),
         Storefront::EpicGames => decanter_epic::forget_saved_manifests(from, game),
         _ => Ok(()),
