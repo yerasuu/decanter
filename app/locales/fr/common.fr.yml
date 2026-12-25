@@ -31,6 +31,8 @@ game_tools.on: Activé
 game_tools.off: Désactivé
 game_tools.mangohud_missing: MangoHud n’est pas installé (sa couche Vulkan est introuvable).
 game_tools.gamemode_missing: GameMode n’est pas installé (gamemoded ou son service D-Bus est absent).
+game_tools.mangohud_on_missing: "MangoHud est activé pour ce jeu mais n’est pas installé (sa couche Vulkan est introuvable) : le jeu démarre sans lui."
+game_tools.gamemode_on_missing: "GameMode est activé pour ce jeu mais n’est pas installé (gamemoded ou son service D-Bus est absent) : le jeu démarre sans lui."
 common.pick_profile: Choisissez un profil ci-dessus.
 common.date.months: janv. févr. mars avr. mai juin juil. août sept. oct. nov. déc.
 common.date.format: '%{day} %{month} %{year}'

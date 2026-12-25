@@ -31,6 +31,8 @@ game_tools.on: true
 game_tools.off: false
 game_tools.mangohud_missing: MangoHud isn't installed (its Vulkan layer wasn't found).
 game_tools.gamemode_missing: GameMode isn't installed (gamemoded or its D-Bus service is missing).
+game_tools.mangohud_on_missing: "MangoHud is on for this game but isn't installed (its Vulkan layer wasn't found), so the game starts without it."
+game_tools.gamemode_on_missing: "GameMode is on for this game but isn't installed (gamemoded or its D-Bus service is missing), so the game starts without it."
 common.pick_profile: Pick a profile above.
 common.date.months: Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec
 common.date.format: '%{month} %{day}, %{year}'

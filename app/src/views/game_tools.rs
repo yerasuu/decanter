@@ -3,7 +3,7 @@
 
 use decanter_core::GameTool;
 use decanter_core::capabilities::{Feature, Reason, Support};
-use gpui::{Context, IntoElement, SharedString, Window, div, prelude::*, px};
+use gpui::{Context, IntoElement, SharedString, Window, div, prelude::*, px, rgb};
 use rust_i18n::t;
 
 use crate::capabilities::Caps;
@@ -32,6 +32,11 @@ impl Choice {
             chosen: db.game_tool_override(game_key, tool)?,
             default: db.game_tool_default(tool)?,
         })
+    }
+
+    /// Whether the game would start with the tool, which isn't installed.
+    fn is_on_but_missing(&self, support: &Support) -> bool {
+        self.chosen.unwrap_or(self.default) && matches!(support, Support::Unavailable(Reason::NeedsSetup(_)))
     }
 }
 
@@ -134,19 +139,54 @@ impl Render for GameToolsPanel {
         if not_here(Feature::MangoHud) && not_here(Feature::GameMode) {
             return column.child(theme::muted(t!("common.unavailable_here")));
         }
-        let mangohud = caps.gate_or(
-            Feature::MangoHud,
-            Self::select("tool-mangohud", GameTool::MangoHud, &self.mangohud, cx),
-            t!("game_tools.mangohud_missing"),
-        );
-        let gamemode = caps.gate_or(
-            Feature::GameMode,
-            Self::select("tool-gamemode", GameTool::GameMode, &self.gamemode, cx),
-            t!("game_tools.gamemode_missing"),
-        );
-        column
-            .child(line("MangoHud", mangohud))
-            .child(line("GameMode", gamemode))
-            .children(self.error.as_ref().map(theme::error))
+        let mut lines = Vec::with_capacity(2);
+        for (feature, tool, name, id, choice, missing, on_missing) in [
+            (
+                Feature::MangoHud,
+                GameTool::MangoHud,
+                "MangoHud",
+                "tool-mangohud",
+                &self.mangohud,
+                t!("game_tools.mangohud_missing"),
+                t!("game_tools.mangohud_on_missing"),
+            ),
+            (
+                Feature::GameMode,
+                GameTool::GameMode,
+                "GameMode",
+                "tool-gamemode",
+                &self.gamemode,
+                t!("game_tools.gamemode_missing"),
+                t!("game_tools.gamemode_on_missing"),
+            ),
+        ] {
+            let select = Self::select(id, tool, choice, cx);
+            // The select stays while the tool is on, so it can be turned off from here.
+            if choice.is_on_but_missing(caps.support(feature)) {
+                lines.push(line(name, select));
+                lines.push(div().mb_3().text_color(rgb(theme::ACCENT_GOLD)).child(on_missing));
+            } else {
+                lines.push(line(name, caps.gate_or(feature, select, missing)));
+            }
+        }
+        column.children(lines).children(self.error.as_ref().map(theme::error))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_a_tool_that_would_run_and_is_not_installed_is_noted() {
+        let missing = Support::Unavailable(Reason::NeedsSetup("MangoHud"));
+        let not_here = Support::Unavailable(Reason::NotOnThisSystem);
+        let choice = |chosen, default| Choice { chosen, default };
+        assert!(choice(Some(true), false).is_on_but_missing(&missing));
+        assert!(choice(None, true).is_on_but_missing(&missing));
+        assert!(!choice(Some(false), true).is_on_but_missing(&missing));
+        assert!(!choice(None, false).is_on_but_missing(&missing));
+        assert!(!choice(Some(true), true).is_on_but_missing(&Support::Available));
+        assert!(!choice(Some(true), true).is_on_but_missing(&not_here));
     }
 }

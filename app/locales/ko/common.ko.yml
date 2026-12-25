@@ -31,6 +31,8 @@ game_tools.on: 켜짐
 game_tools.off: 꺼짐
 game_tools.mangohud_missing: MangoHud가 설치되어 있지 않습니다(Vulkan 레이어를 찾을 수 없음).
 game_tools.gamemode_missing: GameMode가 설치되어 있지 않습니다(gamemoded 또는 D-Bus 서비스 없음).
+game_tools.mangohud_on_missing: "이 게임에 MangoHud가 켜져 있지만 설치되어 있지 않아(Vulkan 레이어를 찾을 수 없음) MangoHud 없이 게임이 시작됩니다."
+game_tools.gamemode_on_missing: "이 게임에 GameMode가 켜져 있지만 설치되어 있지 않아(gamemoded 또는 D-Bus 서비스 없음) GameMode 없이 게임이 시작됩니다."
 common.pick_profile: 위에서 프로필을 선택하세요.
 common.date.months: 1월 2월 3월 4월 5월 6월 7월 8월 9월 10월 11월 12월
 common.date.format: '%{year}년 %{month} %{day}일'

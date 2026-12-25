@@ -20,7 +20,7 @@ fails silently. Read from `develop` at 854da61. Columns:
 | Steam export (`shortcuts.vdf`) | On by default (`steam_export_enabled`) | `steam::steam_root()`, `local_user_id()` | Already gated on a Steam install; no change | - | optimal |
 | Close-game shortcut / pad chord | On by default | Capability `PadClose` | Already capability-gated | - | optimal |
 | Default Proton | Unset: `Proton::Latest`, umu resolves UMU-Proton (`core::proton_or_default`) | umu's own resolution | Already the best general default | - | optimal |
-| MangoHud / GameMode defaults | Off library-wide, per-game override (`game_tool_default`) | `mangohud_installed()` (Vulkan implicit layer dirs), `gamemoded()` (binary + D-Bus service) | Keep off (they change how every game looks / how the machine runs); missing-but-on already starts without them and logs a warning (`app/src/game_tools.rs`). A visible note in the game's options when on but not installed would help | Low | no (UI note) |
+| MangoHud / GameMode defaults | Off library-wide, per-game override (`game_tool_default`) | `mangohud_installed()` (Vulkan implicit layer dirs), `gamemoded()` (binary + D-Bus service) | Keep off (they change how every game looks / how the machine runs); missing-but-on starts without them, logs a warning (`app/src/game_tools.rs`) and says so in the game's options (`views/game_tools.rs`) | Low | done |
 | MangoHud autostart log | Off | - | Keep | - | optimal |
 | psport channel | `release` unless `testing` (`psport_testing`) | Port CI publishing builds | Already: a port without published builds is always Testing | - | optimal |
 | Raven section | Off (`raven_enabled`) | Capability `Raven` | Opt-in feature, keep | - | optimal |
@@ -68,7 +68,7 @@ fails silently. Read from `develop` at 854da61. Columns:
 | umu-run | Pinned release downloaded into `<library>/decanter/bin` on first launch, sha256 checked (`runtime/os/linux/umu.rs`) | - | - | - | optimal |
 | Proton builds | umu downloads UMU-Proton on first launch; Steam's own found in `steam_compat_dir()` | - | First launch without network: confirm the error names the download | Low | owner test |
 | Toolchain (PS builds) | Host tools when they cover the recipe, then the system's nix, then nix-portable downloaded on first need; a release bundle needs none (`crates/nix`) | - | - | - | optimal |
-| MangoHud / GameMode missing | Toggles offered by capability; on but missing starts without, with a warning | Layer JSON / `gamemoded` + D-Bus | See settings table | - | optimal |
+| MangoHud / GameMode missing | Toggles offered by capability; on but missing starts without, with a warning in the log and in the game's options | Layer JSON / `gamemoded` + D-Bus | See settings table | - | optimal |
 | Prefix placement | `<root>/compatdata/<account>/<game>`, one per game, created by umu | - | - | - | optimal |
 | Shader caches | Per game inside the folder's cache location, made on launch; failing that, the drivers keep their own (warned) | - | - | - | optimal |
 | Taskbar entries | Swept at startup, one symlink per entry in `~/.local/share/applications/decanter/` (`taskbar.rs`) | - | - | - | optimal |

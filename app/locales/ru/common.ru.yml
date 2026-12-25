@@ -31,6 +31,8 @@ game_tools.on: 'Включено'
 game_tools.off: 'Выключено'
 game_tools.mangohud_missing: 'MangoHud не установлен (слой Vulkan не найден).'
 game_tools.gamemode_missing: 'GameMode не установлен (отсутствует gamemoded или его служба D-Bus).'
+game_tools.mangohud_on_missing: "MangoHud включён для этой игры, но не установлен (слой Vulkan не найден): игра запустится без него."
+game_tools.gamemode_on_missing: "GameMode включён для этой игры, но не установлен (отсутствует gamemoded или его служба D-Bus): игра запустится без него."
 common.pick_profile: 'Выберите профиль выше.'
 common.date.months: 'янв фев мар апр мая июн июл авг сен окт ноя дек'
 common.date.format: '%{day} %{month} %{year}'
