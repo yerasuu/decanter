@@ -142,7 +142,11 @@ fn parse_list(text: &str) -> Result<Profile> {
             if mods.len() >= MAX_MODS {
                 return Err(bad("too many mods"));
             }
-            mods.push(Draft::default());
+            mods.push(Draft {
+                // A mod is in the list because the profile has it, so only an explicit `false` turns it off.
+                enabled: true,
+                ..Draft::default()
+            });
             in_version = false;
         }
         let Some(draft) = mods.last_mut() else {
@@ -213,4 +217,30 @@ fn split(content: &str) -> Option<(&str, &str)> {
 fn scalar(value: &str) -> Option<String> {
     let value = value.trim_matches(['"', '\'']);
     (!value.is_empty()).then(|| value.to_owned())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_an_explicit_false_imports_a_mod_off() -> Result<()> {
+        let list = "profileName: Test
+mods:
+  - name: Team-Unstated
+    version:
+      major: 1
+      minor: 0
+      patch: 0
+  - name: Team-On
+    version: 1.0.0
+    enabled: true
+  - name: Team-Off
+    version: 1.0.0
+    enabled: false
+";
+        let enabled: Vec<bool> = parse_list(list)?.mods.iter().map(|listed| listed.enabled).collect();
+        assert_eq!(enabled, [true, true, false]);
+        Ok(())
+    }
 }

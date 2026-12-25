@@ -471,7 +471,7 @@ site's order, saved as any pack; nothing is downloaded until the pack is applied
   are ignored. The endpoint is documented nowhere; the shape is what the MIT-licensed
   [r2modman source](https://github.com/ebkr/r2modmanPlus) reads (`ProfileImportExport.ts`, `ProfileUtils.ts`), and
   a shape that differs is refused. The profile already lists its dependencies, so none are added; a disabled mod
-  stays disabled.
+  stays disabled, and one that does not say `enabled` is on.
 - A Nexus Mods collection (`nexusmods.com/games/<domain>/collections/<slug>[/revisions/<n>]` or the bare slug):
   `decanter_nexus::collection` posts a fixed v2 `GraphQL` `collectionRevision` document (slug, domain and revision as
   variables) with the personal key, so it needs the experimental switch. Each of `modFiles` becomes a `nexus` entry
