@@ -85,12 +85,19 @@ slots of a kept line pass the vocabulary's own shape rules and a stricter public
 one-word user, host or device name from a technical word: a call name must not be a lone plain word (`deck`,
 `Yerasuu`, `DELL`) unless it is a listed technical one (`Open`, `main`), nor a snake-case name of plain words with
 an unlisted head (`john_smith`), nor carry id-like digits (a run of four, or more than two groups) or start a
-`::` part with a digit (an IPv6 address); an image must be a listed system image, a `lib…` one or a lowercase name
-with a version in it (`vulkan-1.dll`), never a plain executable name taken from a path; a constant needs an `_`
+`::` part with a digit (an IPv6 address); an image must be on the closed list of names (`is_known_image`) a report's
+own images are held to, never a name taken from a path for its shape alone; a constant needs an `_`
 (`VK_ERROR_DEVICE_LOST`, not `DELL` or `S2522HG`); a valid-usage id must read `VUID-<vk…>-<words>-<5 digits>` with
 listed or camel-case words. The stored form (`CleanLog`, closed JSON, unknown fields refused) is re-validated by
 `decanter_report::validate_clean_log` every time a page reads it: shape, product, counts, increasing line numbers,
-every template and slot against the vocabulary and the public rule. A report's own `failure.message` is held to the
+every template and slot against the vocabulary and the public rule.
+
+**Stored logs and the rule they were kept by.** The `version` the server writes in the stored form says which image
+rule applies (`ImageRule::of_version`): 2 (`CLEAN_VERSION`, every new log) is the closed list; 1, the logs stored
+before it, is the older shape rule, which also took any `lib…` name and any lowercase name with a digit. A log is
+never rewritten, so a page published under 1 keeps showing what it showed; any other version is refused. A server
+from before version 2 refuses the new logs, so going back to one makes their pages answer 500 until it is updated
+again. A report's own `failure.message` is held to the
 image and constant parts of that rule (`is_reportable_slot`), not to the call and valid-usage id ones, and its
 images, like those of `fault.frames`, also to a closed list of names (`is_known_image`); a frame may name any image a
 message may (`is_reportable_image`), Windows' own modules and the GPU drivers included (`ntdll.dll`, `vulkan-1.dll`).

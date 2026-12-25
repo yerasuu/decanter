@@ -15,8 +15,9 @@ use crate::text::{cap_line, is_known_image};
 use crate::validate::{Rejection, Rule};
 use crate::vocab::{self, Family, MAX_LINE, Matcher};
 
-/// Bumped when the stored form changes meaning.
-pub const CLEAN_VERSION: u32 = 1;
+/// Written in every new log. Bumped when the stored form changes meaning or a rule gets stricter, so that a
+/// log already stored is read back under the rule it was kept by ([`ImageRule::of_version`]).
+pub const CLEAN_VERSION: u32 = 2;
 /// Lines a clean log keeps at most; past it the rest of the log is not examined.
 pub const MAX_CLEAN_LINES: usize = 2000;
 /// Bytes of a raw log read at most, the server's own cap on an attachment.
@@ -167,6 +168,26 @@ pub struct CleanLine {
     pub message: Message,
 }
 
+/// What an image of a clean log is held to.
+#[derive(Clone, Copy)]
+enum ImageRule {
+    /// The shape alone, which any `lib…` name passes: only for logs stored before the closed list, since
+    /// refusing one of their lines would turn a published page into an error.
+    Shape,
+    /// The closed list a report's own images are held to.
+    Listed,
+}
+
+impl ImageRule {
+    const fn of_version(version: u32) -> Option<Self> {
+        match version {
+            1 => Some(Self::Shape),
+            CLEAN_VERSION => Some(Self::Listed),
+            _ => None,
+        }
+    }
+}
+
 const fn family(product: Product) -> Family {
     match product {
         Product::Decanter => Family::Decanter,
@@ -263,10 +284,13 @@ fn is_public_vuid(name: &str) -> bool {
 /// a one-word user, host or device name from a technical word, and the server has no identity list
 /// to tell them apart, so a slot that could be one is refused. `VK_ERROR_DEVICE_LOST` passes,
 /// `DELL` does not; `sceKernelOpen` passes, `yerasuu` does not.
-fn is_public_slot(slot: &Slot) -> bool {
+fn is_public_slot(slot: &Slot, images: ImageRule) -> bool {
     match slot {
         Slot::Call(name) => is_public_call(name),
-        Slot::Image(name) => is_public_image(name),
+        Slot::Image(name) => match images {
+            ImageRule::Shape => is_public_image(name),
+            ImageRule::Listed => is_reportable_image(name),
+        },
         Slot::Const(name) => name.contains('_') && name.split('_').all(|part| !part.is_empty() && !has_id_digits(part)),
         Slot::Vuid(name) => is_public_vuid(name),
         Slot::Number(_) | Slot::Offset(_) | Slot::Code(_) | Slot::Version(_) | Slot::Class(_) | Slot::Choice(_) => true,
@@ -286,8 +310,7 @@ pub fn is_reportable_image(name: &str) -> bool {
 /// would drop mangled symbols and one-word functions, which tell one failure from another.
 pub fn is_reportable_slot(slot: &Slot) -> bool {
     match slot {
-        Slot::Image(name) => is_reportable_image(name),
-        Slot::Const(_) => is_public_slot(slot),
+        Slot::Image(_) | Slot::Const(_) => is_public_slot(slot, ImageRule::Listed),
         Slot::Call(_)
         | Slot::Vuid(_)
         | Slot::Number(_)
@@ -299,12 +322,9 @@ pub fn is_reportable_slot(slot: &Slot) -> bool {
     }
 }
 
-fn is_public(message: &Message) -> bool {
-    message.slots.iter().all(is_public_slot)
-        && message
-            .cause
-            .as_ref()
-            .is_none_or(|cause| cause.slots.iter().all(is_public_slot))
+fn is_public(message: &Message, images: ImageRule) -> bool {
+    let fits = |slots: &[Slot]| slots.iter().all(|slot| is_public_slot(slot, images));
+    fits(&message.slots) && message.cause.as_ref().is_none_or(|cause| fits(&cause.slots))
 }
 
 fn is_psport_error(line: &str) -> bool {
@@ -365,7 +385,7 @@ pub fn clean_log(text: &str, product: Product, max_lines: usize) -> CleanLog {
         log.total = number;
         let (error, message) = read_line(line, family, &matcher);
         log.errors += u32::from(error);
-        if let Some(message) = message.filter(is_public) {
+        if let Some(message) = message.filter(|message| is_public(message, ImageRule::Listed)) {
             log.lines.push(CleanLine { line: number, message });
         }
     }
@@ -378,16 +398,18 @@ pub fn clean_log(text: &str, product: Product, max_lines: usize) -> CleanLog {
 /// # Errors
 ///
 /// Every rejection found: the shape is checked first and stops at its first miss; then the counts,
-/// the line numbers, each message against the vocabulary and each slot against the public rule.
+/// the line numbers, each message against the vocabulary and each slot against the public rule of
+/// the log's own version.
 pub fn validate_clean_log(bytes: &[u8], product: Product) -> Result<CleanLog, Vec<Rejection>> {
     if bytes.len() > MAX_CLEAN_BYTES {
         return Err(vec![Rejection::new("", Rule::TooLarge)]);
     }
     let log: CleanLog = serde_json::from_slice(bytes).map_err(|_| vec![Rejection::new("", Rule::Syntax)])?;
     let mut out = Vec::new();
-    if log.version != CLEAN_VERSION {
+    let images = ImageRule::of_version(log.version).unwrap_or_else(|| {
         out.push(Rejection::new("version", Rule::Schema));
-    }
+        ImageRule::Listed
+    });
     if log.product != product {
         out.push(Rejection::new("product", Rule::Product));
     }
@@ -410,7 +432,7 @@ pub fn validate_clean_log(bytes: &[u8], product: Product) -> Result<CleanLog, Ve
         previous = line.line;
         let path = format!("lines[{index}].message");
         vocab::check_at(&path, &line.message, family, &mut out);
-        if !is_public(&line.message) {
+        if !is_public(&line.message, images) {
             out.push(Rejection::new(path, Rule::BadSlot));
         }
     }
@@ -505,5 +527,63 @@ mod tests {
             named(&line("VK_ERROR_DEVICE_LOST after submit")).map(|(template, _)| template),
             Some("psport.gpu.const".to_owned())
         );
+    }
+
+    fn stored_log(version: u32, image: &str) -> String {
+        format!(
+            r#"{{"version":{version},"product":"psport","total":1,"errors":1,"omitted":0,"capped":false,"lines":[{{"line":1,"message":{{"template":"psport.fault.host_image","slots":[{{"type":"number","value":11}},{{"type":"image","value":"{image}"}},{{"type":"offset","value":16}}]}}}}]}}"#
+        )
+    }
+
+    fn is_shown(stored: &str) -> bool {
+        validate_clean_log(stored.as_bytes(), Product::Psport).is_ok()
+    }
+
+    const UNLISTED: &[&str] = &["libjohn.so", "libJohnsTrainer-2.dll", "john2.dll", "libSceJohn.dll"];
+    const LISTED: &[&str] = &[
+        "libpsport-gpu.dll",
+        "libvulkan_radeon.so",
+        "vulkan-1.dll",
+        "ntdll.dll",
+        "eboot.bin",
+        "libSceFios2.prx",
+    ];
+
+    #[test]
+    fn a_new_clean_log_keeps_only_listed_images() -> Result<(), serde_json::Error> {
+        for (images, kept) in [(UNLISTED, 0), (LISTED, 1)] {
+            for image in images {
+                let line = format!("Host fault (signal 11) in /home/x/{image}+0x10, address 0x0\n");
+                let log = clean_log(&line, Product::Psport, MAX_CLEAN_LINES);
+                assert_eq!(log.lines.len(), kept, "{image}");
+                assert!(is_shown(&serde_json::to_string(&log)?), "{image}");
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_log_stored_under_the_old_rule_is_still_shown() {
+        for image in UNLISTED.iter().chain(LISTED) {
+            assert!(is_shown(&stored_log(1, image)), "{image}");
+        }
+        assert!(!is_shown(&stored_log(1, "JohnsTrainer.dll")));
+    }
+
+    #[test]
+    fn a_log_stored_under_the_new_rule_is_held_to_it() {
+        for image in UNLISTED {
+            assert!(!is_shown(&stored_log(CLEAN_VERSION, image)), "{image}");
+        }
+        for image in LISTED {
+            assert!(is_shown(&stored_log(CLEAN_VERSION, image)), "{image}");
+        }
+    }
+
+    #[test]
+    fn a_log_of_an_unknown_version_is_refused() {
+        for version in [0, CLEAN_VERSION + 1, u32::MAX] {
+            assert!(!is_shown(&stored_log(version, "ntdll.dll")), "{version}");
+        }
     }
 }

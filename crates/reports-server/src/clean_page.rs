@@ -138,7 +138,7 @@ mod tests {
 
     use crate::app::{AppState, router};
     use crate::config::Config;
-    use crate::store::{Product, test_stores};
+    use crate::store::{Attach, Product, test_stores};
 
     type Test = Result<(), Box<dyn Error>>;
 
@@ -385,6 +385,39 @@ ERROR: cannot read /home/deck/data/Decanter/steamapps/psport/profiles/3cb00b65-3
         assert!(page.contains("2000 líneas examinadas: 2000 mostradas"));
         assert!(page.contains("tope de lectura"));
         assert_eq!(page.matches("<tr><td>").count(), 2000);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn a_log_stored_before_images_were_listed_keeps_its_page() -> Test {
+        const STORED: &str = r#"{"version":1,"product":"psport","total":3,"errors":1,"omitted":2,"capped":false,"lines":[{"line":2,"message":{"template":"psport.fault.host_image","slots":[{"type":"number","value":11},{"type":"image","value":"libunlisted.so"},{"type":"offset","value":16}]}}]}"#;
+        let h = Harness::new()?;
+        let id = h.post(PSPORT).await?["id"].as_str().ok_or("id")?.to_owned();
+        let store = h.state.stores.of_id(&id).ok_or("partition")?;
+        assert!(matches!(
+            store.attach(&id, b"raw", STORED.as_bytes(), 10).await?,
+            Attach::Stored { .. }
+        ));
+        let (status, page) = h.page(&format!("/r/{id}/log")).await?;
+        assert_eq!(status, StatusCode::OK);
+        assert!(page.contains("libunlisted.so+0x10"), "{page}");
+        let (status, summary) = h.page(&format!("/r/{id}")).await?;
+        assert_eq!(status, StatusCode::OK);
+        assert!(summary.contains(&format!("href=\"/r/{id}/log\"")));
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn a_new_log_publishes_only_listed_images() -> Test {
+        let h = Harness::new()?;
+        let log = "Host fault (signal 11) in /opt/libunlisted.so+0x10, address 0x0\n\
+                   Host fault (signal 11) in /usr/lib/libvulkan_radeon.so+0x20, address 0x0\n";
+        let id = h.report_with_log(PSPORT, log.as_bytes()).await?;
+        let (status, page) = h.page(&format!("/r/{id}/log")).await?;
+        assert_eq!(status, StatusCode::OK);
+        assert!(page.contains("libvulkan_radeon.so+0x20"), "{page}");
+        assert!(!page.contains("libunlisted"), "{page}");
+        assert!(page.contains("1 mostradas y 1 omitidas"), "{page}");
         Ok(())
     }
 }
