@@ -38,7 +38,7 @@ fails silently. Read from `develop` at 854da61. Columns:
 | Output resolution | Constant `1920x1080` | Display size (GPUI display bounds, already read for the aspect ratio) | Nearest listed resolution not above the display's; never above 1080p on an integrated GPU unless chosen | Medium (4K output on a weak GPU) | done on Linux; written to the title ini on its first launch |
 | Aspect ratio | `auto`: the display's (`nearest_aspect_ratio`, GUI); none headless | Display size | - | - | optimal |
 | Present mode | `Mailbox` | Vulkan surface present modes | psport falls back when Mailbox is missing (psport's side); nothing for decanter | - | optimal |
-| Upscaler | `fsr3`; DLSS listed with a note | Vulkan capabilities reported by psport (`features`) | Offer DLSS only when the build reports it usable, by capability, never vendor id (decision #361) | Low | propose (psport feature list) |
+| Upscaler | `fsr3`; DLSS listed with a note | Vulkan capabilities reported by psport (`features`) | Offer DLSS only when the build reports it usable, by capability, never vendor id (decision #361) | Low | done: hidden when the port reports it unavailable |
 | FPS mode / limit | `uncap` / no limit | Display refresh rate | Keep: the port paces itself; a refresh-based limit belongs to psport's resource management (#1250) | - | optimal |
 | VRAM / memory budgets | psport's own (decision #1250) | Driver-reported budgets | psport, not decanter | - | optimal |
 | Port settings file unreadable | Read as defaults with no log line; a save then overwrote the file with defaults plus one change (`LauncherSettings::load`, `values::save`) | - | Log it; a save fails and shows the error instead of overwriting | Low | done (commit 2) |
