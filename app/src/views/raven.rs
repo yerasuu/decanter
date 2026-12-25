@@ -646,7 +646,7 @@ impl RavenView {
                     &self.raven,
                     index,
                     program,
-                    background.running.contains(&program.game_id),
+                    background.is_running(&program.game_id),
                     is_built,
                     &needs,
                     job,

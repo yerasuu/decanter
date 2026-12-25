@@ -422,8 +422,12 @@ impl Raven {
     }
 
     fn remove(&mut self, commits: Vec<Commit>, cx: &mut Context<Self>) {
-        let running = &AppState::get(cx).background.read(cx).running;
-        if self.programs.iter().any(|program| running.contains(&program.game_id)) {
+        let background = AppState::get(cx).background.read(cx);
+        if self
+            .programs
+            .iter()
+            .any(|program| background.is_running(&program.game_id))
+        {
             self.error = Some(Text::new("raven.errors.remove_running"));
             cx.notify();
             return;
@@ -504,7 +508,7 @@ impl Raven {
         let (Some(profile_id), id) = (self.profile_id.clone(), id.to_owned()) else {
             return;
         };
-        if AppState::get(cx).background.read(cx).running.contains(&id) {
+        if AppState::get(cx).background.read(cx).is_running(&id) {
             self.notice = Some((vec![Text::new("raven.errors.remove_running")], true));
             cx.notify();
             return;

@@ -322,7 +322,7 @@ impl Render for DetailView {
         let background = state.background.read(cx);
         let install_changed = self.sync(&game, profile_id.as_deref(), background);
         let background = state.background.read(cx);
-        let running = background.running.contains(&game.id);
+        let running = background.is_running(&game.id);
         let starting = background.starting.contains(&game.id);
         let download = background
             .installing

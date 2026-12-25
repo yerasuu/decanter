@@ -16,7 +16,7 @@ pub fn render(cx: &App) -> Option<Stateful<Div>> {
         return None;
     }
     let (text, action) = if let Some(ready) = &updates.ready {
-        let is_running = !AppState::get(cx).background.read(cx).running.is_empty();
+        let is_running = AppState::get(cx).background.read(cx).is_any_running();
         let restart = ready.restart.clone();
         (
             t!("chrome.update_notice.ready", tag = ready.tag),

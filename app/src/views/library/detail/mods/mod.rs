@@ -141,11 +141,11 @@ pub(super) struct ModsTab {
 impl ModsTab {
     pub(super) fn new(game: &Game, cx: &mut Context<Self>) -> Self {
         let background = AppState::get(cx).background.clone();
-        let listed_running = background.read(cx).running.contains(&game.id);
+        let listed_running = background.read(cx).is_running(&game.id);
         // Play sits right above the tab, so the lock has to follow a launch and an exit, after
         // which the play tree may also hold new files the game wrote.
         cx.observe(&background, |this: &mut Self, background, cx| {
-            let listed = background.read(cx).running.contains(&this.target.product_id);
+            let listed = background.read(cx).is_running(&this.target.product_id);
             if listed != this.listed_running {
                 this.listed_running = listed;
                 this.reload(cx);

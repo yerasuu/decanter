@@ -443,7 +443,7 @@ impl SidebarView {
         let is_marked = self.marked.contains(&game.id);
         // Read here rather than baked into the cached rows, so a game starting or stopping
         // shows without rebuilding them.
-        let running = AppState::get(cx).background.read(cx).running.contains(&game.id);
+        let running = AppState::get(cx).background.read(cx).is_running(&game.id);
         let click_id = game.id.clone();
         let menu_id = game.id.clone();
         let menu_title = game.title.clone();

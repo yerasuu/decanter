@@ -784,7 +784,7 @@ fn raven_shown(cx: &App) -> bool {
 /// records when it ends: switching library first sends them to another one.
 pub(crate) fn busy(cx: &App) -> bool {
     let background = AppState::get(cx).background.read(cx);
-    !background.running.is_empty() || background.installing.values().any(|download| download.status.is_live())
+    background.is_any_running() || background.installing.values().any(|download| download.status.is_live())
 }
 
 /// Makes `profile_id`, which lives in the library at `root`, active along

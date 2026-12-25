@@ -337,7 +337,7 @@ impl ExternalView {
         if listed.is_empty() && self.steam.is_empty() && unmanaged.games.is_empty() {
             return theme::empty(t!("external.games.empty")).into_any_element();
         }
-        let running = AppState::get(cx).background.read(cx).running.clone();
+        let background = AppState::get(cx).background.read(cx);
         let native = !Caps::get(cx).support(Feature::Proton).is_offered();
         let name_of = |id: &str| {
             self.games
@@ -348,7 +348,7 @@ impl ExternalView {
         let (edit, remove) = (t!("external.games.edit"), t!("external.games.remove.button"));
         let mut rows: Vec<AnyElement> = Vec::with_capacity(listed.len());
         for (index, game) in listed.into_iter().enumerate() {
-            let is_running = running.contains(&game.game_id);
+            let is_running = background.is_running(&game.game_id);
             let hosted = self
                 .games
                 .iter()

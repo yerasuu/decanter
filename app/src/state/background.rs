@@ -164,16 +164,15 @@ impl InstallStatus {
 
 #[derive(Default)]
 pub struct Background {
-    /// Game ids currently running — Library's Play/Stop reads it, and the
-    /// external games window locks a running game's Eliminar with it. By game id, not prefix: a prefix belongs to exactly one
-    /// (profile, game).
+    /// Game ids this process is running; [`Background::is_running`] is what tells whether a game
+    /// is being played. By game id, not prefix: a prefix belongs to exactly one (profile, game).
     pub running: HashSet<String>,
     /// Of `running`, the Steam entries Steam was asked to start whose game
     /// has not shown up yet.
     pub starting: HashSet<String>,
-    /// Those of [`Background::running`] another decanter process plays (a Steam shortcut's), which
-    /// [`crate::running::watch`] keeps.
-    pub elsewhere: HashSet<String>,
+    /// The games another decanter process plays (a Steam shortcut's), which
+    /// [`crate::running::watch`] keeps, with whose each is: only that account's session can be stopped.
+    pub elsewhere: HashSet<DownloadKey>,
     /// The latest run of each game, finished ones included, for its log.
     pub runs: HashMap<String, Entity<Job>>,
     /// Every GOG download in flight (installs, DLC, updates, branch and
@@ -205,6 +204,28 @@ pub struct Background {
 }
 
 impl Background {
+    /// Whether any decanter process plays `game_id`, whichever account's copy it is: two may share
+    /// the installed files.
+    pub fn is_running(&self, game_id: &str) -> bool {
+        self.running.contains(game_id) || self.elsewhere.iter().any(|key| key.product_id == game_id)
+    }
+
+    pub fn is_any_running(&self) -> bool {
+        !self.running.is_empty() || !self.elsewhere.is_empty()
+    }
+
+    /// Whose session a stop of `account_id`'s `game_id` ends: another account's when only that one
+    /// is played, elsewhere, since both copies then show it running.
+    pub fn player(&self, account_id: &str, game_id: &str) -> Option<&str> {
+        if self.running.contains(game_id) || self.elsewhere.iter().any(|key| key.is(account_id, game_id)) {
+            return None;
+        }
+        self.elsewhere
+            .iter()
+            .find(|key| key.product_id == game_id)
+            .map(|key| key.account_id.as_str())
+    }
+
     pub fn status(&self, account_id: &str, product_id: &str) -> Option<&InstallStatus> {
         self.installing
             .iter()
@@ -226,17 +247,11 @@ impl Background {
 
     /// The games other decanter processes play now. One that ended there wrote its playtime, so the
     /// detail pane's stat reads it again.
-    pub fn set_elsewhere(&mut self, elsewhere: HashSet<String>, cx: &mut Context<Self>) {
+    pub fn set_elsewhere(&mut self, elsewhere: HashSet<DownloadKey>, cx: &mut Context<Self>) {
         if self.elsewhere == elsewhere {
             return;
         }
-        let mut has_ended = false;
-        for game_id in self.elsewhere.difference(&elsewhere) {
-            self.running.remove(game_id);
-            has_ended = true;
-        }
-        self.running.extend(elsewhere.iter().cloned());
-        if has_ended {
+        if !self.elsewhere.is_subset(&elsewhere) {
             self.playtime_generation = self.playtime_generation.wrapping_add(1);
         }
         self.elsewhere = elsewhere;
@@ -248,5 +263,35 @@ impl Background {
     pub fn bump_organisation(&mut self, cx: &mut Context<Self>) {
         self.organisation = self.organisation.wrapping_add(1);
         cx.notify();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn elsewhere(account_id: &str) -> Background {
+        Background {
+            elsewhere: HashSet::from([DownloadKey::new(account_id, "game")]),
+            ..Background::default()
+        }
+    }
+
+    #[test]
+    fn a_game_played_elsewhere_is_stopped_as_the_account_that_plays_it() {
+        let background = elsewhere("theirs");
+        assert!(background.is_running("game"));
+        assert_eq!(background.player("mine", "game"), Some("theirs"));
+        assert_eq!(background.player("theirs", "game"), None);
+        assert_eq!(background.player("mine", "other"), None);
+    }
+
+    #[test]
+    fn a_game_this_process_plays_is_stopped_before_another_accounts() {
+        let mut background = elsewhere("theirs");
+        background.running.insert("game".to_owned());
+        assert_eq!(background.player("mine", "game"), None);
+        background.running.remove("game");
+        assert!(background.is_running("game"));
     }
 }

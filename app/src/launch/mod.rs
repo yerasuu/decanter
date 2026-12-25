@@ -686,9 +686,15 @@ pub async fn stop(account_id: String, game_id: String, background: Entity<Backgr
             job.update(cx, |job, _| job.stop_requested = true);
         }
     });
+    let player = background.read_with(cx, |background, _| {
+        background.player(&account_id, &game_id).map(str::to_owned)
+    });
+    let account_id = player.unwrap_or(account_id);
     // A native session is this process's alone, so another decanter process's game is stopped by
     // that process; a prefix's stop reaches whatever runs in it, whoever started it.
-    let is_elsewhere = background.read_with(cx, |background, _| background.elsewhere.contains(&game_id));
+    let is_elsewhere = background.read_with(cx, |background, _| {
+        background.elsewhere.iter().any(|key| key.is(&account_id, &game_id))
+    });
     if is_elsewhere && Kind::host() == Kind::Native {
         return crate::running::stop(&crate::running::Game::pc(&account_id, &game_id));
     }

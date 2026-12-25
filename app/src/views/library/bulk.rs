@@ -106,7 +106,7 @@ fn blocker<'id>(
     dlc_ids: impl IntoIterator<Item = &'id str>,
 ) -> Option<&'static str> {
     // Until its saves are synced, past the game's own exit.
-    if background.running.contains(product_id) {
+    if background.is_running(product_id) {
         return Some("common.game_busy");
     }
     if is_moving {

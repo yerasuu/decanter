@@ -130,8 +130,8 @@ pub fn render(
     let added = notice.added();
     // Undoing deletes the prefix, which a running game is still using.
     let running = !added.is_empty() && {
-        let running = &AppState::get(cx).background.read(cx).running;
-        added.iter().any(|id| running.contains(id))
+        let background = AppState::get(cx).background.read(cx);
+        added.iter().any(|id| background.is_running(id))
     };
     let actions = div()
         .flex()

@@ -23,7 +23,7 @@ use gpui::{AsyncApp, WeakEntity};
 use serde::{Deserialize, Serialize};
 
 use crate::i18n::Text;
-use crate::state::Background;
+use crate::state::{Background, DownloadKey};
 
 /// How often the window looks for games another decanter process started or ended.
 const TICK: Duration = Duration::from_secs(2);
@@ -89,11 +89,15 @@ pub struct Claim {
 
 impl Drop for Claim {
     fn drop(&mut self) {
-        if let Err(err) = std::fs::remove_file(&self.holder)
-            && err.kind() != std::io::ErrorKind::NotFound
-        {
-            tracing::warn!(path = %self.holder.display(), %err, "could not remove the running game's record");
-        }
+        remove_record(&self.holder);
+    }
+}
+
+fn remove_record(path: &Path) {
+    if let Err(err) = std::fs::remove_file(path)
+        && err.kind() != std::io::ErrorKind::NotFound
+    {
+        tracing::warn!(path = %path.display(), %err, "could not remove the running game's record");
     }
 }
 
@@ -164,6 +168,8 @@ pub fn claim(game: Game) -> Result<Option<Claim>, Busy> {
             return Ok(None);
         }
     }
+    // A session that crashed left its own, whose pid would pass for this one's if the write below fails.
+    remove_record(&holder_path);
     let holder = Holder {
         pid: std::process::id(),
         started: SystemTime::now()
@@ -175,7 +181,7 @@ pub fn claim(game: Game) -> Result<Option<Claim>, Busy> {
         .map_err(std::io::Error::other)
         .and_then(|bytes| std::fs::write(&holder_path, bytes));
     if let Err(err) = written {
-        tracing::warn!(path = %holder_path.display(), %err, "could not record who runs the game, other decanter processes see it running but can't stop it");
+        tracing::warn!(path = %holder_path.display(), %err, "could not record who runs the game, other decanter processes can't show it running or stop it");
     }
     tracing::debug!(key, pid = holder.pid, "game session claimed");
     Ok(Some(Claim {
@@ -243,8 +249,8 @@ fn others() -> Vec<Game> {
 
 /// Asks the decanter process playing `game` to stop it, as Steam's Stop asks it: that process
 /// stops the game and keeps its books (playtime, cloud saves, the run's log and failures). The
-/// holder is read again here, so a process that ended since the window last looked is never
-/// signalled under a reused pid.
+/// holder is read again here and must have the session's lock open, so a process that ended since
+/// the window last looked, or one a crash left recorded, is never signalled under a reused pid.
 pub fn stop(game: &Game) {
     let Some(dir) = dir() else {
         return;
@@ -258,11 +264,11 @@ pub fn stop(game: &Game) {
     if holder.pid == std::process::id() {
         return;
     }
-    signal_stop(&key, holder.pid);
+    signal_stop(&key, holder.pid, &lock_path);
 }
 
 #[cfg(target_os = "linux")]
-fn signal_stop(key: &str, pid: u32) {
+fn signal_stop(key: &str, pid: u32, lock_path: &Path) {
     use nix::sys::signal::{Signal, kill};
     use nix::unistd::Pid;
     // 0 and 1 would signal a process group or init (POSIX `kill`), never a decanter process.
@@ -270,14 +276,36 @@ fn signal_stop(key: &str, pid: u32) {
         tracing::warn!(key, pid, "unusable pid in the running game's record, not signalled");
         return;
     };
+    if !has_open(pid, lock_path) {
+        tracing::warn!(
+            key,
+            pid,
+            "the running game's record names a process that doesn't hold its session, not signalled"
+        );
+        return;
+    }
     match kill(Pid::from_raw(raw), Signal::SIGTERM) {
         Ok(()) => tracing::info!(key, pid, "asked the decanter process playing the game to stop it"),
         Err(err) => tracing::warn!(key, pid, %err, "could not ask the decanter process playing the game to stop it"),
     }
 }
 
+/// Whether `pid` has the file at `path` open, from its `/proc/<pid>/fd`
+/// ([proc_pid_fd(5)](https://man7.org/linux/man-pages/man5/proc_pid_fd.5.html)).
+#[cfg(target_os = "linux")]
+fn has_open(pid: u32, path: &Path) -> bool {
+    use std::os::unix::fs::MetadataExt as _;
+    let Ok(wanted) = std::fs::metadata(path) else {
+        return false;
+    };
+    std::fs::read_dir(format!("/proc/{pid}/fd")).is_ok_and(|open| {
+        open.filter_map(|entry| std::fs::metadata(entry.ok()?.path()).ok())
+            .any(|file| (file.dev(), file.ino()) == (wanted.dev(), wanted.ino()))
+    })
+}
+
 #[cfg(not(target_os = "linux"))]
-fn signal_stop(key: &str, pid: u32) {
+fn signal_stop(key: &str, pid: u32, _lock_path: &Path) {
     tracing::warn!(
         key,
         pid,
@@ -295,8 +323,8 @@ pub async fn watch(background: WeakEntity<Background>, cx: &mut AsyncApp) {
         let mut ps = HashSet::new();
         for game in games {
             match game {
-                Game::Pc { game_id, .. } => {
-                    pc.insert(game_id);
+                Game::Pc { account_id, game_id } => {
+                    pc.insert(DownloadKey::new(&account_id, &game_id));
                 }
                 Game::Ps { dir, .. } => {
                     ps.insert(dir);
@@ -323,5 +351,58 @@ mod tests {
         let texts = [Some(own), Some(own.wrapping_add(1)), None].map(|pid| Busy { pid }.localized());
         let expected = ["common.game_busy", "common.busy_elsewhere", "common.busy_elsewhere"].map(Text::new);
         assert_eq!(texts, expected);
+    }
+    #[test]
+    fn a_claim_replaces_the_record_a_crash_left() -> Result<(), Box<dyn std::error::Error>> {
+        if crate::own_library::enter("running::tests::a_claim_replaces_the_record_a_crash_left")?.is_none() {
+            return Ok(());
+        }
+        let game = Game::pc("1", "2");
+        let (_, record) = paths(&dir().ok_or("no library")?, &game.key());
+        std::fs::create_dir_all(record.parent().ok_or("no folder")?)?;
+        let left = Holder {
+            pid: std::process::id().wrapping_add(1),
+            started: 0,
+            game: game.clone(),
+        };
+        std::fs::write(&record, serde_json::to_vec(&left)?)?;
+        // One that can't be written over, which leaves the crashed process's pid in it.
+        let mut permissions = std::fs::metadata(&record)?.permissions();
+        permissions.set_readonly(true);
+        std::fs::set_permissions(&record, permissions)?;
+
+        let _session = claim(game)?;
+
+        assert_eq!(read_holder(&record).map(|holder| holder.pid), Some(std::process::id()));
+        Ok(())
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_process_that_does_not_hold_the_session_is_not_signalled() -> Result<(), Box<dyn std::error::Error>> {
+        let name = "running::tests::a_process_that_does_not_hold_the_session_is_not_signalled";
+        if crate::own_library::enter(name)?.is_none() {
+            return Ok(());
+        }
+        let game = Game::pc("1", "2");
+        let _session = claim(game.clone())?;
+        let (lock, record) = paths(&dir().ok_or("no library")?, &game.key());
+        assert!(has_open(std::process::id(), &lock));
+        let mut bystander = std::process::Command::new("sleep").arg("60").spawn()?;
+        let stale = Holder {
+            pid: bystander.id(),
+            started: 0,
+            game: game.clone(),
+        };
+        std::fs::write(&record, serde_json::to_vec(&stale)?)?;
+
+        stop(&game);
+
+        std::thread::sleep(Duration::from_millis(200));
+        let ended = bystander.try_wait()?;
+        bystander.kill()?;
+        bystander.wait()?;
+        assert!(ended.is_none(), "{ended:?}");
+        Ok(())
     }
 }

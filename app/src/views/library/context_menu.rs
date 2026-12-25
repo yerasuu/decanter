@@ -539,7 +539,7 @@ fn game_action_item(
     let is_downloading = background
         .status(&entry.game.account_id, &entry.game.id)
         .is_some_and(InstallStatus::is_live);
-    let running = background.running.contains(&entry.game.id);
+    let running = background.is_running(&entry.game.id);
     let is_installed = entry.game.install_state.as_ref().is_some_and(|state| state.installed);
     let close = Rc::clone(close);
     let product_id = entry.game.id.clone();
