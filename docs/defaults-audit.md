@@ -27,7 +27,7 @@ fails silently. Read from `develop` at 854da61. Columns:
 | Debug mode / log dir | Off; dir defaults inside the library | - | Keep | - | optimal |
 | Shader cache location | `<folder>/decanter/cache` per library folder unless chosen (`app/src/cache.rs`, `default_cache_root`) | Free space of the folder's disk (`disk_usage`) | Keep next to the games (same disk, follows moves) | - | optimal |
 | Tokio workers | Fixed 2 (`main.rs`) | `available_parallelism()` | Keep: the runtime only waits on network and disk (comment in `main.rs`) | - | optimal |
-| Windows port build jobs | `available_parallelism()` capped by `MAX_JOBS` (`winbuild/mod.rs`) | Cores, RAM | Also cap by RAM (compilers' memory) instead of a fixed cap | Medium | propose |
+| Windows port build jobs | Cores, and 1.5 GiB of available RAM per job, `MAX_JOBS` at most (`winbuild::compile_jobs`) | Cores, RAM | - | - | done |
 
 ## PS section (`crates/ps/src/bbport/groups.rs`, `app/src/ps_play/launch.rs`)
 

@@ -28,4 +28,5 @@ tracing.workspace = true
 nix = { workspace = true, features = ["signal"] }
 
 [target.'cfg(windows)'.dependencies]
+sysinfo.workspace = true
 win32job.workspace = true

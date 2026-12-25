@@ -53,8 +53,10 @@ const COMPILE: run::Bounds = run::Bounds {
 /// `docs/en/WINDOWS_TOOLCHAIN.md`). The build folder beside it is as long, and its objects go
 /// about 150 deeper.
 pub const MAX_CHECKOUT_PATH: usize = 68;
-/// Ninja's jobs at most, so the memory the compilers take stays within what a gaming PC has.
+/// Ninja's jobs at most, so they stay within [`COMPILE`]'s processes.
 const MAX_JOBS: usize = 16;
+/// Memory one compile job is given room for, clang on psport's larger translation units.
+const JOB_MEMORY: u64 = 3 << 29;
 const MAX_RECORD_BYTES: u64 = 64 << 10;
 const MAX_CONFIRMED_BYTES: u64 = 256 << 10;
 /// Confirmations kept; older ones are asked for again.
@@ -278,6 +280,15 @@ pub fn work_folder(root: &Root, commit: &Commit) -> Result<PathBuf, Error> {
 #[must_use]
 pub fn log_path(root: &Root, commit: &Commit) -> PathBuf {
     work(root).join(format!("{commit}.log"))
+}
+
+/// Ninja's jobs: one per core, no more than `available_memory` holds [`JOB_MEMORY`] each, and at
+/// least one; by cores alone while the memory isn't known.
+fn compile_jobs(cores: usize, available_memory: Option<u64>) -> usize {
+    let by_memory = available_memory.map_or(MAX_JOBS, |bytes| {
+        usize::try_from(bytes / JOB_MEMORY).unwrap_or(MAX_JOBS)
+    });
+    cores.min(by_memory).clamp(1, MAX_JOBS)
 }
 
 /// A step of the build that counts nothing.
@@ -565,7 +576,10 @@ async fn steps(
         return Err(err);
     }
     on_progress(step(Stage::Compiling));
-    let jobs = std::thread::available_parallelism().map_or(4, |count| count.get().min(MAX_JOBS));
+    let cores = std::thread::available_parallelism().map_or(4, std::num::NonZero::get);
+    let available_memory = os::available_memory();
+    let jobs = compile_jobs(cores, available_memory);
+    tracing::info!(cores, ?available_memory, jobs, "compiling psport");
     let compile = [
         "-C".into(),
         out.clone().into_os_string(),
@@ -782,4 +796,20 @@ pub async fn remove(root: &Root, commit: &Commit) -> io::Result<()> {
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn compile_jobs_fit_the_cores_and_the_available_memory() {
+        const GIB: u64 = 1 << 30;
+        assert_eq!(compile_jobs(16, Some(6 * GIB)), 4);
+        assert_eq!(compile_jobs(4, Some(64 * GIB)), 4);
+        assert_eq!(compile_jobs(64, Some(256 * GIB)), MAX_JOBS);
+        assert_eq!(compile_jobs(8, Some(GIB)), 1);
+        assert_eq!(compile_jobs(8, None), 8);
+        assert_eq!(compile_jobs(64, None), MAX_JOBS);
+    }
 }

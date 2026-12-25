@@ -52,6 +52,11 @@ pub fn signal_of(status: ExitStatus) -> Option<(i32, bool)> {
     status.signal().map(|signal| (signal, status.core_dumped()))
 }
 
+/// Only Windows builds a port by itself, so nothing here asks.
+pub const fn available_memory() -> Option<u64> {
+    None
+}
+
 /// libarchive's `bsdtar`, which reads zip archives where GNU `tar` doesn't: psport's Windows package
 /// is only installed on Windows, but its checks run the same here.
 pub fn zip_tar() -> PathBuf {

@@ -161,6 +161,8 @@ zbus-secret-service-keyring-store = "1.0.1"
 # Job Objects for native Windows game sessions, through a safe API since the
 # workspace forbids `unsafe`.
 win32job = "2.1.0"
+# Available memory, for the port build's job count; already locked through GPUI's screen capture.
+sysinfo = { version = "0.31.4", default-features = false, features = ["system"] }
 windows-native-keyring-store = "1.1.0"
 
 # --- macOS only ---

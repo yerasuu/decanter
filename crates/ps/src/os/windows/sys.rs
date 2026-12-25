@@ -66,6 +66,13 @@ pub fn zip_tar() -> PathBuf {
     system32().join("tar.exe")
 }
 
+/// Physical memory free for new processes, in bytes; `None` when Windows doesn't say.
+pub fn available_memory() -> Option<u64> {
+    let mut system = sysinfo::System::new();
+    system.refresh_memory();
+    Some(system.available_memory()).filter(|&bytes| bytes > 0)
+}
+
 /// `%SystemRoot%`, or where Windows installs itself when it is unset.
 fn system_root() -> PathBuf {
     std::env::var_os("SystemRoot").map_or_else(|| PathBuf::from(r"C:\Windows"), PathBuf::from)

@@ -55,6 +55,11 @@ pub fn signal_of(status: ExitStatus) -> Option<(i32, bool)> {
     status.signal().map(|signal| (signal, status.core_dumped()))
 }
 
+/// Only Windows builds a port by itself, so nothing here asks.
+pub const fn available_memory() -> Option<u64> {
+    None
+}
+
 /// The system's `tar` is libarchive's bsdtar, which reads zip archives.
 pub fn zip_tar() -> PathBuf {
     PathBuf::from("/usr/bin/tar")
