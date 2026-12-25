@@ -20,6 +20,7 @@ use crate::nexus::failure_text;
 use crate::theme;
 use crate::views::library::detail::mods::field_row;
 use crate::views::library::detail::mods::replace::Replacement;
+use crate::views::library::detail::mods::staged::Staged;
 use crate::views::library::detail::mods::toggles::{install_choice, install_label};
 use crate::widgets::{ButtonKind, Select, button, progress_bar};
 
@@ -52,16 +53,15 @@ pub(in crate::views::library::detail::mods) enum Install {
 }
 
 impl Install {
-    /// Stops what runs, or drops what was downloaded, off the UI thread since it deletes files.
+    /// Stops what runs, or drops what was downloaded.
     pub(super) fn discard(self) {
         match self {
             Self::Working(work) => {
                 work.cancel();
                 tracing::info!("nexus download cancel asked");
             }
-            Self::Ready(ready) => {
+            Self::Ready(_) => {
                 tracing::info!("nexus download dismissed, nothing added");
-                tokio::task::spawn_blocking(move || drop(ready));
             }
         }
     }
@@ -76,7 +76,7 @@ pub(in crate::views::library::detail::mods) struct Ready {
     replaces: Option<Replacement>,
     keep_previous: bool,
     /// Holds the download until the import is done; dropping it deletes it.
-    staging: Staging,
+    staging: Staged<Staging>,
 }
 
 struct Request {
@@ -300,7 +300,7 @@ async fn prepare(request: Request, work: Arc<Work>) -> decanter_nexus::Result<Re
             is_md5_checked: downloaded.is_md5_checked,
             replaces,
             keep_previous: false,
-            staging,
+            staging: Staged::new(staging),
         })
     })
     .await

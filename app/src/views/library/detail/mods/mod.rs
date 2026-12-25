@@ -17,6 +17,7 @@ mod packs;
 mod replace;
 mod saves;
 mod search;
+mod staged;
 mod steam;
 mod thunderstore;
 mod toggles;

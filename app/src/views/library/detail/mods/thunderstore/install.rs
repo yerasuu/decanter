@@ -20,6 +20,7 @@ use super::{ModsTab, failure_text};
 use crate::i18n::Text;
 use crate::theme;
 use crate::views::library::detail::mods::replace::Replacement;
+use crate::views::library::detail::mods::staged::Staged;
 use crate::views::library::detail::mods::toggles::{install_choice, install_label};
 use crate::widgets::{ButtonKind, button, progress_bar};
 
@@ -54,7 +55,7 @@ pub(in crate::views::library::detail::mods) enum Install {
 }
 
 impl Install {
-    /// Stops what runs, or drops what was downloaded, off the UI thread since it deletes files.
+    /// Stops what runs, or drops what was downloaded.
     pub(super) fn discard(self) {
         match self {
             Self::Working(work) => {
@@ -66,7 +67,6 @@ impl Install {
                     packages = ready.items.len(),
                     "thunderstore install dismissed, nothing added"
                 );
-                tokio::task::spawn_blocking(move || drop(ready));
             }
         }
     }
@@ -78,7 +78,7 @@ pub(in crate::views::library::detail::mods) struct Ready {
     /// The user's opt-in to keep a replaced version, turned off, after its newer one.
     keep_previous: bool,
     /// Holds the downloads until the imports are done; dropping it deletes them.
-    staging: Staging,
+    staging: Staged<Staging>,
 }
 
 struct ReadyItem {
@@ -320,7 +320,7 @@ fn read_all(
         items,
         skipped: plan.skipped,
         keep_previous: false,
-        staging,
+        staging: Staged::new(staging),
     })
 }
 
