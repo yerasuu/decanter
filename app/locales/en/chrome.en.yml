@@ -44,6 +44,8 @@ chrome.libraries_file.confirm_title: 'Rebuild the list of libraries?'
 chrome.libraries_file.confirm_body: 'Decanter will write %{path} again with the libraries shown and open %{active}. The damaged file is kept beside it as a copy.'
 chrome.libraries_file.confirm_empty: 'Decanter will write %{path} again with no libraries and ask you to create one. The damaged file is kept beside it as a copy, and no library is deleted.'
 chrome.libraries_file.failed: 'Couldn''t rebuild it: %{error}'
+chrome.newer_database.title: 'This library needs a newer Decanter'
+chrome.newer_database.body: 'A newer version of Decanter used the library at %{path}, and this one could damage its data. Nothing has been changed. Update Decanter to open it, or use another library.'
 chrome.passphrase.unlock_title: Unlock saved credentials
 chrome.passphrase.unlock_body: There is no system keyring to use, so your GOG sessions and other credentials are in a file on this computer, encrypted with your passphrase. Type it to use them during this session.
 chrome.passphrase.unlock: Unlock

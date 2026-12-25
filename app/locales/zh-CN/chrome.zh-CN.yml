@@ -44,6 +44,8 @@ chrome.libraries_file.confirm_title: '要重建游戏库列表吗？'
 chrome.libraries_file.confirm_body: 'Decanter 将用显示的游戏库重新写入 %{path}，并打开 %{active}。损坏的文件会作为副本保留在旁边。'
 chrome.libraries_file.confirm_empty: 'Decanter 将重新写入不含游戏库的 %{path}，并请您创建一个。损坏的文件会作为副本保留在旁边，不会删除任何游戏库。'
 chrome.libraries_file.failed: '无法重建：%{error}'
+chrome.newer_database.title: '此游戏库需要更新版本的 Decanter'
+chrome.newer_database.body: '更新版本的 Decanter 使用过位于 %{path} 的游戏库，当前版本可能会损坏其数据。未做任何更改。请更新 Decanter 后再打开，或使用其他游戏库。'
 chrome.passphrase.unlock_title: "解锁已保存的凭据"
 chrome.passphrase.unlock_body: "此系统没有可用的密钥环，因此您的 GOG 会话及其他凭据保存在本机的一个文件中，并使用您的口令加密。请输入口令以在本次会话中使用它们。"
 chrome.passphrase.unlock: "解锁"

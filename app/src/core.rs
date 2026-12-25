@@ -15,6 +15,9 @@ use gpui::{App, Global};
 
 use crate::i18n::Text;
 
+/// The text of a database a newer decanter wrote, which the main window has a screen for.
+pub const NEWER_DATABASE: &str = "messages.errors.db_newer";
+
 /// Why the database or a library can't be reached: logged as it is, worded for the UI by
 /// [`StoreError::localized`], which is also what it becomes as one of the [`Text`] errors the
 /// views show.
@@ -42,7 +45,7 @@ impl StoreError {
             Self::NoLibrary => Text::new("messages.errors.no_library"),
             Self::Unavailable(root) => Text::new("messages.errors.library_unavailable").arg("path", root.display()),
             Self::Config(err) => config_problem(err),
-            Self::Open(err) => Text::new("messages.errors.db_open").arg("error", err),
+            Self::Open(err) => open_problem(err),
             Self::Query(err) => Text::verbatim(err),
             Self::NotInstalled(_) => Text::new("messages.errors.not_installed"),
             Self::Manifest(err) => Text::new("messages.errors.save_manifest").arg("error", err),
@@ -69,7 +72,7 @@ pub fn db() -> Result<Db, StoreError> {
             | decanter_core::Error::NoLibrary
             | decanter_core::Error::Config(_),
         ) => Err(no_library()),
-        Err(err @ decanter_core::Error::Sqlite(_)) => {
+        Err(err @ (decanter_core::Error::Sqlite(_) | decanter_core::Error::Newer { .. })) => {
             // Every caller below either propagates this as a hard error or
             // swallows it into a default/empty state; this is the one place
             // that always sees it, so it's the one place that logs it.
@@ -84,6 +87,14 @@ fn no_library() -> StoreError {
         return StoreError::Config(err);
     }
     decanter_core::bootstrap::unavailable_root().map_or(StoreError::NoLibrary, StoreError::Unavailable)
+}
+
+/// Why a database didn't open.
+fn open_problem(err: &decanter_core::Error) -> Text {
+    match err {
+        decanter_core::Error::Newer { path, .. } => Text::new(NEWER_DATABASE).arg("path", path.display()),
+        _ => Text::new("messages.errors.db_open").arg("error", err),
+    }
 }
 
 /// What is wrong with `libraries.toml`, which only the window's own screen can put right.
@@ -194,7 +205,7 @@ pub fn switch_library(root: &std::path::Path, profile_id: &str) -> Result<(), Te
     crate::achv_try!(
         Db::open(decanter_core::bootstrap::db_path(root))
             .and_then(|db| db.set_active_profile(profile_id))
-            .map_err(|err| Text::new("messages.errors.db_open").arg("error", err))
+            .map_err(|err| open_problem(&err))
     );
     crate::achv_try!(
         decanter_core::bootstrap::activate(root)
@@ -911,6 +922,31 @@ mod tests {
             found,
             [profile.clone(), profile.clone(), profile.clone(), profile, None]
         );
+        Ok(())
+    }
+
+    #[test]
+    fn a_newer_database_says_to_update_decanter() -> Result<(), Box<dyn std::error::Error>> {
+        let Some(base) = crate::own_library::enter("core::tests::a_newer_database_says_to_update_decanter")? else {
+            return Ok(());
+        };
+        let path = decanter_core::bootstrap::db_path(&base);
+        std::fs::create_dir_all(path.parent().ok_or("parent")?)?;
+        drop(Db::open(&path)?);
+        // The header's `user_version`: https://www.sqlite.org/fileformat.html#the_database_header
+        let mut content = std::fs::read(&path)?;
+        content.splice(60..64, i32::MAX.to_be_bytes());
+        std::fs::write(&path, &content)?;
+
+        let shown = db().map(|_| ()).map_err(Text::from).err().ok_or("opened")?;
+        assert!(shown.is_or_wraps(NEWER_DATABASE));
+        assert!(shown.to_string().contains(&path.display().to_string()));
+        let switched = switch_library(&base, "profile").err().ok_or("switched")?;
+        assert!(switched.is_or_wraps(NEWER_DATABASE));
+        // What runs at every start leaves it as it was.
+        forget_redundant_library_paths();
+        list_epic_games_in_main_library();
+        assert_eq!(std::fs::read(&path)?, content);
         Ok(())
     }
 

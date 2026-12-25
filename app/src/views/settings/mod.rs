@@ -33,6 +33,7 @@ use crate::widgets::reveal::reveal;
 use account::AccountTab;
 use compatibility::CompatibilityTab;
 use general::GeneralTab;
+pub use general::UpdatesPanel;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Tab {

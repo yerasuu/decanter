@@ -6,6 +6,7 @@ messages.errors.no_prefix: este jogo não tem prefixo
 messages.errors.delete_prefix: 'excluindo o prefixo: %{error}'
 messages.errors.open_regedit: 'abrindo o editor do Registro: %{error}'
 messages.errors.db_open: 'abrindo o banco de dados: %{error}'
+messages.errors.db_newer: 'uma versão mais nova do Decanter gravou o banco de dados %{path}. Atualize o Decanter para usá-lo; ele não foi alterado.'
 messages.errors.no_library: ainda não há uma biblioteca
 messages.errors.library_unavailable: a biblioteca em %{path} não está disponível
 messages.errors.save_libraries: 'salvando a lista de bibliotecas: %{error}'

@@ -44,6 +44,8 @@ chrome.libraries_file.confirm_title: '라이브러리 목록을 다시 만들까
 chrome.libraries_file.confirm_body: '표시된 라이브러리로 파일을 다시 쓰고(%{path}) 다음 라이브러리를 엽니다: %{active}. 손상된 파일은 그 옆에 사본으로 보관됩니다.'
 chrome.libraries_file.confirm_empty: '라이브러리 없이 파일을 다시 쓰고(%{path}) 새 라이브러리를 만들도록 안내합니다. 손상된 파일은 그 옆에 사본으로 보관되며 삭제되는 라이브러리는 없습니다.'
 chrome.libraries_file.failed: '다시 만들지 못했습니다: %{error}'
+chrome.newer_database.title: '이 라이브러리에는 더 새로운 Decanter가 필요합니다'
+chrome.newer_database.body: '더 새로운 버전의 Decanter가 사용한 라이브러리입니다: %{path}. 이 버전으로 열면 데이터가 손상될 수 있습니다. 변경된 내용은 없습니다. Decanter를 업데이트해서 열거나 다른 라이브러리를 사용하세요.'
 chrome.passphrase.unlock_title: 저장된 자격 증명 잠금 해제
 chrome.passphrase.unlock_body: 사용할 수 있는 시스템 키링이 없어서 GOG 세션과 기타 자격 증명이 암호 문구로 암호화되어 이 컴퓨터의 파일에 저장되어 있습니다. 이번 세션에서 사용하려면 암호 문구를 입력하세요.
 chrome.passphrase.unlock: 잠금 해제

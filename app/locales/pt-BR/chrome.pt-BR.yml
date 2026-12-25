@@ -44,6 +44,8 @@ chrome.libraries_file.confirm_title: 'Reconstruir a lista de bibliotecas?'
 chrome.libraries_file.confirm_body: 'O Decanter vai gravar %{path} de novo com as bibliotecas mostradas e abrir %{active}. O arquivo danificado é guardado ao lado como cópia.'
 chrome.libraries_file.confirm_empty: 'O Decanter vai gravar %{path} de novo sem bibliotecas e pedir que você crie uma. O arquivo danificado é guardado ao lado como cópia, e nenhuma biblioteca é excluída.'
 chrome.libraries_file.failed: 'Não foi possível reconstruí-lo: %{error}'
+chrome.newer_database.title: 'Esta biblioteca precisa de um Decanter mais novo'
+chrome.newer_database.body: 'Uma versão mais nova do Decanter usou a biblioteca em %{path}, e esta poderia danificar os dados dela. Nada foi alterado. Atualize o Decanter para abri-la ou use outra biblioteca.'
 chrome.passphrase.unlock_title: Desbloquear credenciais salvas
 chrome.passphrase.unlock_body: Não há um chaveiro do sistema disponível, então suas sessões da GOG e outras credenciais ficam em um arquivo neste computador, criptografado com a sua frase secreta. Digite-a para usá-las durante esta sessão.
 chrome.passphrase.unlock: Desbloquear

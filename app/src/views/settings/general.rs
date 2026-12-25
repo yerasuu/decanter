@@ -76,6 +76,24 @@ enum Install {
     Failed(InstallError),
 }
 
+/// The updates section on its own, for the screen of a database only a newer decanter opens, where
+/// there is no Ajustes to reach it in.
+pub struct UpdatesPanel(Entity<GeneralTab>);
+
+impl UpdatesPanel {
+    pub fn new(cx: &mut Context<Self>) -> Self {
+        let tab = cx.new(|cx| GeneralTab::new(Tab::Downloads, cx));
+        cx.observe(&tab, |_, _, cx| cx.notify()).detach();
+        Self(tab)
+    }
+}
+
+impl Render for UpdatesPanel {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.0.update(cx, |tab, cx| tab.release_section(cx).into_any_element())
+    }
+}
+
 impl GeneralTab {
     pub fn new(tab: Tab, cx: &mut Context<Self>) -> Self {
         let mut this = Self {
@@ -637,7 +655,15 @@ impl GeneralTab {
             None | Some(Ok(_)) => None,
         };
         column()
-            .child(self.mode_select(cx))
+            // Kept in the database, so there is nothing to choose without it.
+            .children(
+                AppState::get(cx)
+                    .session
+                    .read(cx)
+                    .core
+                    .is_ok()
+                    .then(|| self.mode_select(cx)),
+            )
             .child(
                 theme::muted(t!(
                     "settings.general.updates.installed",

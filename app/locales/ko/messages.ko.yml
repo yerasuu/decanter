@@ -6,6 +6,7 @@ messages.errors.no_prefix: 이 게임에는 프리픽스가 없습니다
 messages.errors.delete_prefix: '프리픽스 삭제 중: %{error}'
 messages.errors.open_regedit: '레지스트리 편집기 여는 중: %{error}'
 messages.errors.db_open: '데이터베이스 여는 중: %{error}'
+messages.errors.db_newer: '더 새로운 버전의 Decanter가 쓴 데이터베이스입니다: %{path}. 사용하려면 Decanter를 업데이트하세요. 데이터베이스는 변경되지 않았습니다.'
 messages.errors.no_library: 아직 라이브러리가 없습니다
 messages.errors.library_unavailable: '라이브러리를 사용할 수 없습니다: %{path}'
 messages.errors.save_libraries: '라이브러리 목록 저장 중: %{error}'

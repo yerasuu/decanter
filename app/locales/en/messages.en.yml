@@ -6,6 +6,7 @@ messages.errors.no_prefix: this game has no prefix
 messages.errors.delete_prefix: 'deleting the prefix: %{error}'
 messages.errors.open_regedit: 'opening the registry editor: %{error}'
 messages.errors.db_open: 'opening the database: %{error}'
+messages.errors.db_newer: 'a newer version of Decanter wrote the database at %{path}. Update Decanter to use it; it hasn''t been changed.'
 messages.errors.no_library: there's no library yet
 messages.errors.library_unavailable: the library at %{path} isn't available
 messages.errors.save_libraries: 'saving the list of libraries: %{error}'

@@ -31,7 +31,7 @@ use crate::capabilities::Caps;
 use crate::i18n::Text;
 use crate::state::{AppState, GogLibrary, InstallStatus, Ps, Raven};
 use crate::theme;
-use crate::widgets::{Select, menu, progress_bar, select::SelectStyle};
+use crate::widgets::{ButtonKind, Select, button, menu, progress_bar, select::SelectStyle};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Page {
@@ -64,6 +64,8 @@ pub struct Shell {
     /// Files are being dragged over the window.
     drop_hover: bool,
     drop_notice: Option<DropNotice>,
+    /// Why the profile picked in the switcher, in another library, wasn't switched to.
+    switch_error: Option<Text>,
     /// Asked once per run, when the keyring cannot keep secrets and the passphrase file can.
     passphrase: Option<Entity<PassphrasePrompt>>,
 }
@@ -154,6 +156,7 @@ impl Shell {
             on_close,
             drop_hover: false,
             drop_notice: None,
+            switch_error: None,
             passphrase: None,
         };
         this.reload_profiles();
@@ -406,15 +409,16 @@ impl Shell {
         if chosen == UNAVAILABLE_OPTION {
             return;
         }
+        self.switch_error = None;
         if let Some(root) = self
             .library_of(chosen)
             .filter(|root| decanter_core::bootstrap::active_root().as_deref() != Some(*root))
         {
-            // A refusal needs no message here: the switcher's own labels
-            // already say why while games run or install.
-            if switch_library(root, chosen, cx).is_err() {
-                cx.notify();
-            }
+            // While games run or install, the switcher's own labels already say why.
+            let is_busy = busy(cx);
+            let refused = switch_library(root, chosen, cx).err();
+            self.switch_error = refused.filter(|_| !is_busy);
+            cx.notify();
             return;
         }
         match crate::core::db().and_then(|db| db.set_active_profile(chosen).map_err(crate::core::StoreError::Query)) {
@@ -747,6 +751,28 @@ impl Render for Shell {
                 this.drop_files(paths.paths().to_vec(), cx);
             }))
             .child(topbar)
+            .children(self.switch_error.as_ref().map(|err| {
+                div()
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .gap_2()
+                    .px(px(18.))
+                    .py_2()
+                    .child(theme::error(err).flex_1().min_w_0())
+                    .child(
+                        button(
+                            "switch-error-close",
+                            ButtonKind::Icon,
+                            t!("chrome.update_notice.close"),
+                            false,
+                        )
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.switch_error = None;
+                            cx.notify();
+                        })),
+                    )
+            }))
             .child(div().flex_1().min_h_0().overflow_hidden().child(body))
             .children(Self::download_bar(cx))
             .children(notice)

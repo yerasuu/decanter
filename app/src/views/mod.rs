@@ -40,11 +40,11 @@ use crate::theme;
 use libraries_file::LibrariesFile;
 use profile_form::ProfileForm;
 use shell::Shell;
-use unavailable::Unavailable;
+use unavailable::{Cause, Unavailable};
 
 /// The main window's root: the first-run onboarding until a profile
-/// exists, the app shell after, or a way out when the library isn't there or
-/// can't be told.
+/// exists, the app shell after, or a way out when the library can't be used
+/// or told.
 pub struct Root {
     shell: Option<Entity<Shell>>,
     onboarding: Option<(Entity<ProfileForm>, Subscription)>,
@@ -85,10 +85,26 @@ impl Root {
             return;
         }
         self.libraries_file = None;
-        if let Some(root) = decanter_core::bootstrap::unavailable_root() {
+        let is_newer = matches!(
+            &AppState::get(cx).session.read(cx).core,
+            Err(err) if err.is_or_wraps(crate::core::NEWER_DATABASE)
+        );
+        let unusable = decanter_core::bootstrap::unavailable_root()
+            .map(|root| (root, Cause::Missing))
+            .or_else(|| {
+                is_newer
+                    .then(decanter_core::bootstrap::active_root)
+                    .flatten()
+                    .map(|root| (root, Cause::NewerDatabase))
+            });
+        if let Some((root, cause)) = unusable {
             self.onboarding = None;
-            if self.unavailable.is_none() {
-                self.unavailable = Some(cx.new(|_| Unavailable::new(root)));
+            if self
+                .unavailable
+                .as_ref()
+                .is_none_or(|view| !view.read(cx).is_for(&root, cause))
+            {
+                self.unavailable = Some(cx.new(|cx| Unavailable::new(root, cause, cx)));
             }
             cx.notify();
             return;

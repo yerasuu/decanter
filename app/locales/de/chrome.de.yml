@@ -44,6 +44,8 @@ chrome.libraries_file.confirm_title: 'Liste der Bibliotheken neu erstellen?'
 chrome.libraries_file.confirm_body: 'Decanter schreibt %{path} mit den angezeigten Bibliotheken neu und öffnet %{active}. Die beschädigte Datei bleibt daneben als Kopie erhalten.'
 chrome.libraries_file.confirm_empty: 'Decanter schreibt %{path} ohne Bibliotheken neu und bittet dich, eine anzulegen. Die beschädigte Datei bleibt daneben als Kopie erhalten, und keine Bibliothek wird gelöscht.'
 chrome.libraries_file.failed: 'Neu erstellen fehlgeschlagen: %{error}'
+chrome.newer_database.title: 'Diese Bibliothek braucht ein neueres Decanter'
+chrome.newer_database.body: 'Eine neuere Version von Decanter hat die Bibliothek unter %{path} verwendet, und diese könnte ihre Daten beschädigen. Es wurde nichts verändert. Aktualisiere Decanter, um sie zu öffnen, oder verwende eine andere Bibliothek.'
 chrome.passphrase.unlock_title: Gespeicherte Zugangsdaten entsperren
 chrome.passphrase.unlock_body: Es gibt keinen System-Keyring, daher liegen deine GOG-Sitzungen und anderen Zugangsdaten in einer Datei auf diesem Computer, verschlüsselt mit deiner Passphrase. Gib sie ein, um sie in dieser Sitzung zu nutzen.
 chrome.passphrase.unlock: Entsperren

@@ -6,6 +6,7 @@ messages.errors.no_prefix: "此游戏没有前缀"
 messages.errors.delete_prefix: "删除前缀：%{error}"
 messages.errors.open_regedit: "打开注册表编辑器：%{error}"
 messages.errors.db_open: "打开数据库：%{error}"
+messages.errors.db_newer: '数据库 %{path} 由更新版本的 Decanter 写入。请更新 Decanter 后再使用；数据库未被更改。'
 messages.errors.no_library: "尚无游戏库"
 messages.errors.library_unavailable: "位于 %{path} 的游戏库不可用"
 messages.errors.save_libraries: "保存游戏库列表：%{error}"

@@ -347,6 +347,9 @@ turned off in Ajustes > General.
   and reopen decanter. If you moved it, press "Buscarla" ("Find it") and
   choose where it is now, or pick another folder. Almacenamiento has the
   same button for a library folder that is missing.
+- **"This library needs a newer Decanter".** A newer decanter wrote the
+  library's database; this one doesn't touch it. Update from that screen,
+  or use another library.
 - **"Decanter can't tell where your libraries are".** `libraries.toml` is
   damaged or can't be read. A damaged one is rebuilt, once you confirm,
   from the libraries found on disk, and kept beside it as

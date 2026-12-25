@@ -6,6 +6,7 @@ messages.errors.no_prefix: "このゲームにはプレフィックスがあり�
 messages.errors.delete_prefix: "プレフィックスを削除中: %{error}"
 messages.errors.open_regedit: "レジストリ エディターを開いています: %{error}"
 messages.errors.db_open: "データベースを開いています: %{error}"
+messages.errors.db_newer: 'データベース %{path} は新しいバージョンの Decanter で書き込まれています。使用するには Decanter を更新してください。データベースは変更されていません。'
 messages.errors.no_library: "ライブラリがまだありません"
 messages.errors.library_unavailable: "%{path} のライブラリを利用できません"
 messages.errors.save_libraries: "ライブラリの一覧を保存中: %{error}"

@@ -27,6 +27,7 @@ mod user_stats;
 
 use std::path::{Path, PathBuf};
 
+use rusqlite::config::DbConfig;
 use rusqlite::{Connection, OpenFlags, Transaction, TransactionBehavior};
 
 use crate::bootstrap::{self, ConfigError, Location};
@@ -53,6 +54,13 @@ pub enum Error {
     NoLibrary,
     #[error(transparent)]
     Config(#[from] ConfigError),
+    /// Never migrated nor written: what the newer decanter added would be lost or misread.
+    #[error(
+        "the database at {} was written by a newer decanter (its version is {found}, this one opens up to \
+         {SCHEMA_VERSION}): update decanter to use it",
+        path.display()
+    )]
+    Newer { path: PathBuf, found: i64 },
 }
 
 pub type Result<T> = std::result::Result<T, Error>;
@@ -330,6 +338,13 @@ pub(crate) fn has_column(conn: &Connection, table: &str, column: &str) -> Result
     Ok(count > 0)
 }
 
+fn newer(path: &Path, found: i64) -> Error {
+    Error::Newer {
+        path: path.to_path_buf(),
+        found,
+    }
+}
+
 impl Db {
     /// The active library's database (see [`crate::bootstrap`]).
     pub fn open_active() -> Result<Self> {
@@ -355,6 +370,12 @@ impl Db {
         if version == SCHEMA_VERSION {
             return Ok(Self { conn });
         }
+        if version > SCHEMA_VERSION {
+            // Closing the last connection to a database in WAL mode, which a newer decanter may use,
+            // would write its log into it.
+            conn.set_db_config(DbConfig::SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE, true)?;
+            return Err(newer(path, version));
+        }
         let db = Self { conn };
         // Its rollback on drop also keeps a failed migration from leaving half of itself behind.
         let migration = Transaction::new_unchecked(&db.conn, TransactionBehavior::Immediate)?;
@@ -363,6 +384,9 @@ impl Db {
         if version == SCHEMA_VERSION {
             drop(migration);
             return Ok(db);
+        }
+        if version > SCHEMA_VERSION {
+            return Err(newer(path, version));
         }
         // `achievement_cache` used to be keyed by program_id, and
         // `games_cache` had no catalog metadata columns; `CREATE TABLE IF
@@ -522,6 +546,65 @@ mod tests {
     use super::*;
 
     const OPENERS: usize = 8;
+
+    /// Every file in `dir` with its content, but SQLite's own index of a log, which any reader makes.
+    fn contents(dir: &Path) -> std::io::Result<Vec<(PathBuf, Vec<u8>)>> {
+        let mut found = Vec::new();
+        for entry in std::fs::read_dir(dir)? {
+            let path = entry?.path();
+            if !path.to_string_lossy().ends_with("-shm") {
+                found.push((path.clone(), std::fs::read(&path)?));
+            }
+        }
+        found.sort();
+        Ok(found)
+    }
+
+    #[test]
+    fn a_newer_database_is_refused_untouched() -> std::result::Result<(), Box<dyn std::error::Error>> {
+        let base = std::env::temp_dir().join(format!("decanter-newer-{}", std::process::id()));
+        let mut kept = Vec::new();
+        for (name, version, journal) in [
+            ("next", SCHEMA_VERSION + 1, "DELETE"),
+            ("far", i64::from(i32::MAX), "DELETE"),
+            ("wal", SCHEMA_VERSION + 1, "WAL"),
+        ] {
+            let dir = base.join(name);
+            std::fs::create_dir_all(&dir)?;
+            let path = dir.join("decanter.db");
+            // What a newer schema may well look like to this one: a table it would drop and rebuild.
+            let newer = Db::open(&path)?;
+            newer.conn.execute_batch(&format!(
+                "PRAGMA journal_mode = {journal};
+                 DROP TABLE favorites;
+                 CREATE TABLE favorites (owner TEXT NOT NULL);
+                 INSERT INTO favorites VALUES ('kept');
+                 PRAGMA user_version = {version};"
+            ))?;
+            newer
+                .conn
+                .set_db_config(DbConfig::SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE, true)?;
+            drop(newer);
+            let before = contents(&dir)?;
+            for _ in 0..2 {
+                let refused = Db::open(&path).err();
+                assert!(
+                    matches!(&refused, Some(Error::Newer { path: at, found }) if *at == path && *found == version),
+                    "{name}: {refused:?}"
+                );
+                assert!(refused.is_some_and(|err| err.to_string().contains("update decanter")));
+            }
+            kept.push(contents(&dir)? == before);
+        }
+        // The one this decanter writes still opens.
+        let own = base.join("own.db");
+        drop(Db::open(&own)?);
+        let reopened = Db::open(&own).is_ok();
+        std::fs::remove_dir_all(&base)?;
+        assert_eq!(kept, [true; 3]);
+        assert!(reopened);
+        Ok(())
+    }
 
     /// Each connection takes SQLite's locks as another process's would.
     #[test]

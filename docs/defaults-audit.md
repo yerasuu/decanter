@@ -57,7 +57,7 @@ fails silently. Read from `develop` at 854da61. Columns:
 | `libraries.toml` unreadable / corrupt | `Location::Unknown`: the window names the file; a damaged one is rebuilt after confirmation from the libraries found on disk (`bootstrap::find_libraries`, `rebuild`), keeping a copy; an I/O error only offers to try again. The CLI fails with the same reason | Library roots on disk with `decanter/decanter.db` | - | - | done |
 | `known_roots()` read error | Silently empty (`.ok().flatten()`) | - | Covered by the row above once that error is shown | - | - |
 | Database from an older version | Column adds and cache-table rebuilds in `Db::open` | - | - | - | optimal |
-| Database from a newer version | No schema version: an older decanter opens it as is | `PRAGMA user_version` | Stamp a schema version and refuse clearly when newer | Medium | propose |
+| Database from a newer version | Refused before anything is written (`db::Error::Newer`): the window says to update decanter and offers the update there; the CLI fails with the same reason | `PRAGMA user_version` above `SCHEMA_VERSION` | - | - | done |
 | Missing profile (active id gone) | `active_profile()` reads `None`; `ps run` says there is no profile (GUI path not checked here) | - | Owner test: delete the active profile in another library and reopen | Low | owner test |
 | Read-only home / config dir | `write_config` error surfaces as "could not save libraries"; library writes fail per operation with their path | `access(2)` | Check at startup once and say which folder is read-only | Low | no |
 

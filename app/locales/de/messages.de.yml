@@ -6,6 +6,7 @@ messages.errors.no_prefix: dieses Spiel hat kein Prefix
 messages.errors.delete_prefix: 'Prefix wird gelöscht: %{error}'
 messages.errors.open_regedit: 'Registrierungs-Editor wird geöffnet: %{error}'
 messages.errors.db_open: 'Datenbank wird geöffnet: %{error}'
+messages.errors.db_newer: 'Eine neuere Version von Decanter hat die Datenbank %{path} geschrieben. Aktualisiere Decanter, um sie zu verwenden; sie wurde nicht verändert.'
 messages.errors.no_library: es gibt noch keine Bibliothek
 messages.errors.library_unavailable: die Bibliothek unter %{path} ist nicht verfügbar
 messages.errors.save_libraries: 'Liste der Bibliotheken wird gespeichert: %{error}'

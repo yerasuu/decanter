@@ -6,6 +6,7 @@ messages.errors.no_prefix: no hay prefijo para este juego
 messages.errors.delete_prefix: 'borrando el prefijo: %{error}'
 messages.errors.open_regedit: 'abriendo el editor de registro: %{error}'
 messages.errors.db_open: 'abriendo la base de datos: %{error}'
+messages.errors.db_newer: 'una versión más nueva de Decanter escribió la base de datos %{path}. Actualiza Decanter para usarla; no se ha modificado.'
 messages.errors.no_library: todavía no hay ninguna biblioteca
 messages.errors.library_unavailable: la biblioteca de %{path} no está disponible
 messages.errors.save_libraries: 'guardando la lista de bibliotecas: %{error}'

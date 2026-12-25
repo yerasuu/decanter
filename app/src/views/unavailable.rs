@@ -1,19 +1,31 @@
-//! What the main window shows when the active library's disk isn't there:
-//! decanter never creates a library folder it was pointed at, since an
-//! unplugged drive's mount point would end up holding an empty library.
+//! What the main window shows when the active library can't be used. Its disk
+//! isn't there: decanter never creates a library folder it was pointed at,
+//! since an unplugged drive's mount point would end up holding an empty
+//! library. Or a newer decanter wrote its database: this one leaves it alone,
+//! and can be updated from here, since Ajustes needs that database.
 
 use std::path::{Path, PathBuf};
 
-use gpui::{Context, Window, div, prelude::*, px, relative};
+use gpui::{Context, Entity, Window, div, prelude::*, px, relative};
 use rust_i18n::t;
 
 use crate::i18n::Text;
 use crate::state::AppState;
 use crate::theme;
+use crate::views::settings::UpdatesPanel;
 use crate::widgets::{ButtonKind, button};
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Cause {
+    Missing,
+    NewerDatabase,
+}
 
 pub struct Unavailable {
     root: PathBuf,
+    cause: Cause,
+    /// Only for [`Cause::NewerDatabase`], which an update puts right.
+    updates: Option<Entity<UpdatesPanel>>,
     /// Known libraries whose disk is there, to switch to.
     others: Vec<PathBuf>,
     error: Option<Text>,
@@ -29,16 +41,23 @@ pub async fn pick_moved() -> Option<PathBuf> {
 }
 
 impl Unavailable {
-    pub fn new(root: PathBuf) -> Self {
+    pub fn new(root: PathBuf, cause: Cause, cx: &mut Context<Self>) -> Self {
         let others = decanter_core::bootstrap::known_roots()
             .into_iter()
             .filter(|known| *known != root && known.is_dir())
             .collect();
         Self {
             root,
+            cause,
+            updates: (cause == Cause::NewerDatabase).then(|| cx.new(UpdatesPanel::new)),
             others,
             error: None,
         }
+    }
+
+    /// Whether this is the screen for `root` and `cause`.
+    pub fn is_for(&self, root: &Path, cause: Cause) -> bool {
+        self.root == root && self.cause == cause
     }
 
     fn switch(&mut self, root: &Path, cx: &mut Context<Self>) {
@@ -111,6 +130,17 @@ impl Unavailable {
 
 impl Render for Unavailable {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let is_missing = self.cause == Cause::Missing;
+        let (title, body) = match self.cause {
+            Cause::Missing => (
+                t!("chrome.unavailable.title"),
+                t!("chrome.unavailable.body", path = self.root.display()),
+            ),
+            Cause::NewerDatabase => (
+                t!("chrome.newer_database.title"),
+                t!("chrome.newer_database.body", path = self.root.display()),
+            ),
+        };
         div().size_full().flex().items_center().justify_center().child(
             div()
                 .w(px(480.))
@@ -120,18 +150,20 @@ impl Render for Unavailable {
                 .items_center()
                 .text_center()
                 .gap_3()
-                .child(theme::h1(t!("chrome.unavailable.title")))
-                .child(theme::muted(t!("chrome.unavailable.body", path = self.root.display())))
-                .child(theme::muted(t!("chrome.unavailable.moved")))
-                .child(
-                    button(
-                        "library-find",
-                        ButtonKind::Primary,
-                        t!("chrome.unavailable.find"),
-                        false,
+                .child(theme::h1(title))
+                .child(theme::muted(body))
+                .children(self.updates.clone())
+                .when(is_missing, |screen| {
+                    screen.child(theme::muted(t!("chrome.unavailable.moved"))).child(
+                        button(
+                            "library-find",
+                            ButtonKind::Primary,
+                            t!("chrome.unavailable.find"),
+                            false,
+                        )
+                        .on_click(cx.listener(|this, _, _, cx| this.find(cx))),
                     )
-                    .on_click(cx.listener(|this, _, _, cx| this.find(cx))),
-                )
+                })
                 .children(self.others.iter().enumerate().map(|(index, root)| {
                     let root = root.clone();
                     button(
