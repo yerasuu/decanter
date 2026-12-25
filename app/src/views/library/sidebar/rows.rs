@@ -57,12 +57,19 @@ pub(super) enum Row {
         installed: bool,
         hidden: bool,
         shelf: Option<String>,
+        element_id: SharedString,
     },
     Empty {
         shelf: Option<String>,
     },
     /// `.library-list`'s 8px bottom padding.
     Spacer,
+}
+
+/// A game is listed once per shelf it is on, and rows sharing an element id share their click and
+/// focus state, so only the first of them answers.
+fn item_element_id(shelf_id: &str, storefront: decanter_core::Storefront, game_id: &str) -> SharedString {
+    format!("sidebar-item-{shelf_id}-{}-{game_id}", storefront.as_str_name()).into()
 }
 
 /// A game row being dragged onto a collection's header to join it.
@@ -216,6 +223,7 @@ impl SidebarView {
             }
             for entry in shelf.entries {
                 rows.push(Row::Item {
+                    element_id: item_element_id(&shelf.id, entry.game.storefront, &entry.game.id),
                     installed: is_installed(&entry.game, &key.pending_installs),
                     hidden: cache.hidden.contains(&entry.game.id),
                     game: entry.game,
@@ -256,9 +264,10 @@ impl SidebarView {
                 installed,
                 hidden,
                 shelf,
+                element_id,
             } => {
                 let selected = self.model.read(cx).selected.clone();
-                self.item(index, game, *installed, selected.as_deref(), cx)
+                self.item(index, element_id.clone(), game, *installed, selected.as_deref(), cx)
                     .when(*hidden || dims(shelf), |item| item.opacity(0.45))
                     .into_any_element()
             }
@@ -434,6 +443,7 @@ impl SidebarView {
     fn item(
         &self,
         index: usize,
+        element_id: SharedString,
         game: &Game,
         installed: bool,
         selected: Option<&str>,
@@ -448,7 +458,7 @@ impl SidebarView {
         let menu_id = game.id.clone();
         let menu_title = game.title.clone();
         let key_menu = (game.id.clone(), game.title.clone());
-        nav::tab_stop(div().id(SharedString::from(format!("sidebar-item-{}", game.id))))
+        nav::tab_stop(div().id(element_id.clone()))
             .on_key_down(cx.listener(move |this, event: &KeyDownEvent, _, cx| {
                 this.row_key(index, Some(&key_menu), event, cx);
             }))
@@ -479,7 +489,7 @@ impl SidebarView {
             .child(item_icon(game))
             .child(sidebar_title(game.title.clone(), running))
             .when(running, |item| {
-                item.child(running_mark(format!("running-mark-{}", game.id)).ml_auto())
+                item.child(running_mark(format!("running-mark-{element_id}")).ml_auto())
             })
             .on_drag(
                 DraggedGame {
@@ -590,4 +600,18 @@ fn icon_fallback() -> gpui::Div {
         .flex_none()
         .rounded(px(theme::RADIUS_SM))
         .bg(rgb(theme::BG_PANEL_LIGHT))
+}
+
+#[cfg(test)]
+mod tests {
+    use decanter_core::Storefront;
+
+    use super::item_element_id;
+
+    #[test]
+    fn a_game_on_two_shelves_has_a_row_of_its_own_on_each() {
+        let row = |shelf| item_element_id(shelf, Storefront::Gog, "1");
+        assert_ne!(row("favorites"), row("gacha"));
+        assert_ne!(row("gacha"), item_element_id("gacha", Storefront::EpicGames, "1"));
+    }
 }
