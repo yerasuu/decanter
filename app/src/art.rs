@@ -17,70 +17,23 @@
 //! by [`disk`].
 
 mod disk;
-mod origin;
 
 use std::collections::HashMap;
 use std::io::Cursor;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, LazyLock, OnceLock};
+use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
+use decanter_runtime::artwork::{self, MAX_BYTES};
 use gpui::{
     App, Asset, Global, ImageAssetLoader, ImageCacheError, ImageSource, RenderImage, Resource, SharedString, Size,
     Window,
 };
 use image::{DynamicImage, ImageFormat, ImageReader, Limits, imageops::FilterType};
-use reqwest::redirect;
 use tokio::io::AsyncReadExt as _;
-use url::Url;
-
-use origin::{Guard, Reach, Resolver};
 
 static TOKIO: OnceLock<tokio::runtime::Handle> = OnceLock::new();
-/// `None` when it can't be built: a default client would follow a link or a redirect to plain HTTP,
-/// or into the local network.
-static CLIENT: LazyLock<Option<ArtClient>> = LazyLock::new(|| {
-    ArtClient::new(Reach::Internet)
-        .inspect_err(|err| tracing::error!(%err, "could not build the artwork client, no artwork is downloaded"))
-        .ok()
-});
-
-const MAX_REDIRECTS: usize = 5;
-
-struct ArtClient {
-    http: reqwest::Client,
-    guard: Arc<Guard>,
-}
-
-impl ArtClient {
-    fn new(reach: Reach) -> reqwest::Result<Self> {
-        Self::build(reach, reqwest::Client::builder())
-    }
-
-    fn build(reach: Reach, builder: reqwest::ClientBuilder) -> reqwest::Result<Self> {
-        let guard = Arc::new(Guard::new(reach));
-        let redirects = Arc::clone(&guard);
-        let http = builder
-            .https_only(reach.is_https_only())
-            .dns_resolver(Resolver(Arc::clone(&guard)))
-            .redirect(redirect::Policy::custom(move |attempt| {
-                if attempt.previous().len() > MAX_REDIRECTS {
-                    return attempt.error("too many redirects");
-                }
-                match redirects.check(attempt.url()) {
-                    Ok(()) => attempt.follow(),
-                    Err(err) => attempt.error(err),
-                }
-            }))
-            .connect_timeout(Duration::from_secs(15))
-            .read_timeout(Duration::from_secs(30))
-            .build()?;
-        Ok(Self { http, guard })
-    }
-}
-
-/// Caps on art, far above any cover or hero, so that a wrong or hostile file can't exhaust memory.
-const MAX_ART_BYTES: usize = 32 << 20;
+/// Caps on decoded art, as [`MAX_BYTES`] is on the file.
 const MAX_ART_SIDE: u32 = 8192;
 const MAX_DECODE_ALLOC: u64 = 256 << 20;
 
@@ -138,40 +91,6 @@ fn webp_variant(url: &str) -> Option<String> {
         Some(query) => format!("{stem}.webp?{query}"),
         None => format!("{stem}.webp"),
     })
-}
-
-async fn get(url: &str) -> anyhow::Result<Vec<u8>> {
-    match CLIENT.as_ref() {
-        Some(client) => get_with(client, url).await,
-        None => Err(anyhow::anyhow!("no artwork client to request {url} with")),
-    }
-}
-
-async fn get_with(client: &ArtClient, url: &str) -> anyhow::Result<Vec<u8>> {
-    let target = Url::parse(url).map_err(|err| anyhow::anyhow!("artwork link {url}: {err}"))?;
-    client
-        .guard
-        .check(&target)
-        .map_err(|err| anyhow::anyhow!("refusing {url}: {err}"))?;
-    let response = match client.http.get(target).send().await {
-        Ok(response) => response,
-        Err(err) => return Err(anyhow::anyhow!("requesting {url}: {err}")),
-    };
-    let mut response = match response.error_for_status() {
-        Ok(response) => response,
-        Err(err) => return Err(anyhow::anyhow!("fetching {url}: {err}")),
-    };
-    let mut bytes = Vec::new();
-    loop {
-        match response.chunk().await {
-            Ok(Some(chunk)) if bytes.len().saturating_add(chunk.len()) <= MAX_ART_BYTES => {
-                bytes.extend_from_slice(&chunk);
-            }
-            Ok(Some(_)) => return Err(anyhow::anyhow!("{url} is larger than {MAX_ART_BYTES} bytes")),
-            Ok(None) => return Ok(bytes),
-            Err(err) => return Err(anyhow::anyhow!("reading {url}: {err}")),
-        }
-    }
 }
 
 fn decode(bytes: &[u8]) -> anyhow::Result<DynamicImage> {
@@ -237,15 +156,15 @@ async fn read(url: &str) -> anyhow::Result<Vec<u8>> {
 }
 
 async fn read_file(path: &str) -> std::io::Result<Vec<u8>> {
-    let cap = u64::try_from(MAX_ART_BYTES).unwrap_or(u64::MAX);
+    let cap = u64::try_from(MAX_BYTES).unwrap_or(u64::MAX);
     let mut bytes = Vec::new();
     tokio::fs::File::open(path)
         .await?
         .take(cap.saturating_add(1))
         .read_to_end(&mut bytes)
         .await?;
-    if bytes.len() > MAX_ART_BYTES {
-        return Err(std::io::Error::other(format!("larger than {MAX_ART_BYTES} bytes")));
+    if bytes.len() > MAX_BYTES {
+        return Err(std::io::Error::other(format!("larger than {MAX_BYTES} bytes")));
     }
     Ok(bytes)
 }
@@ -288,14 +207,14 @@ pub async fn save_png(url: &str, dest: &Path) -> anyhow::Result<()> {
 
 async fn fetch(url: &str) -> anyhow::Result<Vec<u8>> {
     let bytes = match webp_variant(url) {
-        Some(webp) => match get(&webp).await {
+        Some(webp) => match artwork::download(&webp).await {
             Ok(bytes) => bytes,
             Err(err) => {
                 tracing::debug!(url, %err, "no webp variant, fetching the original");
-                crate::achv_try!(get(url).await)
+                crate::achv_try!(artwork::download(url).await)
             }
         },
-        None => crate::achv_try!(get(url).await),
+        None => crate::achv_try!(artwork::download(url).await),
     };
     Ok(bytes)
 }
@@ -475,8 +394,6 @@ pub fn source(url: &str, size: Size<f32>) -> ImageSource {
 
 #[cfg(test)]
 mod tests {
-    use std::io::{Read as _, Write as _};
-
     use super::*;
 
     #[test]
@@ -490,7 +407,7 @@ mod tests {
     #[tokio::test]
     async fn an_oversized_local_file_is_refused() -> anyhow::Result<()> {
         let path = std::env::temp_dir().join(format!("decanter-art-{}", std::process::id()));
-        std::fs::File::create(&path)?.set_len(u64::try_from(MAX_ART_BYTES)? + 1)?;
+        std::fs::File::create(&path)?.set_len(u64::try_from(MAX_BYTES)? + 1)?;
         let read = read(&file_url(&path)).await;
         std::fs::remove_file(&path)?;
         assert!(read.is_err());
@@ -535,97 +452,5 @@ mod tests {
         assert!(is_missing(&io(std::io::ErrorKind::NotFound)));
         assert!(!is_missing(&io(std::io::ErrorKind::PermissionDenied)));
         assert!(!is_missing(&ImageCacheError::Asset("broken".into())));
-    }
-
-    #[tokio::test]
-    async fn plain_http_art_is_never_requested() -> anyhow::Result<()> {
-        let listener = std::net::TcpListener::bind("127.0.0.1:0")?;
-        listener.set_nonblocking(true)?;
-        let url = format!("http://{}/art", listener.local_addr()?);
-        assert!(get(&url).await.is_err());
-        let accepted = listener.accept();
-        assert!(accepted.is_err_and(|err| err.kind() == std::io::ErrorKind::WouldBlock));
-        Ok(())
-    }
-
-    #[tokio::test]
-    async fn an_oversized_download_is_cut_off() -> anyhow::Result<()> {
-        let listener = std::net::TcpListener::bind("127.0.0.1:0")?;
-        let url = format!("http://{}/art", listener.local_addr()?);
-        let server = std::thread::spawn(move || -> std::io::Result<()> {
-            let (mut stream, _) = listener.accept()?;
-            let _ = stream.read(&mut [0; 1024])?;
-            stream.write_all(b"HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n")?;
-            stream.write_all(&vec![0; MAX_ART_BYTES + 1])
-        });
-        assert!(get_with(&ArtClient::new(Reach::TestServer)?, &url).await.is_err());
-        // The client may hang up before the last byte, which the server sees as a failed write.
-        drop(server.join());
-        Ok(())
-    }
-
-    /// Answers one connection with `response`, returning its port and what was asked.
-    fn serve_once(response: String) -> std::io::Result<(u16, std::thread::JoinHandle<std::io::Result<String>>)> {
-        let listener = std::net::TcpListener::bind("127.0.0.1:0")?;
-        let port = listener.local_addr()?.port();
-        let server = std::thread::spawn(move || {
-            let (mut stream, _) = listener.accept()?;
-            let mut request = [0; 1024];
-            let read = stream.read(&mut request)?;
-            stream.write_all(response.as_bytes())?;
-            Ok(String::from_utf8_lossy(request.get(..read).unwrap_or_default()).into_owned())
-        });
-        Ok((port, server))
-    }
-
-    #[tokio::test]
-    async fn a_redirect_into_the_local_network_is_not_followed() -> anyhow::Result<()> {
-        let inside = std::net::TcpListener::bind("127.0.0.1:0")?;
-        inside.set_nonblocking(true)?;
-        let port = inside.local_addr()?.port();
-        for host in ["localhost", "127.0.0.2", "[::ffff:127.0.0.1]", "2130706434"] {
-            let (outside, server) = serve_once(format!(
-                "HTTP/1.1 302 Found\r\nLocation: http://{host}:{port}/\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
-            ))?;
-            let client = ArtClient::new(Reach::TestServer)?;
-            let Err(err) = get_with(&client, &format!("http://127.0.0.1:{outside}/art")).await else {
-                anyhow::bail!("{host} was followed");
-            };
-            assert!(format!("{err:?}").contains("requesting"), "{err:?}");
-            drop(server.join());
-            let accepted = inside.accept();
-            assert!(
-                accepted.is_err_and(|err| err.kind() == std::io::ErrorKind::WouldBlock),
-                "{host} was reached"
-            );
-        }
-        Ok(())
-    }
-
-    #[tokio::test]
-    async fn a_proxy_on_this_machine_still_works() -> anyhow::Result<()> {
-        let (port, server) =
-            serve_once("HTTP/1.1 200 OK\r\nContent-Length: 3\r\nConnection: close\r\n\r\nart".to_owned())?;
-        let proxied = reqwest::Client::builder().proxy(reqwest::Proxy::all(format!("http://localhost:{port}"))?);
-        let client = ArtClient::build(Reach::TestServer, proxied)?;
-        assert_eq!(get_with(&client, "http://images.gog.com/art").await?, b"art");
-        let request = server.join().map_err(|_| anyhow::anyhow!("the proxy panicked"))??;
-        assert!(request.starts_with("GET http://images.gog.com/art"), "{request}");
-        assert!(get_with(&client, "http://localhost/art").await.is_err());
-        Ok(())
-    }
-
-    /// Needs the resolver in the client: nothing in the link itself is local.
-    #[tokio::test]
-    async fn a_public_name_pointing_at_this_machine_is_not_connected_to() -> anyhow::Result<()> {
-        let listener = std::net::TcpListener::bind("127.0.0.1:0")?;
-        listener.set_nonblocking(true)?;
-        let client = ArtClient::new(Reach::TestServer)?;
-        client.guard.add_target("localhost".to_owned());
-        let url = format!("http://localhost:{}/art", listener.local_addr()?.port());
-        assert!(client.http.get(url).send().await.is_err());
-        let accepted = listener.accept();
-        assert!(accepted.is_err_and(|err| err.kind() == std::io::ErrorKind::WouldBlock));
-        Ok(())
     }
 }

@@ -10,9 +10,14 @@
 //! this ever propagates as a reason for that to fail.
 
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use anyhow::Context;
 use decanter_core::{Db, InstalledGame, Storefront};
+
+/// For one image as a whole, because the install that exports the game waits for it and a server
+/// can trickle bytes forever.
+const ARTWORK_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// Downloads whatever artwork URLs are `Some`, then writes or updates this
 /// game's Steam shortcut to start `command` and persists the assigned appid.
@@ -62,14 +67,13 @@ pub async fn sync_steam_shortcut(
         }
     };
 
-    let client = crate::http_client();
-    let icon = download_artwork(&client, icon_url, &temp_dir, "icon").await;
+    let icon = download_artwork(icon_url, &temp_dir, "icon").await;
     // `cover_url` is GOG's portrait crop (see `decanter_gog::library::enrich`)
     // — there is no separate landscape capsule or logo source, so only the
     // portrait grid slot is filled; the wide capsule slot is simply left
     // blank rather than stretching a portrait image into it.
-    let portrait = download_artwork(&client, cover_url, &temp_dir, "portrait").await;
-    let hero = download_artwork(&client, background_url, &temp_dir, "hero").await;
+    let portrait = download_artwork(cover_url, &temp_dir, "portrait").await;
+    let hero = download_artwork(background_url, &temp_dir, "hero").await;
 
     let name = game.name.clone();
     let artwork = decanter_core::steam::Artwork {
@@ -165,33 +169,18 @@ pub async fn remove_steam_shortcut(db: &Db, account_id: &str, product_id: &str) 
 /// `<ext>` sniffed from the URL itself. `None` in (no URL) or any failure
 /// along the way both come back as `None` — an artwork slot decanter
 /// simply doesn't fill this time, not a reason to abort the sync.
-async fn download_artwork(
-    client: &reqwest::Client,
-    url: Option<&str>,
-    temp_dir: &Path,
-    filename_stem: &str,
-) -> Option<PathBuf> {
+async fn download_artwork(url: Option<&str>, temp_dir: &Path, filename_stem: &str) -> Option<PathBuf> {
     let Some(url) = url else {
         return None;
     };
-    let response = match client.get(url).send().await {
-        Ok(response) => response,
-        Err(err) => {
+    let bytes = match tokio::time::timeout(ARTWORK_TIMEOUT, decanter_runtime::artwork::download(url)).await {
+        Ok(Ok(bytes)) => bytes,
+        Ok(Err(err)) => {
             tracing::debug!(url, %err, "artwork download failed");
             return None;
         }
-    };
-    let response = match response.error_for_status() {
-        Ok(response) => response,
-        Err(err) => {
-            tracing::debug!(url, %err, "artwork request returned an error status");
-            return None;
-        }
-    };
-    let bytes = match response.bytes().await {
-        Ok(bytes) => bytes,
-        Err(err) => {
-            tracing::debug!(url, %err, "failed to read artwork response body");
+        Err(_) => {
+            tracing::debug!(url, "artwork download took too long");
             return None;
         }
     };
@@ -218,5 +207,55 @@ fn extension_from_url(url: &str) -> &'static str {
         "jpeg"
     } else {
         "jpg"
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::io::{ErrorKind, Read as _, Write as _};
+    use std::net::TcpListener;
+
+    use super::*;
+
+    #[tokio::test]
+    async fn artwork_on_this_machine_is_never_requested() -> anyhow::Result<()> {
+        let dir = decanter_core::temp::private_temp_dir("steam-export-test")?;
+        let listener = TcpListener::bind("127.0.0.1:0")?;
+        let port = listener.local_addr()?.port();
+        let server = std::thread::spawn(move || -> std::io::Result<bool> {
+            listener.set_nonblocking(true)?;
+            for _ in 0..100 {
+                match listener.accept() {
+                    Ok((mut stream, _)) => {
+                        stream.set_nonblocking(false)?;
+                        let _ = stream.read(&mut [0; 1024])?;
+                        stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 3\r\nConnection: close\r\n\r\nart")?;
+                        return Ok(true);
+                    }
+                    Err(err) if err.kind() == ErrorKind::WouldBlock => {
+                        std::thread::sleep(Duration::from_millis(10));
+                    }
+                    Err(err) => return Err(err),
+                }
+            }
+            Ok(false)
+        });
+        let mut written = Vec::new();
+        for link in [
+            format!("http://127.0.0.1:{port}/a.png"),
+            format!("https://localhost:{port}/a.png"),
+            format!("https://[::ffff:127.0.0.1]:{port}/a.png"),
+            "file:///etc/hostname".to_owned(),
+            "not a link".to_owned(),
+        ] {
+            written.extend(download_artwork(Some(&link), &dir, "icon").await);
+        }
+        let was_reached = server.join().map_err(|_| anyhow::anyhow!("the server panicked"))??;
+        let left = std::fs::read_dir(&dir)?.count();
+        std::fs::remove_dir_all(&dir)?;
+        assert_eq!(written, Vec::<PathBuf>::new());
+        assert_eq!(left, 0);
+        assert!(!was_reached);
+        Ok(())
     }
 }

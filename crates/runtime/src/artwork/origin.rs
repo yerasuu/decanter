@@ -172,12 +172,14 @@ fn is_public_v6(ip: Ipv6Addr) -> bool {
 mod tests {
     use super::*;
 
-    fn check(url: &str) -> anyhow::Result<Result<(), Refused>> {
+    type TestResult<T> = std::result::Result<T, Box<dyn std::error::Error>>;
+
+    fn check(url: &str) -> TestResult<Result<(), Refused>> {
         Ok(Guard::new(Reach::Internet).check(&Url::parse(url)?))
     }
 
     #[test]
-    fn every_known_source_is_allowed() -> anyhow::Result<()> {
+    fn every_known_source_is_allowed() -> TestResult<()> {
         for url in [
             "https://images.gog.com/a.jpg",
             "https://images-1.gog-statics.com/a_392.jpg",
@@ -195,7 +197,7 @@ mod tests {
     }
 
     #[test]
-    fn local_targets_are_refused_however_they_are_written() -> anyhow::Result<()> {
+    fn local_targets_are_refused_however_they_are_written() -> TestResult<()> {
         for url in [
             "https://localhost/a",
             "https://LOCALHOST./a",
@@ -238,7 +240,7 @@ mod tests {
     }
 
     #[test]
-    fn public_addresses_stay_reachable() -> anyhow::Result<()> {
+    fn public_addresses_stay_reachable() -> TestResult<()> {
         for ip in [
             "1.1.1.1",
             "100.63.0.1",
@@ -254,7 +256,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_target_never_resolves_to_a_local_address() -> anyhow::Result<()> {
+    async fn a_target_never_resolves_to_a_local_address() -> TestResult<()> {
         let guard = Arc::new(Guard::new(Reach::Internet));
         let resolver = Resolver(Arc::clone(&guard));
         assert!(resolver.resolve("localhost".parse()?).await.is_ok());

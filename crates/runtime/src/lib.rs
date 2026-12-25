@@ -35,6 +35,7 @@
     reason = "most async fns here cost more than the 512-byte threshold by design"
 )]
 
+pub mod artwork;
 pub mod download;
 pub mod install;
 pub mod journal;

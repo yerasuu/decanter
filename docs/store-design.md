@@ -171,7 +171,7 @@ Everything from a store is hostile until checked, once, where it enters.
   as plain text only; no HTML or Markdown, no links made from description text. `html_to_text` today leaves bidi
   characters and decodes `&lt;` after removing tags: fine for plain text, never for anything that interprets it.
 - **Images:** `art.rs` accepts any public `https` host, redirects included, and refuses loopback, private and
-  link-local addresses (`app/src/art/origin.rs`). Store art needs an allow-list (`*.gog-statics.com`, `images.gog.com`; for Epic `cdn1.epicgames.com`
+  link-local addresses (`crates/runtime/src/artwork/`). Store art needs an allow-list (`*.gog-statics.com`, `images.gog.com`; for Epic `cdn1.epicgames.com`
   and others, to be measured), redirects held to it, no `file://` (which `art.rs` also reads, for local dumps),
   and no userinfo or port. Existing byte, side and allocation caps stay. Animated or unexpected formats are not
   decoded.
