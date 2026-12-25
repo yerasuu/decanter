@@ -97,9 +97,11 @@ rule applies (`ImageRule::of_version`): 2 (`CLEAN_VERSION`, every new log) is th
 before it, is the older shape rule, which also took any `lib…` name and any lowercase name with a digit. A log is
 never rewritten, so a page published under 1 keeps showing what it showed; any other version is refused. A server
 from before version 2 refuses the new logs, so going back to one makes their pages answer 500 until it is updated
-again. A report's own `failure.message` is held to the
+again. A rule that only takes more (every listed name, whatever its shape or case) keeps the version, because the logs
+already stored still pass it. A report's own `failure.message` is held to the
 image and constant parts of that rule (`is_reportable_slot`), not to the call and valid-usage id ones, and its
-images, like those of `fault.frames`, also to a closed list of names (`is_known_image`); a frame may name any image a
+images, like those of `fault.frames`, to a closed list of names (`is_known_image`), which in a `.dll` or `.exe` match in
+any case (`KERNEL32.DLL`) because Windows' do; a frame may name any image a
 message may (`is_reportable_image`), Windows' own modules and the GPU drivers included (`ntdll.dll`, `vulkan-1.dll`).
 A clean log that fails is not shown: the page answers 500 and the log line `stored clean log refused by the
 validator` names nothing of it.

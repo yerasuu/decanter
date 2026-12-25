@@ -393,6 +393,16 @@ mod tests {
             "nvoglv64.dll",
             "amdvlk64.dll",
             "igvk64.dll",
+            "combase.dll",
+            "mmdevapi.dll",
+            "setupapi.dll",
+            "kernelbase.dll",
+            "ws2_32.dll",
+            "vcruntime140_1.dll",
+            "xinput1_3.dll",
+            "xinput1_4.dll",
+            "xinput9_1_0.dll",
+            "KERNEL32.DLL",
         ] {
             let line = format!("Host fault (signal 11) in C:\\x\\{module}+0x10, address 0x0");
             assert!(vocab::normalize(&line, Family::Psport).is_some(), "{module}");

@@ -29,7 +29,6 @@ const KNOWN: &[&str] = &[
     "libz",
     "libzstd",
     // C and C++ runtimes
-    "KERNELBASE",
     "libc",
     "libdl",
     "libgcc_s",
@@ -154,9 +153,15 @@ const KNOWN: &[&str] = &[
     "libkernel_web",
 ];
 
-/// Whether `name`, a file name already of an image's shape, is one of a listed image or a module of the
-/// PS4's system: `libSceFios2.prx`, Sony's prefix on a console's extension.
-pub fn is_known_image(name: &str) -> bool {
+/// Whether `extension` is of the files Windows loads code from. It takes their names in any case, and its own
+/// loader reports `KERNEL32.DLL` and `combase.dll` side by side.
+pub fn is_windows_extension(extension: &str) -> bool {
+    ["dll", "exe"].iter().any(|known| extension.eq_ignore_ascii_case(known))
+}
+
+/// Whether `name`, a file name already of an image's shape, is one of [`KNOWN`]; the case counts except in a
+/// Windows file.
+pub fn is_listed_image(name: &str) -> bool {
     let Some((stem, extension)) = name.rsplit_once('.') else {
         return false;
     };
@@ -164,10 +169,89 @@ pub fn is_known_image(name: &str) -> bool {
         .rsplit_once('-')
         .filter(|(_, version)| (1..=3).contains(&version.len()) && version.bytes().all(|b| b.is_ascii_digit()))
         .map_or(stem, |(base, _)| base);
-    KNOWN.contains(&stem)
-        || KNOWN.contains(&unversioned)
-        || (matches!(extension, "prx" | "sprx")
-            && stem
-                .strip_prefix("libSce")
-                .is_some_and(|module| module.starts_with(|c: char| c.is_ascii_uppercase())))
+    if is_windows_extension(extension) {
+        KNOWN
+            .iter()
+            .any(|known| known.eq_ignore_ascii_case(stem) || known.eq_ignore_ascii_case(unversioned))
+    } else {
+        KNOWN.contains(&stem) || KNOWN.contains(&unversioned)
+    }
+}
+
+/// Whether `name`, a file name already of an image's shape, is a listed one or a module of the PS4's system:
+/// `libSceFios2.prx`, Sony's prefix on a console's extension.
+pub fn is_known_image(name: &str) -> bool {
+    is_listed_image(name)
+        || name.rsplit_once('.').is_some_and(|(stem, extension)| {
+            matches!(extension, "prx" | "sprx")
+                && stem
+                    .strip_prefix("libSce")
+                    .is_some_and(|module| module.starts_with(|c: char| c.is_ascii_uppercase()))
+        })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::clean::is_reportable_image;
+    use crate::validate::rules::is_module;
+
+    fn is_named(name: &str) -> bool {
+        let (message, frame) = (is_reportable_image(name), is_module(name));
+        assert_eq!(message, frame, "a message and a frame disagree on {name}");
+        message
+    }
+
+    #[test]
+    fn every_listed_name_passes_and_in_any_case_only_as_a_windows_file() {
+        for stem in KNOWN {
+            let (upper, lower) = (stem.to_ascii_uppercase(), stem.to_ascii_lowercase());
+            for name in [
+                format!("{stem}.dll"),
+                format!("{upper}.DLL"),
+                format!("{lower}.dll"),
+                format!("{upper}.exe"),
+                format!("{stem}.so"),
+            ] {
+                assert!(is_named(&name), "{name}");
+            }
+            for other in [upper, lower].iter().filter(|other| other != stem) {
+                assert!(!KNOWN.contains(&other.as_str()), "{other} is listed twice");
+                assert!(!is_named(&format!("{other}.so")), "{other}.so");
+            }
+        }
+    }
+
+    #[test]
+    fn a_name_near_a_listed_one_is_refused() {
+        for name in [
+            "combase2.dll",
+            "my_combase.dll",
+            "combase-john.dll",
+            "combase.john.dll",
+            "combase_1.dll",
+            "john.combase.dll",
+            "ws2_32john.dll",
+            "ws2_33.dll",
+            "ws2-32.dll",
+            "vcruntime140_2.dll",
+            "xinput1_5.dll",
+            "xinput9_1_0_1.dll",
+            "KERNEL32JOHN.DLL",
+            "KERNEL32-1234.DLL",
+            "KERNEL32.DLL.john",
+            "KERNEL32.",
+            ".DLL",
+            "JOHN.DLL",
+            "JOHN32.DLL",
+            "LIBJOHN.DLL",
+            "LIBSCEFIOS2.DLL",
+            "libSceFios2.PRX",
+            "C:combase.dll",
+            "comb\u{e0}se.dll",
+            "\u{212a}ERNEL32.DLL",
+        ] {
+            assert!(!is_named(name), "{name}");
+        }
+    }
 }

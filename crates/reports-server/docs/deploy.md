@@ -361,9 +361,11 @@ subcommands `secret` and `user add` are the interface the server work delivers.
 
 - **Updating.** Update this server before releasing a decanter whose report rules accept more: a report is refused
   whole (422) over one value the server's copy of the rules does not know. The Windows modules in
-  `fault.frames[].module` (`ntdll.dll`, `vulkan-1.dll`) are such a change. The clean logs already stored stay
-  readable; after going back to a server from before clean log version 2, the pages of the logs stored since answer
-  500 until it is updated again (`docs/design.md`, "The public clean log").
+  `fault.frames[].module` (`ntdll.dll`, `vulkan-1.dll`) are such a change, and so are the listed names a message and a
+  frame take whatever their shape or case (`combase.dll`, `ws2_32.dll`, `KERNEL32.DLL`). The clean logs already stored
+  stay readable; after going back to a server from before clean log version 2, the pages of the logs stored since
+  answer 500 (after going back to one of version 2 without those names, only the pages that hold one) until it is
+  updated again (`docs/design.md`, "The public clean log").
 - **Flooded group.** Find it on the index, look at it with `GET /admin/reports?fingerprint=<fp>&day=<day>`, then
   hide it in one call (`POST /admin/groups/<fp>/hide`, reversible with `/restore`), resolve it, or delete it with its
   attachments (`DELETE /admin/groups/<fp>`). Hiding and deleting clear the cached index at once.

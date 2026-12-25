@@ -411,13 +411,16 @@ ERROR: cannot read /home/deck/data/Decanter/steamapps/psport/profiles/3cb00b65-3
     async fn a_new_log_publishes_only_listed_images() -> Test {
         let h = Harness::new()?;
         let log = "Host fault (signal 11) in /opt/libunlisted.so+0x10, address 0x0\n\
+                   Host fault (signal 11) in C:\\x\\UNLISTED.DLL+0x10, address 0x0\n\
+                   Host fault (signal 11) in C:\\Windows\\System32\\KERNEL32.DLL+0x30, address 0x0\n\
                    Host fault (signal 11) in /usr/lib/libvulkan_radeon.so+0x20, address 0x0\n";
         let id = h.report_with_log(PSPORT, log.as_bytes()).await?;
         let (status, page) = h.page(&format!("/r/{id}/log")).await?;
         assert_eq!(status, StatusCode::OK);
         assert!(page.contains("libvulkan_radeon.so+0x20"), "{page}");
-        assert!(!page.contains("libunlisted"), "{page}");
-        assert!(page.contains("1 mostradas y 1 omitidas"), "{page}");
+        assert!(page.contains("KERNEL32.DLL+0x30"), "{page}");
+        assert!(!page.to_lowercase().contains("unlisted"), "{page}");
+        assert!(page.contains("2 mostradas y 2 omitidas"), "{page}");
         Ok(())
     }
 }

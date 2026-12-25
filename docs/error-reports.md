@@ -41,12 +41,12 @@ Three layers keep them out:
    and output (`game_dir`, `log`, `before`, `after`) are never deserialized.
 2. **Closed vocabulary (#1034).** `failure.message` is not text: it is one of
    the known templates of psport's and decanter's messages with typed slots (a
-   call name, a code, an offset, an image name). An image or a constant is held to
+   call name, a code, an offset, an image name). A constant is held to
    the clean log's public rule and an image, there and in `fault.frames[].module`, to
-   a closed list as well (`crates/report/src/text/images.rs`), so a third-party
+   a closed list (`crates/report/src/text/images.rs`), so a third-party
    module's file name or a device's name never travels. The list holds Windows' own modules and the GPU drivers
-   (`ntdll.dll`, `vulkan-1.dll`, `nvoglv64.dll`); a frame may name any image a message may. A line that fits no
-   template is reported by its kind alone.
+   (`ntdll.dll`, `vulkan-1.dll`, `nvoglv64.dll`), matched in any case in a `.dll` or `.exe` (`KERNEL32.DLL`); a
+   frame may name any image a message may. A line that fits no template is reported by its kind alone.
 3. **Identity (#1034).** The client knows what the server cannot: the names of
    this machine and person. Before a report is built, decanter collects them and
    the builders refuse or drop any value that holds one. The server never
@@ -62,7 +62,8 @@ no code that reads them.
 
 The server refuses a whole report over one value it does not accept, so when these rules start to accept
 something new, **the report server is updated before a client that sends it is released**. That holds for the
-Windows modules in `fault.frames[].module`: a server without them answers 422 to every crash whose trace has one.
+Windows modules in `fault.frames[].module` and the listed names of any shape or case (`combase.dll`,
+`KERNEL32.DLL`): a server without them answers 422 to every crash that names one.
 
 A report that the rules reject is not produced: the preview and the CLI show the
 field and the rule that failed, never the value.

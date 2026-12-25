@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::schema::{Message, Product, Slot};
 use crate::sources::day_log::failing_line;
-use crate::text::{cap_line, is_known_image};
+use crate::text::{cap_line, is_known_image, is_listed_image};
 use crate::validate::{Rejection, Rule};
 use crate::vocab::{self, Family, MAX_LINE, Matcher};
 
@@ -235,11 +235,16 @@ fn is_public_call(name: &str) -> bool {
     })
 }
 
-/// A listed system image, a `lib` one (`libpsport-gpu.dll`, `libSceFios2.prx`) or a lowercase name
+/// By shape alone, for what no list settles: a console's module or a log stored under [`ImageRule::Shape`]. A
+/// system image, a `lib` one (`libpsport-gpu.dll`, `libSceFios2.prx`) or a lowercase name
 /// with a version or width in it (`vulkan-1.dll`, `nvoglv64.dll`); an executable's name is often
 /// the user's own, so a plain one is refused.
 fn is_public_image(name: &str) -> bool {
-    let Some((stem, _)) = name.rsplit_once('.') else {
+    // No log stored under the shape rule holds an extension in capitals, so it does not gain them.
+    let Some((stem, _)) = name
+        .rsplit_once('.')
+        .filter(|(_, extension)| extension.bytes().all(|b| b.is_ascii_lowercase()))
+    else {
         return false;
     };
     let parts_fit = |text: &str| {
@@ -298,9 +303,11 @@ fn is_public_slot(slot: &Slot, images: ImageRule) -> bool {
 }
 
 /// An image a report's message may name, which a fault's frames then may too: the extension of an
-/// executable on a public name from the closed list.
+/// executable on a name from the closed list. A listed name needs no shape of its own, because the public one
+/// refuses many that Windows has (`combase.dll`, `ws2_32.dll`); a console's module is known by its prefix alone, so
+/// the rest of its name is still held to it.
 pub fn is_reportable_image(name: &str) -> bool {
-    vocab::is_image(name) && is_public_image(name) && is_known_image(name)
+    vocab::is_image(name) && (is_listed_image(name) || (is_known_image(name) && is_public_image(name)))
 }
 
 /// What a report's message slots are held to beyond their shape. An image or a constant is read out of
@@ -497,7 +504,7 @@ mod tests {
 
     #[test]
     fn a_report_still_names_the_ports_and_the_systems_modules() {
-        for module in ["libpsport-gpu.dll", "vulkan-1.dll", "KERNELBASE.dll", "eboot.bin"] {
+        for module in LISTED.iter().chain(LISTED_OF_ANY_SHAPE) {
             let line =
                 format!("Host fault (signal 11) in C:\\x\\{module}+0x10 (_ZN6Vulkan10Rasterizer4DrawEbj), address 0x0");
             assert_eq!(
@@ -506,7 +513,7 @@ mod tests {
                     "psport.fault.host".to_owned(),
                     vec![
                         Slot::Number(11),
-                        Slot::Image(module.to_owned()),
+                        Slot::Image((*module).to_owned()),
                         Slot::Offset(16),
                         Slot::Call("_ZN6Vulkan10Rasterizer4DrawEbj".to_owned()),
                     ]
@@ -548,10 +555,20 @@ mod tests {
         "eboot.bin",
         "libSceFios2.prx",
     ];
+    /// Listed too, but of a shape the older rule refuses.
+    const LISTED_OF_ANY_SHAPE: &[&str] = &[
+        "combase.dll",
+        "mmdevapi.dll",
+        "kernelbase.dll",
+        "KERNEL32.DLL",
+        "ws2_32.dll",
+        "vcruntime140_1.dll",
+        "xinput9_1_0.dll",
+    ];
 
     #[test]
     fn a_new_clean_log_keeps_only_listed_images() -> Result<(), serde_json::Error> {
-        for (images, kept) in [(UNLISTED, 0), (LISTED, 1)] {
+        for (images, kept) in [(UNLISTED, 0), (LISTED, 1), (LISTED_OF_ANY_SHAPE, 1)] {
             for image in images {
                 let line = format!("Host fault (signal 11) in /home/x/{image}+0x10, address 0x0\n");
                 let log = clean_log(&line, Product::Psport, MAX_CLEAN_LINES);
@@ -567,7 +584,9 @@ mod tests {
         for image in UNLISTED.iter().chain(LISTED) {
             assert!(is_shown(&stored_log(1, image)), "{image}");
         }
-        assert!(!is_shown(&stored_log(1, "JohnsTrainer.dll")));
+        for image in ["JohnsTrainer.dll", "libjohn.DLL", "john2.DLL"] {
+            assert!(!is_shown(&stored_log(1, image)), "{image}");
+        }
     }
 
     #[test]
@@ -575,7 +594,7 @@ mod tests {
         for image in UNLISTED {
             assert!(!is_shown(&stored_log(CLEAN_VERSION, image)), "{image}");
         }
-        for image in LISTED {
+        for image in LISTED.iter().chain(LISTED_OF_ANY_SHAPE) {
             assert!(is_shown(&stored_log(CLEAN_VERSION, image)), "{image}");
         }
     }

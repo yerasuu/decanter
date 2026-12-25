@@ -7,6 +7,7 @@
 
 use super::classes::CLASSES;
 use crate::schema::Slot;
+use crate::text::is_windows_extension;
 
 #[derive(Clone, Copy, Debug)]
 pub enum Kind<'a> {
@@ -173,7 +174,7 @@ pub fn is_image(text: &str) -> bool {
     const EXTENSIONS: &[&str] = &["dll", "so", "prx", "sprx", "exe", "elf", "bin", "self", "dylib"];
     text.len() <= 64
         && text.rsplit_once('.').is_some_and(|(stem, extension)| {
-            EXTENSIONS.contains(&extension)
+            (EXTENSIONS.contains(&extension) || is_windows_extension(extension))
                 && !stem.is_empty()
                 && stem
                     .bytes()
