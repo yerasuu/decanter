@@ -232,7 +232,7 @@ ps.jobs.convert: Konvertierung
 ps.jobs.log_error: 'Das gesamte Protokoll konnte nicht gespeichert werden: %{error}'
 ps.jobs.start_error: 'Start nicht möglich: %{error}'
 ps.errors.create_dir: '%{dir} konnte nicht erstellt werden: %{error}'
-ps.errors.library_missing: 'Die Bibliothek des Profils (%{path}) existiert nicht. Wähle ihren neuen Ort unter Einstellungen › Konto › Ort ändern oder schließe ihren Datenträger wieder an.'
+ps.errors.library_missing: 'Die Bibliothek des Profils (%{path}) existiert nicht. Wenn du sie verschoben hast, klicke unter Speicher auf „Suchen“; liegt sie auf einem externen Laufwerk, schließe es wieder an.'
 ps.games.library_error: 'Der Bibliotheksordner konnte nicht verwendet werden: %{error}'
 ps.layouts.read_error: 'Die Layouts konnten nicht gelesen werden: %{error}'
 ps.play.prepare_error: '%{name} konnte nicht vorbereitet werden: %{error}'

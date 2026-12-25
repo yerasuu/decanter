@@ -26,6 +26,10 @@ chrome.unavailable.body: "找不到位于 %{path} 的游戏库。如果它在外
 chrome.unavailable.use: "使用 %{path}"
 chrome.unavailable.pick: "选择其他文件夹"
 chrome.unavailable.pick_title: "选择游戏库文件夹"
+chrome.unavailable.moved: '如果您移动了游戏库，请告诉 Decanter 它现在的位置。不会复制或创建任何内容。'
+chrome.unavailable.find: '查找'
+chrome.unavailable.find_title: '选择游戏库现在所在的文件夹'
+chrome.unavailable.not_a_library: '%{path} 中没有 Decanter 游戏库。未做任何更改。'
 chrome.passphrase.unlock_title: "解锁已保存的凭据"
 chrome.passphrase.unlock_body: "此系统没有可用的密钥环，因此您的 GOG 会话及其他凭据保存在本机的一个文件中，并使用您的口令加密。请输入口令以在本次会话中使用它们。"
 chrome.passphrase.unlock: "解锁"

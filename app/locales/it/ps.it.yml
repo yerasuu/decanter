@@ -232,7 +232,7 @@ ps.jobs.convert: conversione
 ps.jobs.log_error: "Impossibile salvare il log completo: %{error}"
 ps.jobs.start_error: "Impossibile avviare: %{error}"
 ps.errors.create_dir: "Impossibile creare %{dir}: %{error}"
-ps.errors.library_missing: "La libreria del profilo (%{path}) non esiste. Scegli la sua nuova posizione in Impostazioni › Account › Cambia posizione, o ricollega il suo disco."
+ps.errors.library_missing: 'La libreria del profilo (%{path}) non esiste. Se l''hai spostata, premi «Trovala» in Archiviazione; se è su un''unità esterna, ricollegala.'
 ps.games.library_error: "Impossibile usare la cartella della libreria: %{error}"
 ps.layouts.read_error: "Impossibile leggere i layout: %{error}"
 ps.play.prepare_error: "Impossibile preparare %{name}: %{error}"

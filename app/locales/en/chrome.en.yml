@@ -26,6 +26,10 @@ chrome.unavailable.body: The library at %{path} can't be found. If it's on an ex
 chrome.unavailable.use: Use %{path}
 chrome.unavailable.pick: Choose another folder
 chrome.unavailable.pick_title: Choose the library folder
+chrome.unavailable.moved: 'If you moved the library, show Decanter where it is now. Nothing is copied or created.'
+chrome.unavailable.find: 'Find it'
+chrome.unavailable.find_title: 'Choose the folder the library is in now'
+chrome.unavailable.not_a_library: 'There''s no Decanter library in %{path}. Nothing has been changed.'
 chrome.passphrase.unlock_title: Unlock saved credentials
 chrome.passphrase.unlock_body: There is no system keyring to use, so your GOG sessions and other credentials are in a file on this computer, encrypted with your passphrase. Type it to use them during this session.
 chrome.passphrase.unlock: Unlock

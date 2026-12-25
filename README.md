@@ -344,7 +344,9 @@ turned off in Ajustes > General.
   on each run, starting with the imports the game actually called.
 - **"Library unavailable".** The library in `libraries.toml` or
   `--library` cannot be found. If it is on an external drive, plug it in
-  and reopen decanter, or pick another folder.
+  and reopen decanter. If you moved it, press "Buscarla" ("Find it") and
+  choose where it is now, or pick another folder. Almacenamiento has the
+  same button for a library folder that is missing.
 - **Switching or moving a library is refused.** Close running games,
   installs and any other decanter window first.
 - **Exported games don't show in Steam.** Steam reads its shortcuts only

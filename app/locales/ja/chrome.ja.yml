@@ -26,6 +26,10 @@ chrome.unavailable.body: "%{path} のライブラリが見つかりません。�
 chrome.unavailable.use: "%{path} を使用"
 chrome.unavailable.pick: "別のフォルダーを選択"
 chrome.unavailable.pick_title: "ライブラリのフォルダーを選択"
+chrome.unavailable.moved: 'ライブラリを移動した場合は、現在の場所を Decanter に指定してください。コピーや作成は行われません。'
+chrome.unavailable.find: '場所を指定'
+chrome.unavailable.find_title: 'ライブラリが現在あるフォルダーを選択'
+chrome.unavailable.not_a_library: '%{path} に Decanter のライブラリはありません。何も変更されていません。'
 chrome.passphrase.unlock_title: "保存済みの認証情報のロックを解除"
 chrome.passphrase.unlock_body: "利用できるシステムのキーリングがないため、GOG のセッションなどの認証情報は、パスフレーズで暗号化されたファイルとしてこのコンピューターに保存されています。このセッションで使用するには、パスフレーズを入力してください。"
 chrome.passphrase.unlock: "ロック解除"

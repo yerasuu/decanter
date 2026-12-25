@@ -19,6 +19,8 @@ mod launcher_env;
 mod library;
 pub mod migrate;
 mod mounts;
+#[cfg(all(test, unix))]
+mod own_config;
 pub mod platform;
 pub mod private;
 mod profiles;

@@ -49,7 +49,7 @@ fails silently. Read from `develop` at 854da61. Columns:
 |---|---|---|---|---|---|
 | Default library root | `platform::default_library_dir()`, made by the first profile (`core::create_profile`) | Free space per mount | Keep; the first-run form could show the free space of the default and of the largest writable disk | Low | propose |
 | Profile library path equal to its database's library | Stored spelled out (a GUI library move writes it); goes stale when the folder is moved outside decanter, then `ps run` says "no game" (j261, #1257) | `bootstrap::active_root()` | Unset it at startup and after a move: unset already means "the library this database is in" and follows the folder | Low (same resolution) | done (commit 1) |
-| Profile library path missing (stale or unplugged) | Read as an empty library: `ps run` says "no game with the ID", the PS section makes `psport/games` under the missing path (`state/ps/mod.rs` `create_dir_all(&games)`), recreating the stale folder or filling an unplugged disk's mount point | `Path::is_dir()` | Report "the profile's library (<path>) isn't there" in `ps run`, `ps report` and the PS section; never create folders under a missing primary root; offer a repair in Ajustes › Cuenta (pick the new place, or point to a known root) | Low for the message, medium for the repair | #1257 (message); propose (repair UI) |
+| Profile library path missing (stale or unplugged) | Read as an empty library: `ps run` says "no game with the ID", the PS section makes `psport/games` under the missing path (`state/ps/mod.rs` `create_dir_all(&games)`), recreating the stale folder or filling an unplugged disk's mount point | `Path::is_dir()` | Report "the profile's library (<path>) isn't there" in `ps run`, `ps report` and the PS section; never create folders under a missing primary root; "Find it" in Storage and the PS section picks the new place (`core::find_library_folder`) | Low for the message, medium for the repair | #1257 (message); done (repair UI) |
 | Extra library folders unplugged | Skipped, listed as offline (`offline_library_folders`) | `is_dir()` | - | - | optimal |
 | Active library's disk missing | `views/unavailable.rs`; never creates the root | `bootstrap::unavailable_root()` | - | - | optimal |
 | `libraries.toml` missing, legacy `links.db` present | One-time migration into the library (`migrate::run`) | - | - | - | optimal |
@@ -84,7 +84,7 @@ fails silently. Read from `develop` at 854da61. Columns:
 |---|---|---|---|
 | Clean home (no `libraries.toml`, no db) | First-run screen, language from the system, library at the default path | - | optimal; owner test |
 | Moved library, `libraries.toml` updated, profile path spelled out | Profile reads the old place, "no game" (j261) | Commit 1 prevents it from now on; #1257 reports an already stale path | done / #1257 |
-| Moved library, `libraries.toml` not updated | Unavailable screen naming the old path | A "find it" action (pick the new folder, relocate the pointer) | propose |
+| Moved library, `libraries.toml` not updated | Unavailable screen naming the old path, with "Find it" (`bootstrap::relocate`) | - | done |
 | Unplugged disk (active root) | Unavailable screen | - | optimal |
 | Unplugged disk (profile's own root) | Empty library, and the PS section creates `psport/games` on the mount point | Report and don't create (#1257) | #1257 |
 | No network | Library from the cache; installs and first Proton download fail with their error | Confirm by hand | owner test |

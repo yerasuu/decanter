@@ -18,6 +18,7 @@ use crate::state::{AppState, Download, DownloadKey, MoveFinished, MoveKey, MoveQ
 use crate::theme;
 use crate::views::downloads;
 use crate::views::library::install_dialog::{dialog_frame, dialog_header};
+use crate::views::unavailable::pick_moved;
 use crate::widgets::menu;
 use crate::widgets::reveal::reveal;
 use crate::widgets::{ButtonKind, button, checkbox, progress_bar, tooltip};
@@ -555,6 +556,34 @@ impl StorageView {
             Err(err) => self.error = Some(err),
         }
         cx.notify();
+    }
+
+    /// Asks where `missing`, a folder that isn't there, was moved to, and follows it.
+    fn find_folder(missing: PathBuf, cx: &Context<Self>) {
+        let Some(profile_id) = AppState::get(cx).session.read(cx).active_profile.clone() else {
+            return;
+        };
+        cx.spawn(async move |this, cx| {
+            let Some(picked) = pick_moved().await else {
+                return;
+            };
+            let found = cx
+                .background_spawn(async move { crate::core::find_library_folder(&profile_id, &missing, &picked) })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                match found {
+                    Ok(root) => {
+                        this.error = None;
+                        this.chosen = Some(root);
+                        crate::state::Ps::library_found(cx);
+                        this.folders_changed(cx);
+                    }
+                    Err(err) => this.error = Some(err),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     fn mount_suggestions(&self, folders: &[Folder], cx: &Context<Self>) -> Vec<impl IntoElement + use<>> {
@@ -1193,6 +1222,7 @@ impl StorageView {
         let removable = !folder.primary && (count == 0 || !folder.present);
         let root = folder.root.clone();
         let default_root = folder.root.clone();
+        let missing_root = folder.root.clone();
         theme::card()
             .mb_4()
             .child(reveal(
@@ -1237,6 +1267,18 @@ impl StorageView {
                     )
                     .when(folder.present, |row| {
                         row.child(self.scan_button(index, &folder.root, cx))
+                    })
+                    .when(!folder.present, |row| {
+                        row.child(
+                            button(
+                                ("storage-find", index),
+                                ButtonKind::Primary,
+                                t!("chrome.unavailable.find"),
+                                false,
+                            )
+                            .tooltip(tooltip(t!("chrome.unavailable.moved")))
+                            .on_click(cx.listener(move |_, _, _, cx| Self::find_folder(missing_root.clone(), cx))),
+                        )
                     })
                     .when(!folder.is_default && folder.present, |row| {
                         row.child(

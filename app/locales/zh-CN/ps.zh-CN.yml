@@ -232,7 +232,7 @@ ps.jobs.convert: "转换"
 ps.jobs.log_error: "无法保存完整日志：%{error}"
 ps.jobs.start_error: "无法启动：%{error}"
 ps.errors.create_dir: "无法创建 %{dir}：%{error}"
-ps.errors.library_missing: "此配置文件的游戏库（%{path}）不存在。请在“设置 › 账户 › 更改位置”中选择其新位置，或重新接入其所在磁盘。"
+ps.errors.library_missing: '此配置文件的游戏库（%{path}）不存在。如果您移动了它，请在“存储”中点击“查找”；如果它在外接硬盘上，请重新接入。'
 ps.games.library_error: "无法使用游戏库文件夹：%{error}"
 ps.layouts.read_error: "无法读取布局：%{error}"
 ps.play.prepare_error: "无法准备 %{name}：%{error}"

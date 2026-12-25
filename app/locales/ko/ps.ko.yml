@@ -232,7 +232,7 @@ ps.jobs.convert: 변환
 ps.jobs.log_error: '전체 로그를 저장할 수 없습니다: %{error}'
 ps.jobs.start_error: '시작할 수 없습니다: %{error}'
 ps.errors.create_dir: '%{dir}을(를) 만들 수 없습니다: %{error}'
-ps.errors.library_missing: '프로필의 라이브러리가 없습니다: %{path}. 설정 › 계정 › 위치 변경에서 새 위치를 선택하거나 디스크를 다시 연결하세요.'
+ps.errors.library_missing: '프로필의 라이브러리가 없습니다: %{path}. 옮겼다면 저장 공간에서 ''찾기''를 누르고, 외장 드라이브에 있다면 다시 연결하세요.'
 ps.games.library_error: '라이브러리 폴더를 사용할 수 없습니다: %{error}'
 ps.layouts.read_error: '레이아웃을 읽을 수 없습니다: %{error}'
 ps.play.prepare_error: '%{name}을(를) 준비할 수 없습니다: %{error}'

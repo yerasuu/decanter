@@ -232,7 +232,7 @@ ps.jobs.convert: conversion
 ps.jobs.log_error: 'Impossible d’enregistrer le journal complet : %{error}'
 ps.jobs.start_error: 'Impossible de démarrer : %{error}'
 ps.errors.create_dir: 'Impossible de créer %{dir} : %{error}'
-ps.errors.library_missing: La bibliothèque du profil (%{path}) n’existe pas. Choisissez son nouvel emplacement dans Paramètres › Compte › Changer l’emplacement, ou rebranchez son disque.
+ps.errors.library_missing: 'La bibliothèque du profil (%{path}) n’existe pas. Si vous l’avez déplacée, cliquez sur « La retrouver » dans Stockage ; si elle est sur un disque externe, rebranchez-le.'
 ps.games.library_error: 'Impossible d’utiliser le dossier de la bibliothèque : %{error}'
 ps.layouts.read_error: 'Impossible de lire les dispositions : %{error}'
 ps.play.prepare_error: 'Impossible de préparer %{name} : %{error}'

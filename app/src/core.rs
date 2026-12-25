@@ -319,6 +319,55 @@ pub fn missing_library(profile_id: &str) -> Option<std::path::PathBuf> {
     (!path.is_dir()).then_some(path)
 }
 
+/// Follows `missing`, one of `profile_id`'s library folders, to `picked`, where the user says it is
+/// after moving it outside decanter, and returns the folder it is now. Nothing on disk is touched.
+pub fn find_library_folder(profile_id: &str, missing: &Path, picked: &Path) -> Result<PathBuf, Text> {
+    let root =
+        crate::achv_try!(decanter_core::bootstrap::library_folder_in(picked).ok_or_else(|| not_a_library(picked)));
+    let library = library_for_profile(profile_id)?;
+    if let Some(clash) = library
+        .roots()
+        .into_iter()
+        .filter(|existing| existing != missing && *existing != root)
+        .find(|existing| existing.starts_with(&root) || root.starts_with(existing))
+    {
+        return Err(Text::new("storage.errors.nested")
+            .arg("path", root.display())
+            .arg("folder", clash.display()));
+    }
+    crate::achv_try!(
+        db()?
+            .follow_moved_folder(missing, &root)
+            .inspect_err(|err| tracing::error!(profile_id, missing = %missing.display(), %err, "cannot follow the moved library folder"))
+            .map_err(|err| Text::new("storage.errors.add").arg("error", err))
+    );
+    forget_redundant_library_paths();
+    Ok(root)
+}
+
+/// Follows the active library, whose folder `missing` is gone, to `picked`, where the user says it
+/// is after moving it outside decanter.
+pub fn find_active_library(missing: &Path, picked: &Path) -> Result<(), Text> {
+    let root = crate::achv_try!(decanter_core::bootstrap::library_in(picked).ok_or_else(|| not_a_library(picked)));
+    crate::achv_try!(
+        decanter_core::bootstrap::relocate(missing, &root)
+            .inspect_err(|err| tracing::error!(missing = %missing.display(), %err, "cannot follow the moved library"))
+            .map_err(|err| Text::new("messages.errors.save_libraries").arg("error", err))
+    );
+    // The library is already found: what still names the old place inside it is only logged.
+    match db().map(|db| db.follow_moved_folder(missing, &root)) {
+        Ok(Ok(_)) => forget_redundant_library_paths(),
+        Ok(Err(err)) => tracing::warn!(root = %root.display(), %err, "cannot correct the paths in the moved library"),
+        // `db()` already warned about why.
+        Err(_) => {}
+    }
+    Ok(())
+}
+
+fn not_a_library(picked: &Path) -> Text {
+    Text::new("chrome.unavailable.not_a_library").arg("path", picked.display())
+}
+
 /// Makes `picked` (or the `steamapps` folder under it, the way Steam lays
 /// out a library folder) one more place `profile_id` keeps games, and
 /// returns that folder.
@@ -841,6 +890,45 @@ mod tests {
             found,
             [profile.clone(), profile.clone(), profile.clone(), profile, None]
         );
+        Ok(())
+    }
+
+    #[test]
+    fn a_profile_s_moved_library_is_found_again() -> Result<(), Box<dyn std::error::Error>> {
+        let Some(base) = crate::own_library::enter("core::tests::a_profile_s_moved_library_is_found_again")? else {
+            return Ok(());
+        };
+        let (old, new) = (base.join("old").join("steamapps"), base.join("new").join("steamapps"));
+        std::fs::create_dir_all(&old)?;
+        crate::own_library::install(&Library::new(&old), Storefront::Gog, "1", "2", "")?;
+        let db = Db::open_active()?;
+        db.upsert_profile("profile", "Profile", 0)?;
+        db.set_profile_library_path("profile", old.to_str())?;
+        std::fs::rename(base.join("old"), base.join("new"))?;
+        assert_eq!(missing_library("profile"), Some(old.clone()));
+
+        // A folder that holds no library leaves everything as it was, and isn't turned into one.
+        let empty = base.join("empty");
+        std::fs::create_dir_all(&empty)?;
+        for wrong in [&empty, &base.join("nowhere"), Path::new("relative")] {
+            let refused = find_library_folder("profile", &old, wrong).err();
+            assert!(refused.is_some_and(|err| err.is_or_wraps("chrome.unavailable.not_a_library")));
+        }
+        assert_eq!(std::fs::read_dir(&empty)?.count(), 0);
+        assert_eq!(missing_library("profile"), Some(old.clone()));
+
+        assert_eq!(
+            find_library_folder("profile", &old, &base.join("new")).ok(),
+            Some(new.clone())
+        );
+        assert_eq!(missing_library("profile"), None);
+        assert_eq!(library_for_profile("profile")?.root(), new);
+        assert!(!old.exists());
+
+        // Moved into the library its database is in: unset again, to follow that one.
+        std::fs::rename(&new, base.join("gone"))?;
+        assert_eq!(find_library_folder("profile", &new, &base).ok(), Some(base.clone()));
+        assert_eq!(db.profile_library_path("profile")?, None);
         Ok(())
     }
 

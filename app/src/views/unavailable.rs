@@ -19,6 +19,15 @@ pub struct Unavailable {
     error: Option<Text>,
 }
 
+/// Where the user says a library that went missing is now, or `None` when they gave up.
+pub async fn pick_moved() -> Option<PathBuf> {
+    rfd::AsyncFileDialog::new()
+        .set_title(t!("chrome.unavailable.find_title"))
+        .pick_folder()
+        .await
+        .map(|folder| folder.path().to_path_buf())
+}
+
 impl Unavailable {
     pub fn new(root: PathBuf) -> Self {
         let others = decanter_core::bootstrap::known_roots()
@@ -39,11 +48,32 @@ impl Unavailable {
             cx.notify();
             return;
         }
+        Self::reload(cx);
+    }
+
+    fn reload(cx: &mut Context<Self>) {
         let session = AppState::get(cx).session.clone();
         session.update(cx, |session, cx| {
             session.reload();
             cx.notify();
         });
+    }
+
+    fn find(&self, cx: &mut Context<Self>) {
+        let missing = self.root.clone();
+        cx.spawn(async move |this, cx| {
+            let Some(picked) = pick_moved().await else {
+                return;
+            };
+            let _ = this.update(cx, |this, cx| {
+                match crate::core::find_active_library(&missing, &picked) {
+                    Ok(()) => Self::reload(cx),
+                    Err(err) => this.error = Some(err),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     fn pick(&mut self, cx: &mut Context<Self>) {
@@ -92,6 +122,16 @@ impl Render for Unavailable {
                 .gap_3()
                 .child(theme::h1(t!("chrome.unavailable.title")))
                 .child(theme::muted(t!("chrome.unavailable.body", path = self.root.display())))
+                .child(theme::muted(t!("chrome.unavailable.moved")))
+                .child(
+                    button(
+                        "library-find",
+                        ButtonKind::Primary,
+                        t!("chrome.unavailable.find"),
+                        false,
+                    )
+                    .on_click(cx.listener(|this, _, _, cx| this.find(cx))),
+                )
                 .children(self.others.iter().enumerate().map(|(index, root)| {
                     let root = root.clone();
                     button(
@@ -105,7 +145,7 @@ impl Render for Unavailable {
                 .child(
                     button(
                         "library-pick",
-                        ButtonKind::Primary,
+                        ButtonKind::Secondary,
                         t!("chrome.unavailable.pick"),
                         false,
                     )

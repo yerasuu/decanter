@@ -187,6 +187,20 @@ impl Ps {
         });
     }
 
+    /// The profile's library, which wasn't there, was found: the PS data is placed in it as on a
+    /// profile switch. Nothing is created where the PS section was never opened.
+    pub fn library_found(cx: &mut App) {
+        let Some(global) = cx.try_global::<PsGlobal>() else {
+            return;
+        };
+        let ps = global.0.clone();
+        ps.update(cx, |ps, cx| {
+            ps.error = None;
+            ps.profile_id = None;
+            ps.sync_profile(cx);
+        });
+    }
+
     pub fn get(cx: &mut App) -> Entity<Self> {
         if let Some(global) = cx.try_global::<PsGlobal>() {
             return global.0.clone();
@@ -273,6 +287,12 @@ impl Ps {
 
     pub const fn scanning(&self) -> bool {
         self.scanning
+    }
+
+    /// The folder picked for the missing library isn't one: said where the missing one is.
+    pub fn library_not_found(&mut self, err: Text, cx: &mut Context<Self>) {
+        self.error = Some(err);
+        cx.notify();
     }
 
     pub const fn error(&self) -> Option<&Text> {

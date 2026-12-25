@@ -34,6 +34,7 @@ use crate::i18n::Text;
 pub(super) use crate::state::ps_display_title as display_title;
 use crate::state::{AppState, JobKey, Ps};
 use crate::theme::{self, Tone};
+use crate::views::unavailable::pick_moved;
 use crate::widgets::nav::{self, Step};
 use crate::widgets::{ButtonKind, InputEvent, TextInput, button, running_mark, sidebar_title, tooltip};
 use browser::BrowserView;
@@ -400,6 +401,69 @@ fn header(platform: Platform, count: usize) -> AnyElement {
         .into_any_element()
 }
 
+impl GamesView {
+    /// Asks where the profile's missing library was moved to, and follows it.
+    fn find_library(&self, cx: &Context<Self>) {
+        let Some(profile_id) = AppState::get(cx).session.read(cx).active_profile.clone() else {
+            return;
+        };
+        let ps = self.ps.clone();
+        cx.spawn(async move |_, cx| {
+            let Some(picked) = pick_moved().await else {
+                return;
+            };
+            let found = cx
+                .background_spawn(async move {
+                    crate::core::missing_library(&profile_id).map_or(Ok(()), |missing| {
+                        crate::core::find_library_folder(&profile_id, &missing, &picked).map(|_| ())
+                    })
+                })
+                .await;
+            cx.update(|cx| match found {
+                Ok(()) => {
+                    Ps::library_found(cx);
+                    AppState::get(cx)
+                        .library
+                        .clone()
+                        .update(cx, |library, cx| library.refresh_all_install_state(cx));
+                }
+                Err(err) => ps.update(cx, |ps, cx| ps.library_not_found(err, cx)),
+            });
+        })
+        .detach();
+    }
+
+    fn error_line(&self, err: Text, cx: &Context<Self>) -> impl IntoElement + use<> {
+        // Also after picking a wrong folder, so another can be tried.
+        let is_missing = [
+            "ps.errors.library_missing",
+            "chrome.unavailable.not_a_library",
+            "storage.errors.nested",
+        ]
+        .into_iter()
+        .any(|key| err.is_or_wraps(key));
+        div()
+            .p_4()
+            .flex()
+            .flex_col()
+            .items_start()
+            .gap_2()
+            .child(theme::error(err).w_full())
+            .when(is_missing, |line| {
+                line.child(
+                    button(
+                        "ps-find-library",
+                        ButtonKind::Primary,
+                        t!("chrome.unavailable.find"),
+                        false,
+                    )
+                    .tooltip(tooltip(t!("chrome.unavailable.moved")))
+                    .on_click(cx.listener(|this, _, _, cx| this.find_library(cx))),
+                )
+            })
+    }
+}
+
 impl Render for GamesView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let error = self.ps.read(cx).error().cloned();
@@ -445,7 +509,7 @@ impl Render for GamesView {
                     .h_full()
                     .flex()
                     .flex_col()
-                    .children(error.map(|err| div().p_4().child(theme::error(err))))
+                    .children(error.map(|err| self.error_line(err, cx)))
                     .child(div().flex_1().min_h_0().child(pane)),
             )
     }

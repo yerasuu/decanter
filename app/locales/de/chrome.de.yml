@@ -26,6 +26,10 @@ chrome.unavailable.body: Die Bibliothek unter %{path} wurde nicht gefunden. Lieg
 chrome.unavailable.use: '%{path} verwenden'
 chrome.unavailable.pick: Anderen Ordner wählen
 chrome.unavailable.pick_title: Bibliotheksordner wählen
+chrome.unavailable.moved: 'Wenn du die Bibliothek verschoben hast, zeige Decanter, wo sie jetzt liegt. Es wird nichts kopiert oder angelegt.'
+chrome.unavailable.find: 'Suchen'
+chrome.unavailable.find_title: 'Ordner wählen, in dem die Bibliothek jetzt liegt'
+chrome.unavailable.not_a_library: 'In %{path} liegt keine Decanter-Bibliothek. Es wurde nichts geändert.'
 chrome.passphrase.unlock_title: Gespeicherte Zugangsdaten entsperren
 chrome.passphrase.unlock_body: Es gibt keinen System-Keyring, daher liegen deine GOG-Sitzungen und anderen Zugangsdaten in einer Datei auf diesem Computer, verschlüsselt mit deiner Passphrase. Gib sie ein, um sie in dieser Sitzung zu nutzen.
 chrome.passphrase.unlock: Entsperren

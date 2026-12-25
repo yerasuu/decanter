@@ -232,7 +232,7 @@ ps.jobs.convert: "変換"
 ps.jobs.log_error: "ログ全体を保存できませんでした: %{error}"
 ps.jobs.start_error: "開始できませんでした: %{error}"
 ps.errors.create_dir: "%{dir} を作成できませんでした: %{error}"
-ps.errors.library_missing: "プロファイルのライブラリ(%{path})が存在しません。設定 › アカウント › 場所を変更 で新しい場所を選択するか、ディスクを接続し直してください。"
+ps.errors.library_missing: 'プロファイルのライブラリ(%{path})が存在しません。移動した場合は「ストレージ」で「場所を指定」を押し、外付けドライブにある場合は接続し直してください。'
 ps.games.library_error: "ライブラリフォルダーを使用できませんでした: %{error}"
 ps.layouts.read_error: "レイアウトを読み込めませんでした: %{error}"
 ps.play.prepare_error: "%{name} を準備できませんでした: %{error}"

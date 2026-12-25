@@ -26,6 +26,10 @@ chrome.unavailable.body: '라이브러리를 찾을 수 없습니다. 위치: %{
 chrome.unavailable.use: '사용: %{path}'
 chrome.unavailable.pick: 다른 폴더 선택
 chrome.unavailable.pick_title: 라이브러리 폴더 선택
+chrome.unavailable.moved: '라이브러리를 옮겼다면 지금 위치를 Decanter에 알려 주세요. 아무것도 복사하거나 만들지 않습니다.'
+chrome.unavailable.find: '찾기'
+chrome.unavailable.find_title: '라이브러리가 지금 있는 폴더 선택'
+chrome.unavailable.not_a_library: 'Decanter 라이브러리가 없는 폴더입니다: %{path}. 변경된 내용은 없습니다.'
 chrome.passphrase.unlock_title: 저장된 자격 증명 잠금 해제
 chrome.passphrase.unlock_body: 사용할 수 있는 시스템 키링이 없어서 GOG 세션과 기타 자격 증명이 암호 문구로 암호화되어 이 컴퓨터의 파일에 저장되어 있습니다. 이번 세션에서 사용하려면 암호 문구를 입력하세요.
 chrome.passphrase.unlock: 잠금 해제

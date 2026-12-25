@@ -26,6 +26,10 @@ chrome.unavailable.body: La bibliothèque située dans %{path} est introuvable. 
 chrome.unavailable.use: Utiliser %{path}
 chrome.unavailable.pick: Choisir un autre dossier
 chrome.unavailable.pick_title: Choisissez le dossier de la bibliothèque
+chrome.unavailable.moved: 'Si vous avez déplacé la bibliothèque, indiquez à Decanter où elle se trouve maintenant. Rien n’est copié ni créé.'
+chrome.unavailable.find: 'La retrouver'
+chrome.unavailable.find_title: 'Choisissez le dossier où se trouve maintenant la bibliothèque'
+chrome.unavailable.not_a_library: 'Il n’y a pas de bibliothèque Decanter dans %{path}. Rien n’a été modifié.'
 chrome.passphrase.unlock_title: Déverrouiller les identifiants enregistrés
 chrome.passphrase.unlock_body: 'Aucun trousseau système n’est disponible : vos sessions GOG et vos autres identifiants sont donc stockés dans un fichier sur cet ordinateur, chiffré avec votre phrase secrète. Saisissez-la pour les utiliser pendant cette session.'
 chrome.passphrase.unlock: Déverrouiller

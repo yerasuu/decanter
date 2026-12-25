@@ -232,7 +232,7 @@ ps.jobs.convert: conversão
 ps.jobs.log_error: 'Não foi possível salvar o registro completo: %{error}'
 ps.jobs.start_error: 'Não foi possível iniciar: %{error}'
 ps.errors.create_dir: 'Não foi possível criar %{dir}: %{error}'
-ps.errors.library_missing: 'A biblioteca do perfil (%{path}) não existe. Escolha o novo local dela em Configurações › Conta › Alterar local, ou conecte o disco dela de novo.'
+ps.errors.library_missing: 'A biblioteca do perfil (%{path}) não existe. Se você a moveu, clique em «Localizar» em Armazenamento; se ela estiver em um disco externo, conecte-o de novo.'
 ps.games.library_error: 'Não foi possível usar a pasta da biblioteca: %{error}'
 ps.layouts.read_error: 'Não foi possível ler os layouts: %{error}'
 ps.play.prepare_error: 'Não foi possível preparar %{name}: %{error}'

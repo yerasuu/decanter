@@ -17,6 +17,7 @@ mod games;
 mod hidden_folders;
 mod launch_options;
 mod library_caches;
+mod moved_folders;
 mod playtime;
 mod settings;
 mod steam_compat;
