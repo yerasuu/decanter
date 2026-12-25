@@ -2,11 +2,13 @@
 //! the delete code of a report is kept, so the file is private to its owner where the platform
 //! says so.
 
-use std::fs::{self, OpenOptions};
+use std::fs::{self, File, OpenOptions};
 use std::io::{self, Write as _};
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
+
+use decanter_core::private;
 
 use super::send::{Error, is_hex, is_id, server_of};
 use super::{Product, reports_dir};
@@ -46,16 +48,31 @@ fn failed(path: &Path, err: io::Error) -> Error {
     }
 }
 
-fn private_options() -> OpenOptions {
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt as _;
-        let mut options = OpenOptions::new();
-        options.mode(0o600);
-        options
-    }
-    #[cfg(not(unix))]
-    OpenOptions::new()
+/// Held while the file is read and changed, since a window and a command line may send and delete
+/// at once and the later write would drop the other's delete code. A file of its own because
+/// [`forget`] replaces the registry, and with it whatever lock it carried. `None` where the
+/// filesystem has no locks, since not recording the report would lose its code for certain.
+fn lock(path: &Path) -> Option<File> {
+    private::file_options()
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(path.with_added_extension("lock"))
+        .and_then(|file| file.lock().map(|()| file))
+        .inspect_err(|err| tracing::warn!(%err, "changing sent.jsonl without its lock"))
+        .ok()
+}
+
+/// `path` emptied and private to its owner before anything is written to it.
+fn create_private(path: &Path) -> io::Result<File> {
+    let file = private::file_options()
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .open(path)?;
+    #[cfg(windows)]
+    restrict_to_owner(path);
+    Ok(file)
 }
 
 /// Windows has no modes, so the file's access list is cut to this user, SYSTEM and Administrators
@@ -98,24 +115,36 @@ fn restrict_to_owner(path: &Path) {
     }
 }
 
+fn read(path: &Path) -> io::Result<Vec<u8>> {
+    match fs::read(path) {
+        Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(Vec::new()),
+        read => read,
+    }
+}
+
+/// As bytes, since one damaged line must not hide the others' delete codes.
+fn lines(bytes: &[u8]) -> impl Iterator<Item = &[u8]> {
+    bytes
+        .split(|&byte| byte == b'\n')
+        .filter(|line| !line.trim_ascii().is_empty())
+}
+
+fn parse(line: &[u8]) -> Option<Entry> {
+    serde_json::from_slice::<Entry>(line).ok().filter(Entry::is_valid)
+}
+
 pub fn load() -> Result<Vec<Entry>, Error> {
     let path = path();
-    let text = match fs::read_to_string(&path) {
-        Ok(text) => text,
-        Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
-        Err(err) => return Err(failed(&path, err)),
-    };
-    Ok(text
-        .lines()
-        .filter(|line| !line.trim().is_empty())
+    load_from(&path).map_err(|err| failed(&path, err))
+}
+
+fn load_from(path: &Path) -> io::Result<Vec<Entry>> {
+    Ok(lines(&read(path)?)
         .filter_map(|line| {
-            serde_json::from_str::<Entry>(line)
-                .ok()
-                .filter(Entry::is_valid)
-                .or_else(|| {
-                    tracing::warn!("skipped a line of sent.jsonl that is not a sent report");
-                    None
-                })
+            parse(line).or_else(|| {
+                tracing::warn!("skipped a line of sent.jsonl that is not a sent report");
+                None
+            })
         })
         .collect())
 }
@@ -132,53 +161,163 @@ pub fn find(fingerprint: &str, day: &str) -> Result<Option<Entry>, Error> {
 
 pub fn record(entry: &Entry) -> Result<(), Error> {
     let path = path();
-    let mut line = serde_json::to_string(entry).map_err(|err| failed(&path, io::Error::other(err)))?;
-    line.push('\n');
-    let append = || -> io::Result<()> {
-        if let Some(dir) = path.parent() {
-            decanter_core::private::create_dir(dir)?;
-        }
-        #[cfg(windows)]
-        let is_new = !path.exists();
-        private_options()
-            .append(true)
-            .create(true)
-            .open(&path)?
-            .write_all(line.as_bytes())?;
-        #[cfg(windows)]
-        if is_new {
-            restrict_to_owner(&path);
-        }
-        Ok(())
-    };
-    append().map_err(|err| failed(&path, err))
+    record_in(&path, entry).map_err(|err| failed(&path, err))
+}
+
+fn record_in(path: &Path, entry: &Entry) -> io::Result<()> {
+    let mut line = serde_json::to_vec(entry).map_err(io::Error::other)?;
+    line.push(b'\n');
+    if let Some(dir) = path.parent() {
+        private::create_dir(dir)?;
+    }
+    let _lock = lock(path);
+    let recorded = read(path)?;
+    if recorded.is_empty() {
+        drop(create_private(path)?);
+    } else if !recorded.ends_with(b"\n") {
+        // A write cut short; otherwise this report would join its line and neither would be read.
+        line.insert(0, b'\n');
+    }
+    let mut file = OpenOptions::new().append(true).open(path)?;
+    file.write_all(&line)?;
+    file.sync_all()
 }
 
 /// Rewrites the file without `id`, through a private temporary file renamed over it, so a failure
-/// half-way leaves the old file whole.
+/// half-way leaves the old file whole. Lines that are not a sent report stay as they are: a damaged
+/// one may still hold a delete code the player can read.
 pub fn forget(id: &str) -> Result<(), Error> {
     let path = path();
-    let kept = load()?.into_iter().filter(|entry| entry.id != id).try_fold(
-        String::new(),
-        |mut text, entry| -> Result<String, Error> {
-            text.push_str(&serde_json::to_string(&entry).map_err(|err| failed(&path, io::Error::other(err)))?);
-            text.push('\n');
-            Ok(text)
-        },
-    )?;
-    let rewrite = || -> io::Result<()> {
-        let mut temp = path.as_os_str().to_owned();
-        temp.push(".tmp");
-        let temp = PathBuf::from(temp);
-        private_options()
-            .write(true)
-            .create(true)
-            .truncate(true)
-            .open(&temp)?
-            .write_all(kept.as_bytes())?;
-        #[cfg(windows)]
-        restrict_to_owner(&temp);
-        fs::rename(&temp, &path)
-    };
-    rewrite().map_err(|err| failed(&path, err))
+    forget_in(&path, id).map_err(|err| failed(&path, err))
+}
+
+fn forget_in(path: &Path, id: &str) -> io::Result<()> {
+    let _lock = lock(path);
+    let recorded = read(path)?;
+    let mut kept = Vec::with_capacity(recorded.len());
+    for line in lines(&recorded).filter(|line| parse(line).is_none_or(|entry| entry.id != id)) {
+        kept.extend_from_slice(line);
+        kept.push(b'\n');
+    }
+    let temp = path.with_added_extension("tmp");
+    let mut file = create_private(&temp)?;
+    file.write_all(&kept)?;
+    file.sync_all()?;
+    drop(file);
+    fs::rename(&temp, path)?;
+    #[cfg(unix)]
+    if let Some(dir) = path.parent()
+        && let Err(err) = File::open(dir).and_then(|folder| folder.sync_all())
+    {
+        tracing::debug!(%err, "reports folder not synced after a report was forgotten");
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    type TestResult = Result<(), Box<dyn std::error::Error>>;
+
+    struct Registry(PathBuf);
+
+    impl Registry {
+        fn new(name: &str) -> io::Result<Self> {
+            let dir = std::env::temp_dir().join(format!("decanter-sent-{name}-{}", std::process::id()));
+            fs::create_dir_all(&dir)?;
+            Ok(Self(dir))
+        }
+
+        fn path(&self) -> PathBuf {
+            self.0.join("sent.jsonl")
+        }
+
+        fn ids(&self) -> io::Result<Vec<String>> {
+            Ok(load_from(&self.path())?.into_iter().map(|entry| entry.id).collect())
+        }
+    }
+
+    impl Drop for Registry {
+        fn drop(&mut self) {
+            drop(fs::remove_dir_all(&self.0));
+        }
+    }
+
+    fn entry(number: u32) -> Entry {
+        let id = format!("d{number:032x}");
+        Entry {
+            url: format!("https://reports.example/r/{id}"),
+            id,
+            delete_code: format!("{number:032x}"),
+            fingerprint: format!("{number:016x}"),
+            product: Product::Decanter,
+            day: "2026-12-25".to_owned(),
+        }
+    }
+    #[test]
+    fn forgetting_a_report_keeps_the_lines_that_do_not_parse() -> TestResult {
+        let registry = Registry::new("damaged")?;
+        let path = registry.path();
+        record_in(&path, &entry(1))?;
+        let damaged = b"{\"id\":\"d2\",\"delete_code\":\"abc\xFF".as_slice();
+        let mut text = fs::read(&path)?;
+        text.extend_from_slice(damaged);
+        text.push(b'\n');
+        fs::write(&path, text)?;
+        record_in(&path, &entry(3))?;
+
+        forget_in(&path, &entry(1).id)?;
+
+        assert_eq!(registry.ids()?, [entry(3).id]);
+        assert!(lines(&fs::read(&path)?).any(|line| line == damaged));
+        Ok(())
+    }
+
+    #[test]
+    fn a_report_recorded_after_a_write_cut_short_is_read() -> TestResult {
+        let registry = Registry::new("cut")?;
+        fs::write(registry.path(), "{\"id\":")?;
+        record_in(&registry.path(), &entry(1))?;
+        assert_eq!(registry.ids()?, [entry(1).id]);
+        Ok(())
+    }
+
+    #[test]
+    fn reports_recorded_while_others_are_forgotten_are_kept() -> TestResult {
+        const REPORTS: u32 = 40;
+        let registry = Registry::new("race")?;
+        let path = registry.path();
+        for number in 0..REPORTS {
+            record_in(&path, &entry(number))?;
+        }
+        std::thread::scope(|scope| {
+            let recording =
+                scope.spawn(|| (REPORTS..2 * REPORTS).try_for_each(|number| record_in(&path, &entry(number))));
+            let forgetting = scope.spawn(|| (0..REPORTS).try_for_each(|number| forget_in(&path, &entry(number).id)));
+            [recording, forgetting]
+                .into_iter()
+                .try_for_each(|thread| thread.join().map_err(|_| io::Error::other("a writer stopped"))?)
+        })?;
+        assert_eq!(
+            registry.ids()?,
+            (REPORTS..2 * REPORTS)
+                .map(|number| entry(number).id)
+                .collect::<Vec<_>>()
+        );
+        Ok(())
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_registry_is_its_owners_alone() -> TestResult {
+        use std::os::unix::fs::PermissionsExt as _;
+        let registry = Registry::new("mode")?;
+        let path = registry.path();
+        record_in(&path, &entry(1))?;
+        assert_eq!(fs::metadata(&path)?.permissions().mode() & 0o777, 0o600);
+        forget_in(&path, &entry(1).id)?;
+        assert_eq!(fs::metadata(&path)?.permissions().mode() & 0o777, 0o600);
+        Ok(())
+    }
 }
