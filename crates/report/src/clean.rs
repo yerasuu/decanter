@@ -273,6 +273,24 @@ fn is_public_slot(slot: &Slot) -> bool {
     }
 }
 
+/// What a report's message slots are held to beyond their shape. An image or a constant is read out of
+/// text the port does not write (a module path, a driver's words), so it could be a third-party file
+/// or a device; a call is the port's own function or an import, and holding it to the public rule
+/// would drop mangled symbols and one-word functions, which tell one failure from another.
+pub fn is_reportable_slot(slot: &Slot) -> bool {
+    match slot {
+        Slot::Image(_) | Slot::Const(_) => is_public_slot(slot),
+        Slot::Call(_)
+        | Slot::Vuid(_)
+        | Slot::Number(_)
+        | Slot::Offset(_)
+        | Slot::Code(_)
+        | Slot::Version(_)
+        | Slot::Class(_)
+        | Slot::Choice(_) => true,
+    }
+}
+
 fn is_public(message: &Message) -> bool {
     message.slots.iter().all(is_public_slot)
         && message
@@ -396,4 +414,79 @@ pub fn validate_clean_log(bytes: &[u8], product: Product) -> Result<CleanLog, Ve
 #[must_use]
 pub fn message_text(message: &Message, product: Product) -> Option<String> {
     vocab::render(message, family(product))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::validate::validate;
+    use crate::vocab::normalize;
+
+    fn named(line: &str) -> Option<(String, Vec<Slot>)> {
+        normalize(line, Family::Psport).map(|message| (message.template, message.slots))
+    }
+
+    fn report(template: &str, slots: &str) -> String {
+        format!(
+            r#"{{"schema":2,"product":"psport","date":"2026-12-25","decanter":{{}},"psport":{{}},"system":{{"os":"linux"}},"game":{{"title_id":"CUSA03173"}},"failure":{{"kind":"crash","count":1,"message":{{"template":"{template}","slots":[{slots}]}}}}}}"#
+        )
+    }
+
+    fn image_report(image: &str) -> String {
+        report(
+            "psport.fault.host_image",
+            &format!(
+                r#"{{"type":"number","value":11}},{{"type":"image","value":"{image}"}},{{"type":"offset","value":16}}"#
+            ),
+        )
+    }
+
+    #[test]
+    fn a_report_never_names_a_third_party_module() {
+        for module in ["JohnsTrainer.dll", "my-overlay.so", "Game.exe"] {
+            let line = format!("Host fault (signal 11) in /home/x/{module}+0x10 (Hook), address 0x0");
+            assert_eq!(named(&line), None, "{module}");
+            let rejected = validate(image_report(module).as_bytes()).err().unwrap_or_default();
+            assert!(
+                rejected
+                    .iter()
+                    .any(|r| r.path == "failure.message.slots[1]" && r.rule == Rule::BadSlot),
+                "{module}: {rejected:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_report_still_names_the_ports_and_the_systems_modules() {
+        for module in ["libpsport-gpu.dll", "vulkan-1.dll", "KERNELBASE.dll", "eboot.bin"] {
+            let line =
+                format!("Host fault (signal 11) in C:\\x\\{module}+0x10 (_ZN6Vulkan10Rasterizer4DrawEbj), address 0x0");
+            assert_eq!(
+                named(&line),
+                Some((
+                    "psport.fault.host".to_owned(),
+                    vec![
+                        Slot::Number(11),
+                        Slot::Image(module.to_owned()),
+                        Slot::Offset(16),
+                        Slot::Call("_ZN6Vulkan10Rasterizer4DrawEbj".to_owned()),
+                    ]
+                ))
+            );
+            assert!(validate(image_report(module).as_bytes()).is_ok(), "{module}");
+        }
+    }
+
+    #[test]
+    fn a_device_name_read_as_a_constant_leaves_the_rest_of_the_line() {
+        let line = |body: &str| format!("GPU [Render] <Error> window.cpp:12 Present: {body}");
+        assert_eq!(
+            named(&line("DELL rejected the mode")).map(|(template, _)| template),
+            Some("psport.gpu.other".to_owned())
+        );
+        assert_eq!(
+            named(&line("VK_ERROR_DEVICE_LOST after submit")).map(|(template, _)| template),
+            Some("psport.gpu.const".to_owned())
+        );
+    }
 }

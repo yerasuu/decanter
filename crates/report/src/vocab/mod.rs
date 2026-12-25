@@ -14,6 +14,7 @@ mod psport;
 
 use pattern::{Kind, Segment};
 
+use crate::clean::is_reportable_slot;
 use crate::schema::{Cause, Message, Slot};
 use crate::validate::{Rejection, Rule};
 
@@ -77,13 +78,14 @@ fn cause_of(text: &str) -> Option<Cause> {
 }
 
 /// The template a failure line is an instance of, with its slot values; `None` when the line
-/// matches no template, so the report says only the failure's kind.
+/// matches no template, so the report says only the failure's kind. A template whose slots hold a name
+/// a report may not carry is passed over, so a later one that discards that name can still match.
 #[must_use]
 pub fn normalize(raw: &str, family: Family) -> Option<Message> {
     let line = flatten(raw)?;
     family.templates().find_map(|template| {
         let segments = pattern::parse(template.pattern)?;
-        instance(template.id, &segments, &line, family)
+        instance(template.id, &segments, &line, family).filter(|message| message.slots.iter().all(is_reportable_slot))
     })
 }
 
@@ -133,9 +135,15 @@ fn check_part(path: &str, id: &str, slots: &[Slot], tables: Tables, out: &mut Ve
     }
 }
 
-/// Every way a received message departs from the vocabulary of its product.
+/// Every way a received message departs from the vocabulary of its product, or names what a report may not.
 pub fn check(message: &Message, family: Family, out: &mut Vec<Rejection>) {
-    check_at("failure.message", message, family, out);
+    let path = "failure.message";
+    check_at(path, message, family, out);
+    for (index, slot) in message.slots.iter().enumerate() {
+        if !is_reportable_slot(slot) {
+            out.push(Rejection::new(format!("{path}.slots[{index}]"), Rule::BadSlot));
+        }
+    }
 }
 
 /// [`check`] for a message that is not a report's failure (a line of a clean log), named by `path`.
@@ -165,7 +173,7 @@ impl Matcher {
         Self { family, templates }
     }
 
-    /// Same answer as [`normalize`].
+    /// As [`normalize`], but by shape alone: the caller holds the slots to its own rule.
     pub fn normalize(&self, raw: &str) -> Option<Message> {
         let line = flatten(raw)?;
         self.templates

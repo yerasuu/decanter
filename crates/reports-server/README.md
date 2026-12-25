@@ -179,7 +179,7 @@ and hold no report contents and no addresses.
   are not echoed or logged. Attachments are the one private, optional exception: kept in the
   bucket as encrypted blobs under generated names, never served except to the admin. The server reads them once,
   at upload, through `decanter_report::clean_log` to build their public **clean log**: only lines that are instances
-  of the report vocabulary's templates, kept as template id and typed slots (with stricter slot rules than reports,
+  of the report vocabulary's templates, kept as template id and typed slots (with stricter call and valid-usage id rules than reports,
   `docs/design.md`), never text of the log; it is re-validated by `validate_clean_log` on every read and not shown
   if it fails.
 - **Rate limits.** In memory only, per client address; restarting resets them. Uploads and attachment uploads
