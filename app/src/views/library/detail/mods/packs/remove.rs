@@ -240,16 +240,20 @@ fn remove(mods: &GameMods, id: &PackId, doomed: &[ModId]) -> Result<(usize, usiz
             }
         }
     }
-    for path in [
-        decanter_modpack::pack_file(mods.dir(), id),
-        decanter_modpack::local_file(mods.dir(), id),
-    ] {
-        match fs::remove_file(&path) {
-            Ok(()) => {}
-            Err(err) if err.kind() == io::ErrorKind::NotFound => {}
-            Err(err) => return Err(Text::verbatim(format!("{}: {err}", path.display()))),
+    // Alone, so that an edit being saved elsewhere can't put the pack back.
+    mods.alone_with_packs(|| {
+        for path in [
+            decanter_modpack::pack_file(mods.dir(), id),
+            decanter_modpack::local_file(mods.dir(), id),
+        ] {
+            match fs::remove_file(&path) {
+                Ok(()) => {}
+                Err(err) if err.kind() == io::ErrorKind::NotFound => {}
+                Err(err) => return Err(Text::verbatim(format!("{}: {err}", path.display()))),
+            }
         }
-    }
+        Ok(())
+    })?;
     tracing::info!(pack = %id, removed, failed, "mod pack removed");
     Ok((removed, failed))
 }

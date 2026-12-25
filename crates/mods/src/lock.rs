@@ -23,6 +23,9 @@ pub(crate) enum Guarded {
     /// A Steam game's install with its ledger and saved files, for a whole pass. Apart from the
     /// records because a pass may copy for minutes, which no toggle should wait for.
     Install,
+    /// The game's pack files and their notes. Taken before the others, since applying a pack changes
+    /// the records while it holds this.
+    Packs,
 }
 
 impl Guarded {
@@ -30,6 +33,7 @@ impl Guarded {
         match self {
             Self::Records => "records",
             Self::Install => "install",
+            Self::Packs => "packs",
         }
     }
 }
@@ -66,13 +70,25 @@ fn across_processes(dir: &Path, guarded: Guarded) -> Option<File> {
         .ok()
 }
 
+fn locked<T>(dir: &Path, guarded: Guarded, work: impl FnOnce() -> T) -> T {
+    let caller = in_process(dir, guarded);
+    let _caller = caller.lock().unwrap_or_else(PoisonError::into_inner);
+    let _process = across_processes(dir, guarded);
+    work()
+}
+
 impl GameMods {
     /// Does `work` once nobody else has `guarded`, waiting for whoever has it.
     pub(crate) fn alone<T>(&self, guarded: Guarded, work: impl FnOnce() -> Result<T>) -> Result<T> {
-        let caller = in_process(&self.dir, guarded);
-        let _caller = caller.lock().unwrap_or_else(PoisonError::into_inner);
-        let _process = across_processes(&self.dir, guarded);
-        work()
+        locked(&self.dir, guarded, work)
+    }
+
+    /// Does `work` once nobody else is writing the game's pack files, for whoever reads one and
+    /// writes it back. `work` must not call this again, which would wait for itself; it may change
+    /// the mods.
+    #[inline]
+    pub fn alone_with_packs<T>(&self, work: impl FnOnce() -> T) -> T {
+        locked(&self.dir, Guarded::Packs, work)
     }
 }
 

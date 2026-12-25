@@ -7,7 +7,7 @@
 use std::io;
 use std::path::Path;
 
-use decanter_mods::{DllOverride, ModPath};
+use decanter_mods::{DllOverride, GameMods, ModPath};
 
 use crate::{EntryKey, Error, MAX_PACK_BYTES, Md5, PackId, Result, Sha256, file, raw};
 
@@ -223,6 +223,27 @@ impl Pack {
         file::write_replacing(path, &self.to_toml()?)
     }
 
+    /// Stores the pack over `base`, the stored one it was edited from, only while that is still
+    /// what the game has: another decanter process may have the same pack open.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Changed`] or [`Error::Removed`] when it is not, with nothing written, and otherwise
+    /// as [`Pack::read`] and [`Pack::write`].
+    #[inline]
+    pub fn save_over(&self, base: &Self, mods: &GameMods) -> Result<()> {
+        let path = file::pack_file(mods.dir(), &base.id);
+        mods.alone_with_packs(|| {
+            let bytes = file::read_capped(&path)?.ok_or(Error::Removed)?;
+            // The whole pack rather than its revision, which an edit by hand leaves alone; `base` as a
+            // read gives it, since one just made in memory may hold text that parsing trims.
+            if raw::encode(&Self::parse(&bytes)?)? != raw::encode(&Self::parse(raw::encode(base)?.as_bytes())?)? {
+                return Err(Error::Changed);
+            }
+            self.write(&path)
+        })
+    }
+
     #[must_use]
     #[inline]
     pub fn entry(&self, key: &EntryKey) -> Option<&Entry> {
@@ -261,5 +282,53 @@ impl Entry {
     #[inline]
     pub const fn is_shareable(&self) -> bool {
         !matches!(self.source, Source::Local { .. }) || self.sha256.is_some()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use decanter_mods::Store;
+
+    use super::*;
+
+    #[test]
+    fn of_edits_made_at_once_one_is_kept_and_the_rest_are_told() -> core::result::Result<(), Box<dyn core::error::Error>>
+    {
+        let root = std::env::temp_dir().join(format!("decanter-modpack-save-{}", uuid::Uuid::new_v4()));
+        let mods = GameMods::new(&root.join("common/Game"), Store::Gog, "2")?;
+        let base = Pack::new(" Shared ".to_owned());
+        let path = file::pack_file(mods.dir(), &base.id);
+        base.write(&path)?;
+        let save = &|name: &str| {
+            let mut edited = base.clone();
+            name.clone_into(&mut edited.name);
+            edited.save_over(&base, &mods)
+        };
+        let names = ["One", "Two", "Three", "Four"];
+        let saved: Vec<_> = std::thread::scope(|scope| {
+            names
+                .map(|name| scope.spawn(move || (name, save(name))))
+                .into_iter()
+                .filter_map(|writer| writer.join().ok())
+                .collect()
+        });
+        let kept = Pack::read(&path).map(|pack| pack.name);
+        std::fs::remove_file(&path)?;
+        let removed = save("Five");
+        let is_back = path.exists();
+        std::fs::remove_dir_all(&root)?;
+        let winners: Vec<_> = saved
+            .iter()
+            .filter_map(|(name, outcome)| outcome.is_ok().then_some(*name))
+            .collect();
+        let told = saved
+            .iter()
+            .filter(|(_, outcome)| matches!(outcome, Err(Error::Changed)))
+            .count();
+        assert_eq!(winners, [kept?]);
+        assert_eq!(told, 3);
+        assert!(matches!(removed, Err(Error::Removed)));
+        assert!(!is_back);
+        Ok(())
     }
 }

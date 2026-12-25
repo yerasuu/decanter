@@ -168,7 +168,7 @@ pub(super) async fn execute(run: Run, job: Job) -> Summary {
         Job::NexusDownload { key } => vec![(key, None)],
     };
     tracing::info!(pack = %pack.id, entries = queue.len(), "mod pack apply started");
-    let arranged = settle(&mods, &account, &plan, &queue, &mut notes, &pack.id).await;
+    let arranged = settle(&mods, &account, &plan, &queue, &mut notes).await;
     if let Err(text) = arranged {
         summary.failed.push((pack.name.clone(), text));
         return summary;
@@ -228,7 +228,7 @@ pub(super) async fn execute(run: Run, job: Job) -> Summary {
                 summary.failed.push((name, text));
             }
         }
-        if let Err(text) = settle(&mods, &account, &plan, &queue, &mut notes, &pack.id).await {
+        if let Err(text) = settle(&mods, &account, &plan, &queue, &mut notes).await {
             summary.failed.push((pack.name.clone(), text));
             break;
         }
@@ -250,24 +250,29 @@ async fn settle(
     plan: &Plan,
     queued: &[(EntryKey, Option<PathBuf>)],
     notes: &mut LocalNotes,
-    pack: &decanter_modpack::PackId,
 ) -> Result<(), Text> {
     let mut settled = plan.clone();
     for (key, _) in queued {
         settled.failed(key);
     }
-    let (mods, account, mut written, pack) = (mods.clone(), account.to_owned(), notes.clone(), pack.clone());
-    let notes_out = tokio::task::spawn_blocking(move || {
-        arrange(&mods, &account, &settled, &mut written)?;
-        written
-            .write(&decanter_modpack::local_file(mods.dir(), &pack))
-            .map_err(Text::verbatim)?;
-        Ok::<_, Text>(written)
-    })
-    .await
-    .map_err(Text::verbatim)??;
-    *notes = notes_out;
+    let (mods, account, known) = (mods.clone(), account.to_owned(), notes.clone());
+    *notes = tokio::task::spawn_blocking(move || write_settled(&mods, &account, &settled, known))
+        .await
+        .map_err(Text::verbatim)??;
     Ok(())
+}
+
+/// On top of the notes as they are stored now, not as this run last `known` them, because another
+/// decanter applying the same pack records there which mods it installed.
+fn write_settled(mods: &GameMods, account: &str, settled: &Plan, known: LocalNotes) -> Result<LocalNotes, Text> {
+    mods.alone_with_packs(|| {
+        let mut notes = super::read_notes(mods, known.pack()).unwrap_or(known);
+        arrange(mods, account, settled, &mut notes)?;
+        notes
+            .write(&decanter_modpack::local_file(mods.dir(), notes.pack()))
+            .map_err(Text::verbatim)?;
+        Ok(notes)
+    })
 }
 
 /// Every present entry into the pack's block, in the plan's order, on or off as the plan says;
@@ -656,4 +661,38 @@ fn import(
         id: manifest.id,
         is_duplicate: false,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use decanter_mods::Store;
+
+    use super::*;
+
+    #[test]
+    fn what_another_apply_noted_is_kept() -> Result<(), Box<dyn core::error::Error>> {
+        let root = std::env::temp_dir().join(format!("decanter-pack-notes-{}", uuid::Uuid::new_v4()));
+        let mods = GameMods::new(&root.join("common/Game"), Store::Gog, "2")?;
+        let pack = Pack::new("Shared".to_owned());
+        let known = LocalNotes::new(pack.id.clone());
+        let mut elsewhere = known.clone();
+        let brought = ModId::parse(&uuid::Uuid::new_v4().to_string())?;
+        elsewhere.record(
+            "brought".parse().map_err(|reason| format!("{reason}"))?,
+            brought.clone(),
+            true,
+        );
+        let path = decanter_modpack::local_file(mods.dir(), &pack.id);
+        elsewhere.write(&path)?;
+        let resolution = decanter_modpack::resolve(&pack, &[])?;
+        let plan = Plan::new(&pack, &resolution, &decanter_modpack::diff(&pack, &[], None), |_| {
+            decanter_modpack::Availability::Unavailable
+        })?;
+        let settled = write_settled(&mods, "account", &plan, known).map(|_| ());
+        let kept = LocalNotes::read(&path);
+        std::fs::remove_dir_all(&root)?;
+        settled.map_err(|text| text.to_string())?;
+        assert!(kept?.is_some_and(|notes| notes.installed().any(|id| *id == brought)));
+        Ok(())
+    }
 }

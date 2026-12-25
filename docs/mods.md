@@ -316,8 +316,10 @@ pack's entries, or its apply plan and progress, on the right.
 - Editing: rename, ↑ and ↓ (refused when a `requires` edge would break; a move that hands an installed mod's file or
   DLL to another asks first, computed with `GameMods::preview_order`), the checkbox (`enabled`), *Fijada* / *La más
   reciente* (`track`, not for local entries) and × (the entry and every edge naming it). Each save bumps `revision`
-  and writes through `Pack::write`, which re-reads what it wrote; every pack file read goes through `Pack::parse`, and
-  a file that does not hold up is listed with the reason so it can still be removed.
+  and writes through `Pack::save_over`: under the lock every decanter process takes for the game's pack files, and only
+  while the stored pack is still the one the edit started from. Otherwise nothing is written and the tab says so and
+  shows the pack as it is now. Every pack file read goes through `Pack::parse`, and a file that does not hold up is
+  listed with the reason so it can still be removed.
 - *Aplicar...* first makes a plan, on that click: the Thunderstore listing when a Thunderstore entry is missing (its
   cache, refreshed when stale), and with the Nexus switch on and a Nexus entry missing, the account (Premium or not).
   The plan lists each step in the resolved sequence (the listing's dependencies between the pack's Thunderstore

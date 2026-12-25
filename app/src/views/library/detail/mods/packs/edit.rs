@@ -5,11 +5,11 @@
 //! asks first, as a move in the mod list does (design, section 5.4).
 
 use decanter_modpack::{EntryKey, Pack, Track};
-use decanter_mods::{ModId, OrderChange};
+use decanter_mods::{GameMods, ModId, OrderChange};
 use gpui::{Context, Div};
 use rust_i18n::t;
 
-use super::{Naming, Open, open_data, run};
+use super::{Naming, Open, open_data, read_failed, run};
 use crate::i18n::Text;
 use crate::views::library::detail::mods::ModsTab;
 use crate::views::library::detail::mods::dll::mode_label;
@@ -18,8 +18,10 @@ use crate::widgets::confirm_panel;
 /// How many files and DLLs changing hands a confirmation names before summing up the rest.
 const SHOWN_CHANGES: usize = 12;
 
-/// A reorder waiting for the user's answer: the pack as it would be saved, and what it changes.
+/// A reorder waiting for the user's answer: the pack it was asked of, the pack as it would be saved,
+/// and what it changes.
 pub(super) struct PendingMove {
+    base: Pack,
     pack: Pack,
     change: OrderChange,
 }
@@ -94,24 +96,23 @@ impl ModsTab {
         let Some(open) = self.packs.as_ref().and_then(|packs| packs.open.as_ref()) else {
             return;
         };
-        let mut pack = open.pack.clone();
+        let base = open.pack.clone();
+        let mut pack = base.clone();
         change(&mut pack);
-        self.save_pack(pack, cx);
+        self.save_pack(base, pack, cx);
     }
 
-    fn save_pack(&mut self, mut pack: Pack, cx: &mut Context<Self>) {
+    fn save_pack(&mut self, base: Pack, mut pack: Pack, cx: &mut Context<Self>) {
         pack.revision = pack.revision.saturating_add(1);
         self.packs_task(
             Text::new("mods.packs.saving"),
-            move |mods, _| {
-                pack.write(&decanter_modpack::pack_file(mods.dir(), &pack.id))
-                    .map_err(save_failed)?;
-                tracing::info!(pack = %pack.id, revision = pack.revision, "mod pack saved");
-                open_data(mods, pack)
-            },
-            |this, open, cx| {
+            move |mods, _| save(mods, &base, pack),
+            |this, (open, refused), cx| {
                 if let Some(packs) = this.packs.as_mut() {
-                    packs.open = Some(open);
+                    packs.open = open;
+                    if let Some(text) = refused {
+                        packs.set_error(text);
+                    }
                 }
                 cx.notify();
             },
@@ -193,19 +194,24 @@ impl ModsTab {
             return;
         }
         let members = present_members(&moved, open);
+        let base = open.pack.clone();
         self.packs_task(
             Text::new("mods.order.checking"),
             move |mods, account| run::reorder_change(mods, account, &members).map_err(Text::verbatim),
             move |this, change, cx| {
                 if change.is_empty() {
-                    this.save_pack(moved, cx);
+                    this.save_pack(base, moved, cx);
                 } else if let Some(packs) = this.packs.as_mut() {
                     tracing::info!(
                         files = change.files.len(),
                         dlls = change.dlls.len(),
                         "pack entry move changes winners, asking first"
                     );
-                    packs.pending_move = Some(PendingMove { pack: moved, change });
+                    packs.pending_move = Some(PendingMove {
+                        base,
+                        pack: moved,
+                        change,
+                    });
                 }
                 cx.notify();
             },
@@ -223,7 +229,7 @@ impl ModsTab {
             t!("mods.order.confirm"),
             cx.listener(|this, _, _, cx| {
                 if let Some(pending) = this.packs.as_mut().and_then(|packs| packs.pending_move.take()) {
-                    this.save_pack(pending.pack, cx);
+                    this.save_pack(pending.base, pending.pack, cx);
                 }
             }),
             cx.listener(|this, _, _, cx| {
@@ -233,6 +239,31 @@ impl ModsTab {
                 cx.notify();
             }),
         ))
+    }
+}
+
+/// What the editor shows after saving `pack` over `base`, with why the edit was refused when another
+/// decanter changed or removed the pack meanwhile: the pack as it is now, so the next edit starts
+/// from it.
+fn save(mods: &GameMods, base: &Pack, pack: Pack) -> Result<(Option<Open>, Option<Text>), Text> {
+    match pack.save_over(base, mods) {
+        Ok(()) => {
+            tracing::info!(pack = %pack.id, revision = pack.revision, "mod pack saved");
+            Ok((Some(open_data(mods, pack)?), None))
+        }
+        Err(decanter_modpack::Error::Changed) => {
+            tracing::warn!(pack = %base.id, "mod pack edit refused, the pack changed since it was opened");
+            let current = Pack::read(&decanter_modpack::pack_file(mods.dir(), &base.id)).map_err(read_failed)?;
+            Ok((
+                Some(open_data(mods, current)?),
+                Some(Text::new("mods.packs.changed_elsewhere")),
+            ))
+        }
+        Err(decanter_modpack::Error::Removed) => {
+            tracing::warn!(pack = %base.id, "mod pack edit refused, the pack was removed since it was opened");
+            Ok((None, Some(Text::new("mods.packs.removed_elsewhere"))))
+        }
+        Err(err) => Err(save_failed(err)),
     }
 }
 
@@ -323,4 +354,55 @@ pub(in crate::views::library::detail::mods) fn change_lines(
 
 pub(super) fn save_failed(err: decanter_modpack::Error) -> Text {
     Text::new("mods.packs.save_failed").arg("reason", err)
+}
+
+#[cfg(test)]
+mod tests {
+    use decanter_mods::Store;
+
+    use super::*;
+
+    #[test]
+    fn an_edit_of_a_pack_changed_elsewhere_shows_it_as_it_is_now()
+    -> core::result::Result<(), Box<dyn core::error::Error>> {
+        let root = std::env::temp_dir().join(format!("decanter-pack-edit-{}", uuid::Uuid::new_v4()));
+        let mods = GameMods::new(&root.join("common/Game"), Store::Gog, "2")?;
+        let base = Pack::new("Shared".to_owned());
+        let path = decanter_modpack::pack_file(mods.dir(), &base.id);
+        base.write(&path)?;
+        let renamed = |name: &str| {
+            let mut pack = base.clone();
+            name.clone_into(&mut pack.name);
+            pack.revision = 2;
+            pack
+        };
+        let shown = |saved: (Option<Open>, Option<Text>)| {
+            let (open, refused) = saved;
+            (
+                open.map(|open| open.pack.name),
+                refused.as_ref().map(ToString::to_string),
+            )
+        };
+        let first = save(&mods, &base, renamed("First")).map(shown);
+        let second = save(&mods, &base, renamed("Second")).map(shown);
+        let kept = Pack::read(&path).map(|pack| pack.name);
+        std::fs::remove_file(&path)?;
+        let third = save(&mods, &base, renamed("Third")).map(shown);
+        let is_back = path.exists();
+        std::fs::remove_dir_all(&root)?;
+        let says = |key| Some(Text::new(key).to_string());
+        let first_name = Some("First".to_owned());
+        assert_eq!(first.map_err(|text| text.to_string()), Ok((first_name.clone(), None)));
+        assert_eq!(
+            second.map_err(|text| text.to_string()),
+            Ok((first_name, says("mods.packs.changed_elsewhere")))
+        );
+        assert_eq!(kept?, "First");
+        assert_eq!(
+            third.map_err(|text| text.to_string()),
+            Ok((None, says("mods.packs.removed_elsewhere")))
+        );
+        assert!(!is_back);
+        Ok(())
+    }
 }

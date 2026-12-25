@@ -26,6 +26,12 @@ pub enum Error {
     /// The first field, in file order, that breaks a rule of the format.
     #[error("{field}: {reason}")]
     Invalid { field: Field, reason: Reason },
+    /// The stored pack is no longer the one an edit started from.
+    #[error("the pack changed since it was read")]
+    Changed,
+    /// The pack an edit started from is no longer stored.
+    #[error("the pack was removed since it was read")]
+    Removed,
     #[error("the pack can't be written as TOML: {0}")]
     Encode(String),
 }
