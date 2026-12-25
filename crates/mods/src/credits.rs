@@ -5,6 +5,7 @@
 
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use crate::lock::Guarded;
 use crate::manifest::ModManifest;
 use crate::path::ModId;
 use crate::{Error, GameMods, Result};
@@ -137,17 +138,19 @@ impl GameMods {
     /// did not come from a platform, else when its `mod.toml` can't be read or written.
     #[inline]
     pub fn set_credits(&self, id: &ModId, credits: ModCredits) -> Result<()> {
-        let dir = self.mod_dir(id);
-        let mut manifest = ModManifest::read(&dir, id)?.ok_or_else(|| Error::UnknownMod(id.to_string()))?;
-        let Some(origin) = manifest.origin.take() else {
-            return Err(Error::InvalidOrigin(id.to_string()));
-        };
-        let refreshed = origin.with_credits(credits);
-        let platform = refreshed.platform.clone();
-        manifest.origin = Some(refreshed);
-        manifest.write(&dir)?;
-        tracing::info!(mod_id = %id, platform, "mod credits refreshed");
-        Ok(())
+        self.alone(Guarded::Records, || {
+            let dir = self.mod_dir(id);
+            let mut manifest = ModManifest::read(&dir, id)?.ok_or_else(|| Error::UnknownMod(id.to_string()))?;
+            let Some(origin) = manifest.origin.take() else {
+                return Err(Error::InvalidOrigin(id.to_string()));
+            };
+            let refreshed = origin.with_credits(credits);
+            let platform = refreshed.platform.clone();
+            manifest.origin = Some(refreshed);
+            manifest.write(&dir)?;
+            tracing::info!(mod_id = %id, platform, "mod credits refreshed");
+            Ok(())
+        })
     }
 }
 

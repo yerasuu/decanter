@@ -76,6 +76,7 @@ mod game;
 mod identify;
 mod import;
 mod likeness;
+mod lock;
 mod manifest;
 mod merge;
 mod order;

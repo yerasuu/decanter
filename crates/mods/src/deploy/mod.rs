@@ -25,6 +25,7 @@ use sha2::{Digest as _, Sha256};
 use crate::base::sha256_hex;
 use crate::game::GameMods;
 use crate::import::hex;
+use crate::lock::Guarded;
 use crate::manifest::{FILES, ModFile, ModManifest};
 use crate::merge::{Owner, Wanted, merge_over};
 use crate::path::{ModId, ModPath};
@@ -122,7 +123,7 @@ pub(crate) fn run(game: &GameMods, account: &str, takeover: Takeover) -> Result<
         });
     }
     let set_path = game.set_path(account)?;
-    let mut set = ModSet::read(&set_path)?;
+    let set = ModSet::read(&set_path)?;
     let enabled = if set.switched_off {
         Vec::new()
     } else {
@@ -131,11 +132,18 @@ pub(crate) fn run(game: &GameMods, account: &str, takeover: Takeover) -> Result<
     let mut report = Deployment::default();
     let settled = settle(&install, &mut ledger)?;
     report.changed = settled.changed.len();
-    if !settled.changed.is_empty() {
+    let set = if settled.changed.is_empty() {
+        set
+    } else {
         let merged = merge_over(game, &enabled, &added_in(&ledger))?;
-        mark_attention(&mut set, &enabled, &merged, &settled.changed);
-        set.write(&set_path)?;
-    }
+        game.alone(Guarded::Records, || {
+            // Again, since the player may have changed it while the files were compared.
+            let mut set = ModSet::read(&set_path)?;
+            mark_attention(&mut set, &enabled, &merged, &settled.changed);
+            set.write(&set_path)?;
+            Ok(set)
+        })?
+    };
     let mods: Vec<ModManifest> = enabled
         .into_iter()
         .filter(|manifest| !set.attention.contains_key(&manifest.id))

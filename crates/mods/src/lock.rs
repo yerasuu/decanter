@@ -1,0 +1,104 @@
+//! One writer at a time over what a game's mods folder holds, since two windows on the game, a
+//! launch, or a tab reading itself again while the player changes something would each write back
+//! what it read before the other's change.
+
+use std::collections::HashMap;
+use std::fs::File;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
+
+use decanter_core::{platform, private};
+use sha2::{Digest as _, Sha256};
+
+use crate::Result;
+use crate::game::GameMods;
+use crate::import::hex;
+
+/// What a writer has for itself. The work done under one can't take it again.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub(crate) enum Guarded {
+    /// The accounts' sets and the mods' `mod.toml`, between reading one and writing it back.
+    Records,
+}
+
+impl Guarded {
+    const fn as_str(self) -> &'static str {
+        match self {
+            Self::Records => "records",
+        }
+    }
+}
+
+type Locks = HashMap<(PathBuf, Guarded), Arc<Mutex<()>>>;
+
+/// Apart from the file's lock, which can't always be had.
+fn in_process(dir: &Path, guarded: Guarded) -> Arc<Mutex<()>> {
+    static LOCKS: OnceLock<Mutex<Locks>> = OnceLock::new();
+    let mut locks = LOCKS
+        .get_or_init(Mutex::default)
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner);
+    Arc::clone(locks.entry((dir.to_path_buf(), guarded)).or_default())
+}
+
+/// Outside the mods folder, which can be deleted or moved while it is held.
+fn lock_path(dir: &Path, guarded: Guarded) -> Option<PathBuf> {
+    let game = hex(&Sha256::digest(dir.as_os_str().as_encoded_bytes()));
+    Some(platform::lock_dir()?.join(format!("decanter-mods-{game}-{}.lock", guarded.as_str())))
+}
+
+/// `None` when the lock can't be had, which guards within this process only: refusing would keep the
+/// player from changing the mods at all. The system drops the lock with the process that holds it.
+fn across_processes(dir: &Path, guarded: Guarded) -> Option<File> {
+    let path = lock_path(dir, guarded)?;
+    private::file_options()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(&path)
+        .and_then(|file| file.lock().map(|()| file))
+        .inspect_err(|err| tracing::warn!(path = %path.display(), %err, "cannot lock the game's mods against other decanter processes"))
+        .ok()
+}
+
+impl GameMods {
+    /// Does `work` once nobody else has `guarded`, waiting for whoever has it.
+    pub(crate) fn alone<T>(&self, guarded: Guarded, work: impl FnOnce() -> Result<T>) -> Result<T> {
+        let caller = in_process(&self.dir, guarded);
+        let _caller = caller.lock().unwrap_or_else(PoisonError::into_inner);
+        let _process = across_processes(&self.dir, guarded);
+        work()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::mpsc;
+    use std::time::Duration;
+
+    use super::*;
+    use crate::game::Store;
+
+    #[test]
+    fn a_writer_waits_for_another_process() -> core::result::Result<(), Box<dyn core::error::Error>> {
+        let install = std::env::temp_dir().join(format!("{}/common/Game", uuid::Uuid::new_v4()));
+        let game = GameMods::new(&install, Store::Gog, "2")?;
+        let Some(path) = lock_path(&game.dir, Guarded::Records) else {
+            return Ok(());
+        };
+        // Another handle on the file is what another process would hold.
+        let other = File::create(&path)?;
+        other.lock()?;
+        let (done, wait) = mpsc::channel();
+        let (early, late) = std::thread::scope(|scope| {
+            scope.spawn(|| game.alone(Guarded::Records, || Ok(done.send(()))));
+            let early = wait.recv_timeout(Duration::from_millis(200));
+            drop(other);
+            (early, wait.recv_timeout(Duration::from_secs(10)))
+        });
+        std::fs::remove_file(&path)?;
+        assert!(early.is_err());
+        assert!(late.is_ok());
+        Ok(())
+    }
+}

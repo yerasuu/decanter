@@ -9,6 +9,7 @@ use crate::archive::{self, ArchivePreview};
 use crate::base;
 use crate::deploy::{self, Deployment, Takeover};
 use crate::dll::{self, DllMode, EffectiveOverride};
+use crate::lock::Guarded;
 use crate::manifest::ModManifest;
 use crate::merge::{Owner, merge};
 use crate::order::{self, OrderChange, Slot};
@@ -232,12 +233,14 @@ impl GameMods {
         if !self.mod_dir(id).is_dir() {
             return Err(Error::UnknownMod(id.to_string()));
         }
-        let path = self.set_path(account)?;
-        let mut set = ModSet::read(&path)?;
-        set.set_enabled(id, enabled);
-        set.write(&path)?;
-        tracing::info!(account, mod_id = %id, enabled, "mod set changed");
-        Ok(())
+        self.alone(Guarded::Records, || {
+            let path = self.set_path(account)?;
+            let mut set = ModSet::read(&path)?;
+            set.set_enabled(id, enabled);
+            set.write(&path)?;
+            tracing::info!(account, mod_id = %id, enabled, "mod set changed");
+            Ok(())
+        })
     }
 
     /// Turns every mod of the game on for `account`, or every one it has on off, in one write; each
@@ -253,14 +256,16 @@ impl GameMods {
         } else {
             Vec::new()
         };
-        let path = self.set_path(account)?;
-        let mut set = ModSet::read(&path)?;
-        let changed = set.set_all_enabled(&ids, enabled);
-        if changed > 0 {
-            set.write(&path)?;
-        }
-        tracing::info!(account, enabled, changed, "every mod of the game switched");
-        Ok(changed)
+        self.alone(Guarded::Records, || {
+            let path = self.set_path(account)?;
+            let mut set = ModSet::read(&path)?;
+            let changed = set.set_all_enabled(&ids, enabled);
+            if changed > 0 {
+                set.write(&path)?;
+            }
+            tracing::info!(account, enabled, changed, "every mod of the game switched");
+            Ok(changed)
+        })
     }
 
     /// The files and DLLs whose winner [`Self::set_all_enabled`] turning every mod on would take
@@ -298,14 +303,16 @@ impl GameMods {
     /// When the set file can't be read or written.
     #[inline]
     pub fn set_active(&self, account: &str, active: bool) -> Result<()> {
-        let path = self.set_path(account)?;
-        let mut set = ModSet::read(&path)?;
-        if set.switched_off == active {
-            set.switched_off = !active;
-            set.write(&path)?;
-        }
-        tracing::info!(account, active, "mods of the game switched");
-        Ok(())
+        self.alone(Guarded::Records, || {
+            let path = self.set_path(account)?;
+            let mut set = ModSet::read(&path)?;
+            if set.switched_off == active {
+                set.switched_off = !active;
+                set.write(&path)?;
+            }
+            tracing::info!(account, active, "mods of the game switched");
+            Ok(())
+        })
     }
 
     /// Whether a mod `account` installs starts on: the choice the install dialogs remember.
@@ -325,13 +332,15 @@ impl GameMods {
     /// When the set file can't be read or written.
     #[inline]
     pub fn set_enables_on_install(&self, account: &str, enabled: bool) -> Result<()> {
-        let path = self.set_path(account)?;
-        let mut set = ModSet::read(&path)?;
-        if set.adds_disabled == enabled {
-            set.adds_disabled = !enabled;
-            set.write(&path)?;
-        }
-        Ok(())
+        self.alone(Guarded::Records, || {
+            let path = self.set_path(account)?;
+            let mut set = ModSet::read(&path)?;
+            if set.adds_disabled == enabled {
+                set.adds_disabled = !enabled;
+                set.write(&path)?;
+            }
+            Ok(())
+        })
     }
 
     /// Moves a mod to `slot` of `account`'s load order (see [`Self::load_order`]), where the later
@@ -344,13 +353,15 @@ impl GameMods {
     /// the end, else when the set file can't be read or written.
     #[inline]
     pub fn place(&self, account: &str, id: &ModId, slot: usize) -> Result<()> {
-        let (path, mut set) = self.present_set(account)?;
-        self.check_slot(&set, id, slot)?;
-        if set.place(id, slot) {
-            set.write(&path)?;
-            tracing::info!(account, mod_id = %id, slot, "mod load order changed");
-        }
-        Ok(())
+        self.alone(Guarded::Records, || {
+            let (path, mut set) = self.present_set(account)?;
+            self.check_slot(&set, id, slot)?;
+            if set.place(id, slot) {
+                set.write(&path)?;
+                tracing::info!(account, mod_id = %id, slot, "mod load order changed");
+            }
+            Ok(())
+        })
     }
 
     /// The files and DLLs whose winner [`Self::place`] with the same arguments would change,
@@ -421,7 +432,7 @@ impl GameMods {
     /// `mod.toml` or `old`'s folder can't be changed.
     #[inline]
     pub fn replace(&self, old: &ModId, new: &ModId) -> Result<()> {
-        self.succeed(old, new, Previous::Remove)
+        self.alone(Guarded::Records, || self.succeed(old, new, Previous::Remove))
     }
 
     /// As [`Self::replace`], but `old` is kept, turned off, in the slot right after `new` in every
@@ -432,9 +443,10 @@ impl GameMods {
     /// As [`Self::replace`].
     #[inline]
     pub fn replace_keeping_previous(&self, old: &ModId, new: &ModId) -> Result<()> {
-        self.succeed(old, new, Previous::KeepDisabled)
+        self.alone(Guarded::Records, || self.succeed(old, new, Previous::KeepDisabled))
     }
 
+    /// For who has the records already.
     fn succeed(&self, old: &ModId, new: &ModId, previous: Previous) -> Result<()> {
         let old_manifest =
             ModManifest::read(&self.mod_dir(old), old)?.ok_or_else(|| Error::UnknownMod(old.to_string()))?;
@@ -466,7 +478,7 @@ impl GameMods {
         match previous {
             Previous::Remove => {
                 tracing::info!(old = %old, new = %new, kept_modes, "mod replaced by its newer version");
-                self.remove(old)
+                self.remove_mod(old)
             }
             Previous::KeepDisabled => {
                 tracing::info!(old = %old, new = %new, kept_modes, "mod replaced by its newer version, old one kept off");
@@ -484,17 +496,19 @@ impl GameMods {
     /// name that can't be a DLL's, else when its `mod.toml` can't be read or written.
     #[inline]
     pub fn set_dll_mode(&self, id: &ModId, dll: &str, mode: DllMode) -> Result<()> {
-        let dir = self.mod_dir(id);
-        let mut manifest = ModManifest::read(&dir, id)?.ok_or_else(|| Error::UnknownMod(id.to_string()))?;
-        let wanted = dll::DllOverride::new(dll, mode)?;
-        if let Some(known) = manifest.dll_overrides.iter_mut().find(|known| known.dll == wanted.dll) {
-            known.mode = mode;
-        } else {
-            manifest.dll_overrides.push(wanted);
-        }
-        manifest.write(&dir)?;
-        tracing::info!(mod_id = %id, dll, mode = mode.as_str(), "mod dll override changed");
-        Ok(())
+        self.alone(Guarded::Records, || {
+            let dir = self.mod_dir(id);
+            let mut manifest = ModManifest::read(&dir, id)?.ok_or_else(|| Error::UnknownMod(id.to_string()))?;
+            let wanted = dll::DllOverride::new(dll, mode)?;
+            if let Some(known) = manifest.dll_overrides.iter_mut().find(|known| known.dll == wanted.dll) {
+                known.mode = mode;
+            } else {
+                manifest.dll_overrides.push(wanted);
+            }
+            manifest.write(&dir)?;
+            tracing::info!(mod_id = %id, dll, mode = mode.as_str(), "mod dll override changed");
+            Ok(())
+        })
     }
 
     /// The DLL overrides `account`'s enabled mods ask for, the later mod winning one asked for
@@ -518,11 +532,10 @@ impl GameMods {
     /// lacks the space, or on any read or write failure; nothing is left behind then.
     #[inline]
     pub fn import_folder(&self, source: &Path, account: &str, enabled: bool) -> Result<ModManifest> {
-        let path = self.set_path(account)?;
+        // Checked first, so that no mod is imported for an account no set can be filed under.
+        self.set_path(account)?;
         let manifest = import::folder(self, source)?;
-        let mut set = ModSet::read(&path)?;
-        set.set_enabled(&manifest.id, enabled);
-        set.write(&path)?;
+        self.set_enabled(account, &manifest.id, enabled)?;
         Ok(manifest)
     }
 
@@ -574,11 +587,10 @@ impl GameMods {
         enabled: bool,
         progress: &Progress,
     ) -> Result<ModManifest> {
-        let path = self.set_path(account)?;
+        // As in [`Self::import_folder`].
+        self.set_path(account)?;
         let manifest = archive::import(self, preview, name, target, progress)?;
-        let mut set = ModSet::read(&path)?;
-        set.set_enabled(&manifest.id, enabled);
-        set.write(&path)?;
+        self.set_enabled(account, &manifest.id, enabled)?;
         Ok(manifest)
     }
 
@@ -607,6 +619,11 @@ impl GameMods {
     /// folder can't be changed.
     #[inline]
     pub fn remove(&self, id: &ModId) -> Result<()> {
+        self.alone(Guarded::Records, || self.remove_mod(id))
+    }
+
+    /// For who has the records already.
+    fn remove_mod(&self, id: &ModId) -> Result<()> {
         let dir = self.mod_dir(id);
         if !dir.is_dir() {
             return Err(Error::UnknownMod(id.to_string()));
@@ -778,12 +795,17 @@ impl GameMods {
     /// back when that changed it.
     fn checked_set(&self, account: &str, build_id: &str, mods: &[ModManifest]) -> Result<ModSet> {
         let path = self.set_path(account)?;
-        let mut set = ModSet::read(&path)?;
         // A copied mod is compared file by file by the deploy pass, since the install holds it.
-        if !self.copies_into_install() && !mods.is_empty() && base::check(self, &mut set, build_id, mods)? {
-            set.write(&path)?;
+        if self.copies_into_install() || mods.is_empty() {
+            return ModSet::read(&path);
         }
-        Ok(set)
+        self.alone(Guarded::Records, || {
+            let mut set = ModSet::read(&path)?;
+            if base::check(self, &mut set, build_id, mods)? {
+                set.write(&path)?;
+            }
+            Ok(set)
+        })
     }
 
     /// The enabled mods of `account` that an update changed a game file under, with those files,
@@ -806,16 +828,18 @@ impl GameMods {
     /// When the set file can't be read or written, or a game file can't be read.
     #[inline]
     pub fn keep(&self, account: &str, id: &ModId) -> Result<()> {
-        let path = self.set_path(account)?;
-        let mut set = ModSet::read(&path)?;
-        if self.copies_into_install() {
-            // The pass that dropped the changed files from the ledger takes them, as they are now,
-            // as the install's own at the next deploy.
-            set.attention.remove(id);
-        } else {
-            base::keep(self, &mut set, id)?;
-        }
-        set.write(&path)
+        self.alone(Guarded::Records, || {
+            let path = self.set_path(account)?;
+            let mut set = ModSet::read(&path)?;
+            if self.copies_into_install() {
+                // The pass that dropped the changed files from the ledger takes them, as they are now,
+                // as the install's own at the next deploy.
+                set.attention.remove(id);
+            } else {
+                base::keep(self, &mut set, id)?;
+            }
+            set.write(&path)
+        })
     }
 
     /// The mod's files that are no longer what was imported (a game that rewrote one in place).
@@ -891,10 +915,13 @@ impl GameMods {
         }
         let name = self.dir.file_name().and_then(|name| name.to_str()).unwrap_or("game");
         let doomed = parent.join(format!(".{name}.removed-{}", std::process::id()));
-        match fs::rename(&self.dir, &doomed) {
-            Ok(()) => {}
-            Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(()),
-            Err(err) => return Err(Error::io(&self.dir)(err)),
+        let was_there = self.alone(Guarded::Records, || match fs::rename(&self.dir, &doomed) {
+            Ok(()) => Ok(true),
+            Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(false),
+            Err(err) => Err(Error::io(&self.dir)(err)),
+        })?;
+        if !was_there {
+            return Ok(());
         }
         fs::remove_dir_all(&doomed).map_err(Error::io(&doomed))?;
         tracing::info!(path = %self.dir.display(), "game's mods folder removed");
@@ -948,4 +975,82 @@ fn install_name(install: &Path) -> Result<&str> {
         return Err(not_an_install());
     }
     Ok(name)
+}
+
+#[cfg(test)]
+mod tests {
+    use core::error::Error as StdError;
+
+    use super::*;
+
+    type Tested = core::result::Result<(), Box<dyn StdError>>;
+
+    /// Deleted when dropped, so also by a test that fails.
+    struct Lab {
+        base: PathBuf,
+        mods: GameMods,
+    }
+
+    impl Drop for Lab {
+        fn drop(&mut self) {
+            if let Err(err) = fs::remove_dir_all(&self.base) {
+                tracing::warn!(%err, "a test's library was left behind");
+            }
+        }
+    }
+
+    impl Lab {
+        fn new() -> core::result::Result<Self, Box<dyn StdError>> {
+            let base = std::env::temp_dir().join(format!("decanter-mods-game-{}", uuid::Uuid::new_v4()));
+            let install = base.join("common/Game");
+            fs::create_dir_all(&install)?;
+            let mods = GameMods::new(&install, Store::Gog, "2")?;
+            Ok(Self { base, mods })
+        }
+
+        fn add_mod(&self) -> core::result::Result<ModId, Box<dyn StdError>> {
+            let source = self.base.join("added");
+            fs::create_dir_all(&source)?;
+            fs::write(source.join("a.pak"), "a")?;
+            Ok(self.mods.import_folder(&source, "1", false)?.id)
+        }
+    }
+
+    #[test]
+    fn changes_made_at_once_to_a_set_are_all_kept() -> Tested {
+        let lab = Lab::new()?;
+        let ids = (0..8)
+            .map(|_| lab.add_mod())
+            .collect::<core::result::Result<Vec<_>, _>>()?;
+        std::thread::scope(|scope| {
+            for id in &ids {
+                scope.spawn(|| {
+                    for enabled in [true, false, true] {
+                        if let Err(err) = lab.mods.set_enabled("1", id, enabled) {
+                            tracing::warn!(%err, "a test's change failed");
+                        }
+                    }
+                });
+            }
+            scope.spawn(|| lab.mods.set_enables_on_install("1", false));
+        });
+        assert_eq!(lab.mods.enabled("1")?.len(), ids.len());
+        assert!(!lab.mods.enables_on_install("1")?);
+        Ok(())
+    }
+
+    #[test]
+    fn changes_made_at_once_to_a_mod_are_all_kept() -> Tested {
+        let lab = Lab::new()?;
+        let id = lab.add_mod()?;
+        let dlls: Vec<String> = (0..8).map(|index| format!("proxy{index}")).collect();
+        std::thread::scope(|scope| {
+            for dll in &dlls {
+                scope.spawn(|| lab.mods.set_dll_mode(&id, dll, DllMode::NativeThenBuiltin));
+            }
+        });
+        let manifest = ModManifest::read(&lab.mods.mod_dir(&id), &id)?.ok_or("no mod")?;
+        assert_eq!(manifest.dll_overrides.len(), dlls.len());
+        Ok(())
+    }
 }
