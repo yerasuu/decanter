@@ -6,8 +6,12 @@
 //! creating a profile here makes it active, and the check that led here
 //! never fires again with a profile already active.
 
+use std::path::PathBuf;
+
 use decanter_core::capabilities::Feature;
-use gpui::{Context, Entity, EventEmitter, Focusable as _, FontWeight, Window, div, prelude::*, px, relative, rgb};
+use gpui::{
+    Context, Entity, EventEmitter, Focusable as _, FontWeight, Task, Window, div, prelude::*, px, relative, rgb,
+};
 use rust_i18n::t;
 
 use crate::capabilities::Caps;
@@ -35,6 +39,10 @@ pub struct ProfileForm {
     /// pre-filled default alone creates the profile with no
     /// `library_path`, same as every profile created before that existed.
     library_path_chosen: bool,
+    /// Free bytes on the library folder's disk, shown on the first-run screen.
+    free_space: Option<u64>,
+    /// Replaced, and so cancelled, when another folder is picked before it answers.
+    measuring: Option<Task<()>>,
     /// The first-run screen's language select, read once instead of on
     /// every render.
     language: Option<Language>,
@@ -60,15 +68,36 @@ impl ProfileForm {
             input
         });
         window.focus(&name.focus_handle(cx), cx);
-        Self {
+        let mut this = Self {
             layout,
             name,
             library_path,
             library_path_chosen: false,
+            free_space: None,
+            measuring: None,
             language: (layout == Layout::Onboarding).then(i18n::saved).flatten(),
             language_picked: false,
             error: None,
+        };
+        this.measure_free_space(cx);
+        this
+    }
+
+    fn measure_free_space(&mut self, cx: &mut Context<Self>) {
+        if self.layout != Layout::Onboarding {
+            return;
         }
+        self.free_space = None;
+        let path = PathBuf::from(self.library_path.read(cx).text());
+        // A network or sleeping disk can take seconds to answer.
+        let measured = cx.background_spawn(async move { decanter_core::free_space_for(&path) });
+        self.measuring = Some(cx.spawn(async move |this, cx| {
+            let free_space = measured.await;
+            let _ = this.update(cx, |this, cx| {
+                this.free_space = free_space;
+                cx.notify();
+            });
+        }));
     }
 
     fn name_input(layout: Layout, cx: &mut Context<Self>) -> Entity<TextInput> {
@@ -142,6 +171,7 @@ impl ProfileForm {
                 this.library_path
                     .update(cx, |input, cx| input.set_text(root.to_string_lossy().into_owned(), cx));
                 this.library_path_chosen = true;
+                this.measure_free_space(cx);
                 cx.notify();
             });
         })
@@ -196,50 +226,55 @@ impl Render for ProfileForm {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let empty = self.name.read(cx).text().trim().is_empty();
         match self.layout {
-            Layout::Onboarding => div()
-                .size_full()
-                .relative()
-                .flex()
-                .items_center()
-                .justify_center()
-                .child(
-                    div()
-                        .w(px(420.))
-                        .max_w(relative(0.8))
-                        .flex()
-                        .flex_col()
-                        .items_center()
-                        .text_center()
-                        .child(theme::h1(t!("chrome.onboarding.title")))
-                        .child(theme::muted(t!("chrome.onboarding.intro")))
-                        .child(
-                            div()
-                                .flex()
-                                .gap(px(10.))
-                                .mt(px(20.))
-                                .w_full()
-                                .max_w(px(320.))
-                                .child(div().flex_1().child(self.name.clone()))
-                                .child(
-                                    button(
-                                        "create-profile",
-                                        ButtonKind::Primary,
-                                        t!("chrome.profiles.create"),
-                                        empty,
-                                    )
-                                    .when(!empty, |b| b.on_click(cx.listener(|this, _, _, cx| this.submit(cx)))),
-                                ),
-                        )
-                        .child(theme::muted(if Caps::get(cx).support(Feature::Proton).is_offered() {
-                            t!("chrome.onboarding.library")
-                        } else {
-                            t!("chrome.onboarding.library_native")
-                        }))
-                        .child(self.path_row(cx).mt(px(20.)).w_full().max_w(px(320.)))
-                        .children(self.error_line()),
-                )
-                .child(self.language_picker(cx))
-                .into_any_element(),
+            Layout::Onboarding => {
+                div()
+                    .size_full()
+                    .relative()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(
+                        div()
+                            .w(px(420.))
+                            .max_w(relative(0.8))
+                            .flex()
+                            .flex_col()
+                            .items_center()
+                            .text_center()
+                            .child(theme::h1(t!("chrome.onboarding.title")))
+                            .child(theme::muted(t!("chrome.onboarding.intro")))
+                            .child(
+                                div()
+                                    .flex()
+                                    .gap(px(10.))
+                                    .mt(px(20.))
+                                    .w_full()
+                                    .max_w(px(320.))
+                                    .child(div().flex_1().child(self.name.clone()))
+                                    .child(
+                                        button(
+                                            "create-profile",
+                                            ButtonKind::Primary,
+                                            t!("chrome.profiles.create"),
+                                            empty,
+                                        )
+                                        .when(!empty, |b| b.on_click(cx.listener(|this, _, _, cx| this.submit(cx)))),
+                                    ),
+                            )
+                            .child(theme::muted(if Caps::get(cx).support(Feature::Proton).is_offered() {
+                                t!("chrome.onboarding.library")
+                            } else {
+                                t!("chrome.onboarding.library_native")
+                            }))
+                            .child(self.path_row(cx).mt(px(20.)).w_full().max_w(px(320.)))
+                            .children(self.free_space.map(|free| {
+                                theme::muted(t!("chrome.onboarding.free", free = crate::format::bytes(free)))
+                            }))
+                            .children(self.error_line()),
+                    )
+                    .child(self.language_picker(cx))
+                    .into_any_element()
+            }
             Layout::Inline => div()
                 .max_w(px(520.))
                 .p_4()

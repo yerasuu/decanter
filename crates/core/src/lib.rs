@@ -40,7 +40,7 @@ pub use db::{
     CachedAchievement, CachedGame, ComparedSave, Db, Error, HookDiagnostic, Playtime, Result, StatDefinition, StatKind,
     StatValue, SteamAutomatic, SteamMark, StoredLaunchOptions, SyncedSave, SyncedSaves, UpdateMode, UserStat,
 };
-pub use disk::disk_usage;
+pub use disk::{disk_usage, free_space_for};
 pub use fingerprint::install_fingerprint;
 pub use game_tools::{GameTool, gamemode_prefix, gamemoded, mangohud_env, mangohud_installed, mangohud_log_dir};
 pub use launcher_env::{VULKAN_ONLY_EGL_VENDORS, strip_launcher_env, strip_window_identity};

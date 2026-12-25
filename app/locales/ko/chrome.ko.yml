@@ -19,6 +19,7 @@ chrome.onboarding.title: Decanter에 오신 것을 환영합니다
 chrome.onboarding.intro: 시작하려면 프로필을 만드세요. GOG 계정(이후에는 다른 스토어도)은 나중에 설정에서 추가할 수 있습니다.
 chrome.onboarding.library: '이 프로필의 라이브러리 위치(설치 파일, Proton 프리픽스):'
 chrome.onboarding.library_native: '이 프로필의 라이브러리 위치(설치 파일):'
+chrome.onboarding.free: "이 디스크의 남은 공간: %{free}"
 chrome.tray.show: Decanter 표시
 chrome.tray.quit: 종료
 chrome.unavailable.title: 라이브러리를 사용할 수 없음

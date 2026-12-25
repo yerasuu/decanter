@@ -34,3 +34,28 @@ pub fn disk_usage(path: &Path) -> Option<(u64, u64)> {
     tracing::debug!(path = %path.display(), free_bytes, total_bytes, "read disk usage");
     Some((free_bytes, total_bytes))
 }
+
+/// `path`, or the closest folder above it that is there: what a folder not made yet would be made in.
+fn nearest_existing(path: &Path) -> Option<&Path> {
+    path.ancestors().find(|ancestor| ancestor.exists())
+}
+
+/// Free bytes of the filesystem `path` is on, or would be made on.
+#[must_use]
+#[inline]
+pub fn free_space_for(path: &Path) -> Option<u64> {
+    nearest_existing(path).and_then(disk_usage).map(|(free, _)| free)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_folder_not_made_yet_has_the_free_space_of_its_disk() {
+        let missing = std::env::temp_dir().join("decanter-not-made").join("steamapps");
+        assert!(!missing.exists());
+        assert!(free_space_for(&missing).is_some());
+        assert_eq!(free_space_for(Path::new("decanter-not-made")), None);
+    }
+}

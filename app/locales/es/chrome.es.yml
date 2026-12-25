@@ -19,6 +19,7 @@ chrome.onboarding.title: Bienvenido a Decanter
 chrome.onboarding.intro: Crea un perfil para empezar — después puedes añadirle cuentas de GOG (y de otras tiendas más adelante) desde Ajustes.
 chrome.onboarding.library: 'Dónde vive la biblioteca de este perfil (instalaciones, prefijos de Proton):'
 chrome.onboarding.library_native: 'Dónde vive la biblioteca de este perfil (instalaciones):'
+chrome.onboarding.free: "%{free} libres en este disco"
 chrome.tray.show: Mostrar Decanter
 chrome.tray.quit: Salir
 chrome.unavailable.title: Biblioteca no disponible
