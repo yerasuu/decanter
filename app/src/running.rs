@@ -29,6 +29,8 @@ use crate::state::{Background, DownloadKey};
 const TICK: Duration = Duration::from_secs(2);
 /// How often [`claim_when_free`] tries again.
 const RETRY: Duration = Duration::from_millis(500);
+/// How long [`take`] waits out windows probing the lock, which each hold it for microseconds.
+const PROBED: Duration = Duration::from_millis(250);
 
 /// The game a session is of, as each section finds it again.
 #[derive(Clone, Serialize, Deserialize)]
@@ -156,7 +158,7 @@ pub fn claim(game: Game) -> Result<Option<Claim>, Busy> {
             return Ok(None);
         }
     };
-    match file.try_lock() {
+    match take(&file) {
         Ok(()) => {}
         Err(TryLockError::WouldBlock) => {
             let pid = read_holder(&holder_path).map(|holder| holder.pid);
@@ -188,6 +190,22 @@ pub fn claim(game: Game) -> Result<Option<Claim>, Busy> {
         _lock: file,
         holder: holder_path,
     }))
+}
+
+/// Locks a session's `file`. A window looking for running games shares the lock for an instant
+/// ([`live_holder`]), which would refuse a launch as if the game were running: whoever plays it holds the
+/// lock alone, so one that can still be shared is only being probed and is tried again.
+fn take(file: &File) -> Result<(), TryLockError> {
+    let asked = Instant::now();
+    loop {
+        match file.try_lock() {
+            Err(TryLockError::WouldBlock) if asked.elapsed() < PROBED => {}
+            outcome => return outcome,
+        }
+        file.try_lock_shared()?;
+        file.unlock().map_err(TryLockError::Error)?;
+        std::thread::sleep(Duration::from_millis(1));
+    }
 }
 
 /// [`claim`], waiting up to `limit` for a session that is ending to sync its saves.
@@ -374,6 +392,41 @@ mod tests {
         let _session = claim(game)?;
 
         assert_eq!(read_holder(&record).map(|holder| holder.pid), Some(std::process::id()));
+        Ok(())
+    }
+
+    #[test]
+    fn a_launch_waits_out_a_window_probing_the_session() -> Result<(), Box<dyn std::error::Error>> {
+        if crate::own_library::enter("running::tests::a_launch_waits_out_a_window_probing_the_session")?.is_none() {
+            return Ok(());
+        }
+        let game = Game::pc("1", "2");
+        drop(claim(game.clone())?);
+        let (lock, _) = paths(&dir().ok_or("no library")?, &game.key());
+        let probe = File::open(&lock)?;
+        probe.try_lock_shared()?;
+        let probing = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(20));
+            drop(probe);
+        });
+
+        let session = claim(game);
+
+        assert!(probing.join().is_ok());
+        assert!(session?.is_some());
+        Ok(())
+    }
+
+    #[test]
+    fn a_played_game_is_refused_at_once() -> Result<(), Box<dyn std::error::Error>> {
+        if crate::own_library::enter("running::tests::a_played_game_is_refused_at_once")?.is_none() {
+            return Ok(());
+        }
+        let game = Game::pc("1", "2");
+        let _session = claim(game.clone())?;
+        let asked = Instant::now();
+        assert!(claim(game).is_err());
+        assert!(asked.elapsed() < PROBED);
         Ok(())
     }
 
