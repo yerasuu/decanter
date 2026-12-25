@@ -30,6 +30,20 @@ chrome.unavailable.moved: 'ライブラリを移動した場合は、現在の�
 chrome.unavailable.find: '場所を指定'
 chrome.unavailable.find_title: 'ライブラリが現在あるフォルダーを選択'
 chrome.unavailable.not_a_library: '%{path} に Decanter のライブラリはありません。何も変更されていません。'
+chrome.libraries_file.title: 'ライブラリの場所を確認できません'
+chrome.libraries_file.damaged: 'ライブラリの一覧ファイル %{path} が壊れています: %{error}。このファイルには場所だけが記録されており、ゲームやデータは含まれていません。'
+chrome.libraries_file.unreadable: 'ライブラリの一覧ファイル %{path} を読み取れません: %{error}。ファイル自体は正常な可能性があるため、Decanter は変更しません。'
+chrome.libraries_file.retry: '再試行'
+chrome.libraries_file.searching: 'ライブラリを検索しています…'
+chrome.libraries_file.found: '見つかったライブラリ:'
+chrome.libraries_file.none: 'ライブラリは見つかりませんでした。お持ちの場合は、そのフォルダーを選択して追加してください。'
+chrome.libraries_file.add: '別のライブラリを追加'
+chrome.libraries_file.rebuild: 'ファイルを再構築'
+chrome.libraries_file.start_over: '最初から始める'
+chrome.libraries_file.confirm_title: 'ライブラリの一覧を再構築しますか？'
+chrome.libraries_file.confirm_body: '表示されているライブラリで %{path} を書き直し、%{active} を開きます。壊れたファイルのコピーは同じ場所に残ります。'
+chrome.libraries_file.confirm_empty: 'ライブラリなしで %{path} を書き直し、新しいライブラリの作成に進みます。壊れたファイルのコピーは同じ場所に残り、ライブラリは削除されません。'
+chrome.libraries_file.failed: '再構築できませんでした: %{error}'
 chrome.passphrase.unlock_title: "保存済みの認証情報のロックを解除"
 chrome.passphrase.unlock_body: "利用できるシステムのキーリングがないため、GOG のセッションなどの認証情報は、パスフレーズで暗号化されたファイルとしてこのコンピューターに保存されています。このセッションで使用するには、パスフレーズを入力してください。"
 chrome.passphrase.unlock: "ロック解除"

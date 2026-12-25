@@ -112,7 +112,8 @@ pub fn open() {
         }
         decanter_core::bootstrap::Location::Library(_)
         | decanter_core::bootstrap::Location::Legacy(_)
-        | decanter_core::bootstrap::Location::Unconfigured => {
+        | decanter_core::bootstrap::Location::Unconfigured
+        | decanter_core::bootstrap::Location::Unknown(_) => {
             settle(None, None);
             return;
         }

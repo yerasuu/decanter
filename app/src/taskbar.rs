@@ -431,6 +431,14 @@ fn roots() -> Vec<PathBuf> {
 /// [`sweep`]'s blocking file I/O and database reads, returning whether
 /// anything went.
 fn remove_stale() -> bool {
+    // Without the database or `libraries.toml` the libraries aren't known, and the links of every game
+    // would read as pointing elsewhere. `db()` already warned about why.
+    if matches!(
+        crate::core::db(),
+        Err(crate::core::StoreError::Config(_) | crate::core::StoreError::Open(_))
+    ) {
+        return false;
+    }
     let roots = roots();
     let mut changed = false;
     for root in &roots {

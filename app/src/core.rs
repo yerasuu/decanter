@@ -9,6 +9,7 @@
 
 use std::path::{Path, PathBuf};
 
+use decanter_core::bootstrap::{ConfigError, Location};
 use decanter_core::{Db, InstalledGame, Library, Profile, SteamMark, Storefront};
 use gpui::{App, Global};
 
@@ -23,6 +24,8 @@ pub enum StoreError {
     NoLibrary,
     #[error("library at {} is not mounted", .0.display())]
     Unavailable(PathBuf),
+    #[error(transparent)]
+    Config(ConfigError),
     #[error("database open failed: {0}")]
     Open(decanter_core::Error),
     #[error("database query failed: {0}")]
@@ -38,6 +41,7 @@ impl StoreError {
         match self {
             Self::NoLibrary => Text::new("messages.errors.no_library"),
             Self::Unavailable(root) => Text::new("messages.errors.library_unavailable").arg("path", root.display()),
+            Self::Config(err) => config_problem(err),
             Self::Open(err) => Text::new("messages.errors.db_open").arg("error", err),
             Self::Query(err) => Text::verbatim(err),
             Self::NotInstalled(_) => Text::new("messages.errors.not_installed"),
@@ -60,7 +64,11 @@ pub fn db() -> Result<Db, StoreError> {
             tracing::trace!("opened db");
             Ok(db)
         }
-        Err(decanter_core::Error::LibraryUnavailable(_) | decanter_core::Error::NoLibrary) => Err(no_library()),
+        Err(
+            decanter_core::Error::LibraryUnavailable(_)
+            | decanter_core::Error::NoLibrary
+            | decanter_core::Error::Config(_),
+        ) => Err(no_library()),
         Err(err @ decanter_core::Error::Sqlite(_)) => {
             // Every caller below either propagates this as a hard error or
             // swallows it into a default/empty state; this is the one place
@@ -72,7 +80,19 @@ pub fn db() -> Result<Db, StoreError> {
 }
 
 fn no_library() -> StoreError {
+    if let Location::Unknown(err) = decanter_core::bootstrap::location() {
+        return StoreError::Config(err);
+    }
     decanter_core::bootstrap::unavailable_root().map_or(StoreError::NoLibrary, StoreError::Unavailable)
+}
+
+/// What is wrong with `libraries.toml`, which only the window's own screen can put right.
+pub fn config_problem(err: &ConfigError) -> Text {
+    let (key, path, reason) = match err {
+        ConfigError::Damaged { path, reason } => ("chrome.libraries_file.damaged", path, reason),
+        ConfigError::Unreadable { path, reason } => ("chrome.libraries_file.unreadable", path, reason),
+    };
+    Text::new(key).arg("path", path.display()).arg("error", reason)
 }
 
 /// Creates a fresh profile and makes it the active one — the only way a
@@ -364,7 +384,8 @@ pub fn find_active_library(missing: &Path, picked: &Path) -> Result<(), Text> {
     Ok(())
 }
 
-fn not_a_library(picked: &Path) -> Text {
+/// What picking `picked` as the library that went missing answers when it holds none.
+pub fn not_a_library(picked: &Path) -> Text {
     Text::new("chrome.unavailable.not_a_library").arg("path", picked.display())
 }
 

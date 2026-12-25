@@ -31,6 +31,9 @@ use crate::platform::{folder_identity, others_running};
 type Groups = BTreeMap<PathBuf, Vec<String>>;
 type ProfileRoot = (String, Option<String>);
 
+/// Left in the old data folder after the migration, naming each library's data folder.
+pub(crate) const NOTE: &str = "MIGRATED-TO";
+
 /// Rows keyed by the account (or, for external games, the profile) owning them.
 const OWNER_TABLES: [&str; 11] = [
     "games_cache",
@@ -142,7 +145,7 @@ fn migrate(legacy_db: &Path, umu_run_path: Option<fn(&Path) -> PathBuf>) -> Resu
                 .map(|root| format!("{}\n", bootstrap::library_data_dir(root).display())),
         )
         .collect();
-    if let Err(err) = fs::write(legacy_dir.join("MIGRATED-TO"), note) {
+    if let Err(err) = fs::write(legacy_dir.join(NOTE), note) {
         tracing::warn!(%err, "cannot leave the MIGRATED-TO note");
     }
     Ok(Outcome::Migrated(roots))
@@ -338,7 +341,7 @@ fn copy_into(
 pub fn legacy_leftover() -> Option<PathBuf> {
     let dir = bootstrap::legacy_dir()?;
     let migrated = matches!(bootstrap::location(), bootstrap::Location::Library(_));
-    (migrated && dir.join("MIGRATED-TO").is_file()).then_some(dir)
+    (migrated && dir.join(NOTE).is_file()).then_some(dir)
 }
 
 /// Deletes the old data folder, all but what holds one of `libraries` or

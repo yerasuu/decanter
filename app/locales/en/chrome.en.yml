@@ -30,6 +30,20 @@ chrome.unavailable.moved: 'If you moved the library, show Decanter where it is n
 chrome.unavailable.find: 'Find it'
 chrome.unavailable.find_title: 'Choose the folder the library is in now'
 chrome.unavailable.not_a_library: 'There''s no Decanter library in %{path}. Nothing has been changed.'
+chrome.libraries_file.title: 'Decanter can''t tell where your libraries are'
+chrome.libraries_file.damaged: 'The file that lists them, %{path}, is damaged: %{error}. It only says where they are; your games and data aren''t in it.'
+chrome.libraries_file.unreadable: 'The file that lists them, %{path}, can''t be read: %{error}. It may be fine, so Decanter leaves it as it is.'
+chrome.libraries_file.retry: 'Try again'
+chrome.libraries_file.searching: 'Looking for your libraries…'
+chrome.libraries_file.found: 'Libraries found:'
+chrome.libraries_file.none: 'No library was found. If you have one, add it by choosing its folder.'
+chrome.libraries_file.add: 'Add another library'
+chrome.libraries_file.rebuild: 'Rebuild the file'
+chrome.libraries_file.start_over: 'Start from scratch'
+chrome.libraries_file.confirm_title: 'Rebuild the list of libraries?'
+chrome.libraries_file.confirm_body: 'Decanter will write %{path} again with the libraries shown and open %{active}. The damaged file is kept beside it as a copy.'
+chrome.libraries_file.confirm_empty: 'Decanter will write %{path} again with no libraries and ask you to create one. The damaged file is kept beside it as a copy, and no library is deleted.'
+chrome.libraries_file.failed: 'Couldn''t rebuild it: %{error}'
 chrome.passphrase.unlock_title: Unlock saved credentials
 chrome.passphrase.unlock_body: There is no system keyring to use, so your GOG sessions and other credentials are in a file on this computer, encrypted with your passphrase. Type it to use them during this session.
 chrome.passphrase.unlock: Unlock

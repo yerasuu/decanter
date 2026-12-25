@@ -11,6 +11,7 @@ mod epic_login;
 pub mod external;
 mod game_tools;
 mod gog_login;
+mod libraries_file;
 pub mod library;
 mod passphrase;
 mod profile_form;
@@ -26,6 +27,7 @@ mod update_notice;
 use std::cell::Cell;
 use std::rc::Rc;
 
+use decanter_core::bootstrap::Location;
 use decanter_core::capabilities::Feature;
 
 use gpui::{
@@ -35,16 +37,19 @@ use gpui::{
 use crate::capabilities::Caps;
 use crate::state::AppState;
 use crate::theme;
+use libraries_file::LibrariesFile;
 use profile_form::ProfileForm;
 use shell::Shell;
 use unavailable::Unavailable;
 
 /// The main window's root: the first-run onboarding until a profile
-/// exists, the app shell after, or a way out when the library isn't there.
+/// exists, the app shell after, or a way out when the library isn't there or
+/// can't be told.
 pub struct Root {
     shell: Option<Entity<Shell>>,
     onboarding: Option<(Entity<ProfileForm>, Subscription)>,
     unavailable: Option<Entity<Unavailable>>,
+    libraries_file: Option<Entity<LibrariesFile>>,
 }
 
 impl Root {
@@ -56,6 +61,7 @@ impl Root {
             shell: None,
             onboarding: None,
             unavailable: None,
+            libraries_file: None,
         };
         this.route(window, cx);
         this
@@ -64,6 +70,21 @@ impl Root {
     /// Re-checked whenever the session changes, which covers both a
     /// profile getting created here and one picked from the switcher.
     fn route(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Location::Unknown(problem) = decanter_core::bootstrap::location() {
+            self.onboarding = None;
+            self.unavailable = None;
+            // Made again when what is wrong changed: a damaged list can be rebuilt, one out of reach can't.
+            if self
+                .libraries_file
+                .as_ref()
+                .is_none_or(|view| *view.read(cx).problem() != problem)
+            {
+                self.libraries_file = Some(cx.new(|cx| LibrariesFile::new(problem, cx)));
+            }
+            cx.notify();
+            return;
+        }
+        self.libraries_file = None;
         if let Some(root) = decanter_core::bootstrap::unavailable_root() {
             self.onboarding = None;
             if self.unavailable.is_none() {
@@ -77,7 +98,7 @@ impl Root {
         // Storage that didn't open falls through to the shell, which
         // already shows that error on every screen, rather than onboarding
         // into a database that can't be written.
-        let needs_onboarding = decanter_core::bootstrap::location() == decanter_core::bootstrap::Location::Unconfigured
+        let needs_onboarding = decanter_core::bootstrap::location() == Location::Unconfigured
             || ready
                 && crate::core::db()
                     .map(|db| db.list_profiles().unwrap_or_default().is_empty())
@@ -110,11 +131,16 @@ impl Render for Root {
             .font_family(theme::SANS)
             .text_size(px(14.))
             .line_height(gpui::relative(1.5))
-            .map(|root| match (&self.unavailable, &self.onboarding, &self.shell) {
-                (Some(unavailable), _, _) => root.child(unavailable.clone()),
-                (None, Some((form, _)), _) => root.child(form.clone()),
-                (None, None, Some(shell)) => root.child(shell.clone()),
-                (None, None, None) => root,
+            .map(|root| {
+                if let Some(libraries_file) = &self.libraries_file {
+                    return root.child(libraries_file.clone());
+                }
+                match (&self.unavailable, &self.onboarding, &self.shell) {
+                    (Some(unavailable), _, _) => root.child(unavailable.clone()),
+                    (None, Some((form, _)), _) => root.child(form.clone()),
+                    (None, None, Some(shell)) => root.child(shell.clone()),
+                    (None, None, None) => root,
+                }
             })
     }
 }

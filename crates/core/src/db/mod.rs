@@ -29,6 +29,8 @@ use std::path::{Path, PathBuf};
 
 use rusqlite::{Connection, OpenFlags, Transaction, TransactionBehavior};
 
+use crate::bootstrap::{self, ConfigError, Location};
+
 pub use self::{
     achievements::{CachedAchievement, HookDiagnostic},
     compared_saves::ComparedSave,
@@ -49,6 +51,8 @@ pub enum Error {
     LibraryUnavailable(PathBuf),
     #[error("no library has been set up yet")]
     NoLibrary,
+    #[error(transparent)]
+    Config(#[from] ConfigError),
 }
 
 pub type Result<T> = std::result::Result<T, Error>;
@@ -329,9 +333,13 @@ pub(crate) fn has_column(conn: &Connection, table: &str, column: &str) -> Result
 impl Db {
     /// The active library's database (see [`crate::bootstrap`]).
     pub fn open_active() -> Result<Self> {
-        match crate::bootstrap::active_db_path() {
+        match bootstrap::active_db_path() {
             Some(path) => Self::open(path),
-            None => Err(crate::bootstrap::unavailable_root().map_or(Error::NoLibrary, Error::LibraryUnavailable)),
+            None => Err(match bootstrap::location() {
+                Location::Library(root) => Error::LibraryUnavailable(root),
+                Location::Unknown(err) => Error::Config(err),
+                Location::Legacy(_) | Location::Unconfigured => Error::NoLibrary,
+            }),
         }
     }
 

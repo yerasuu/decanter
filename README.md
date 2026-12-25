@@ -347,6 +347,10 @@ turned off in Ajustes > General.
   and reopen decanter. If you moved it, press "Buscarla" ("Find it") and
   choose where it is now, or pick another folder. Almacenamiento has the
   same button for a library folder that is missing.
+- **"Decanter can't tell where your libraries are".** `libraries.toml` is
+  damaged or can't be read. A damaged one is rebuilt, once you confirm,
+  from the libraries found on disk, and kept beside it as
+  `libraries.toml.damaged-N`; one that can't be read is never touched.
 - **Switching or moving a library is refused.** Close running games,
   installs and any other decanter window first.
 - **Exported games don't show in Steam.** Steam reads its shortcuts only

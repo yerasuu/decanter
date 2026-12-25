@@ -30,6 +30,20 @@ chrome.unavailable.moved: 'Wenn du die Bibliothek verschoben hast, zeige Decante
 chrome.unavailable.find: 'Suchen'
 chrome.unavailable.find_title: 'Ordner wählen, in dem die Bibliothek jetzt liegt'
 chrome.unavailable.not_a_library: 'In %{path} liegt keine Decanter-Bibliothek. Es wurde nichts geändert.'
+chrome.libraries_file.title: 'Decanter weiß nicht, wo deine Bibliotheken liegen'
+chrome.libraries_file.damaged: 'Die Datei, die sie auflistet (%{path}), ist beschädigt: %{error}. Sie enthält nur ihre Speicherorte, nicht deine Spiele und Daten.'
+chrome.libraries_file.unreadable: 'Die Datei, die sie auflistet (%{path}), kann nicht gelesen werden: %{error}. Sie ist vielleicht in Ordnung, daher lässt Decanter sie unverändert.'
+chrome.libraries_file.retry: 'Erneut versuchen'
+chrome.libraries_file.searching: 'Deine Bibliotheken werden gesucht…'
+chrome.libraries_file.found: 'Gefundene Bibliotheken:'
+chrome.libraries_file.none: 'Es wurde keine Bibliothek gefunden. Wenn du eine hast, füge sie hinzu, indem du ihren Ordner wählst.'
+chrome.libraries_file.add: 'Weitere Bibliothek hinzufügen'
+chrome.libraries_file.rebuild: 'Datei neu erstellen'
+chrome.libraries_file.start_over: 'Von vorn beginnen'
+chrome.libraries_file.confirm_title: 'Liste der Bibliotheken neu erstellen?'
+chrome.libraries_file.confirm_body: 'Decanter schreibt %{path} mit den angezeigten Bibliotheken neu und öffnet %{active}. Die beschädigte Datei bleibt daneben als Kopie erhalten.'
+chrome.libraries_file.confirm_empty: 'Decanter schreibt %{path} ohne Bibliotheken neu und bittet dich, eine anzulegen. Die beschädigte Datei bleibt daneben als Kopie erhalten, und keine Bibliothek wird gelöscht.'
+chrome.libraries_file.failed: 'Neu erstellen fehlgeschlagen: %{error}'
 chrome.passphrase.unlock_title: Gespeicherte Zugangsdaten entsperren
 chrome.passphrase.unlock_body: Es gibt keinen System-Keyring, daher liegen deine GOG-Sitzungen und anderen Zugangsdaten in einer Datei auf diesem Computer, verschlüsselt mit deiner Passphrase. Gib sie ein, um sie in dieser Sitzung zu nutzen.
 chrome.passphrase.unlock: Entsperren

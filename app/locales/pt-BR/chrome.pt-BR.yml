@@ -30,6 +30,20 @@ chrome.unavailable.moved: 'Se você moveu a biblioteca, mostre ao Decanter onde 
 chrome.unavailable.find: 'Localizar'
 chrome.unavailable.find_title: 'Escolha a pasta em que a biblioteca está agora'
 chrome.unavailable.not_a_library: 'Não há nenhuma biblioteca do Decanter em %{path}. Nada foi alterado.'
+chrome.libraries_file.title: 'O Decanter não sabe onde estão suas bibliotecas'
+chrome.libraries_file.damaged: 'O arquivo que as lista, %{path}, está danificado: %{error}. Ele só diz onde elas estão; seus jogos e dados não ficam nele.'
+chrome.libraries_file.unreadable: 'Não foi possível ler o arquivo que as lista, %{path}: %{error}. Ele pode estar em ordem, então o Decanter o deixa como está.'
+chrome.libraries_file.retry: 'Tentar de novo'
+chrome.libraries_file.searching: 'Procurando suas bibliotecas…'
+chrome.libraries_file.found: 'Bibliotecas encontradas:'
+chrome.libraries_file.none: 'Nenhuma biblioteca foi encontrada. Se você tiver uma, adicione-a escolhendo a pasta dela.'
+chrome.libraries_file.add: 'Adicionar outra biblioteca'
+chrome.libraries_file.rebuild: 'Reconstruir o arquivo'
+chrome.libraries_file.start_over: 'Começar do zero'
+chrome.libraries_file.confirm_title: 'Reconstruir a lista de bibliotecas?'
+chrome.libraries_file.confirm_body: 'O Decanter vai gravar %{path} de novo com as bibliotecas mostradas e abrir %{active}. O arquivo danificado é guardado ao lado como cópia.'
+chrome.libraries_file.confirm_empty: 'O Decanter vai gravar %{path} de novo sem bibliotecas e pedir que você crie uma. O arquivo danificado é guardado ao lado como cópia, e nenhuma biblioteca é excluída.'
+chrome.libraries_file.failed: 'Não foi possível reconstruí-lo: %{error}'
 chrome.passphrase.unlock_title: Desbloquear credenciais salvas
 chrome.passphrase.unlock_body: Não há um chaveiro do sistema disponível, então suas sessões da GOG e outras credenciais ficam em um arquivo neste computador, criptografado com a sua frase secreta. Digite-a para usá-las durante esta sessão.
 chrome.passphrase.unlock: Desbloquear

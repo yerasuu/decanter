@@ -54,7 +54,7 @@ fails silently. Read from `develop` at 854da61. Columns:
 | Active library's disk missing | `views/unavailable.rs`; never creates the root | `bootstrap::unavailable_root()` | - | - | optimal |
 | `libraries.toml` missing, legacy `links.db` present | One-time migration into the library (`migrate::run`) | - | - | - | optimal |
 | `libraries.toml` missing, no legacy db | First-run screen makes the library | - | - | - | optimal |
-| `libraries.toml` unreadable / corrupt | `Location::Unconfigured` with an error log only: the GUI shows the first-run screen as if nothing existed, and creating a profile then fails on the same file (`bootstrap::activate`) | Library roots on disk with `decanter/decanter.db` | Show a clear error naming the file, and rebuild it from the roots it can find (the default root and the last good copy) with the user's confirmation | Medium (touches the pointer file) | propose |
+| `libraries.toml` unreadable / corrupt | `Location::Unknown`: the window names the file; a damaged one is rebuilt after confirmation from the libraries found on disk (`bootstrap::find_libraries`, `rebuild`), keeping a copy; an I/O error only offers to try again. The CLI fails with the same reason | Library roots on disk with `decanter/decanter.db` | - | - | done |
 | `known_roots()` read error | Silently empty (`.ok().flatten()`) | - | Covered by the row above once that error is shown | - | - |
 | Database from an older version | Column adds and cache-table rebuilds in `Db::open` | - | - | - | optimal |
 | Database from a newer version | No schema version: an older decanter opens it as is | `PRAGMA user_version` | Stamp a schema version and refuse clearly when newer | Medium | propose |

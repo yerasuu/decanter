@@ -154,7 +154,9 @@ fn is_loader(path: &Path) -> bool {
 fn library() -> Option<PathBuf> {
     match decanter_core::bootstrap::location() {
         decanter_core::bootstrap::Location::Library(root) => Some(root),
-        decanter_core::bootstrap::Location::Legacy(_) | decanter_core::bootstrap::Location::Unconfigured => None,
+        decanter_core::bootstrap::Location::Legacy(_)
+        | decanter_core::bootstrap::Location::Unconfigured
+        | decanter_core::bootstrap::Location::Unknown(_) => None,
     }
 }
 

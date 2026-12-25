@@ -30,6 +30,20 @@ chrome.unavailable.moved: 'Si has movido la biblioteca, dile a Decanter dónde e
 chrome.unavailable.find: 'Buscarla'
 chrome.unavailable.find_title: 'Elige la carpeta donde está ahora la biblioteca'
 chrome.unavailable.not_a_library: 'En %{path} no hay ninguna biblioteca de Decanter. No se ha cambiado nada.'
+chrome.libraries_file.title: 'Decanter no sabe dónde están tus bibliotecas'
+chrome.libraries_file.damaged: 'El fichero que las enumera, %{path}, está dañado: %{error}. Solo dice dónde están; tus juegos y datos no están en él.'
+chrome.libraries_file.unreadable: 'El fichero que las enumera, %{path}, no se puede leer: %{error}. Puede que esté bien, así que Decanter lo deja como está.'
+chrome.libraries_file.retry: 'Reintentar'
+chrome.libraries_file.searching: 'Buscando tus bibliotecas…'
+chrome.libraries_file.found: 'Bibliotecas encontradas:'
+chrome.libraries_file.none: 'No se ha encontrado ninguna biblioteca. Si tienes una, añádela eligiendo su carpeta.'
+chrome.libraries_file.add: 'Añadir otra biblioteca'
+chrome.libraries_file.rebuild: 'Reconstruir el fichero'
+chrome.libraries_file.start_over: 'Empezar de cero'
+chrome.libraries_file.confirm_title: '¿Reconstruir la lista de bibliotecas?'
+chrome.libraries_file.confirm_body: 'Decanter volverá a escribir %{path} con las bibliotecas que se muestran y abrirá %{active}. El fichero dañado se guarda al lado como copia.'
+chrome.libraries_file.confirm_empty: 'Decanter volverá a escribir %{path} sin bibliotecas y te pedirá crear una. El fichero dañado se guarda al lado como copia y no se borra ninguna biblioteca.'
+chrome.libraries_file.failed: 'No se ha podido reconstruir: %{error}'
 chrome.passphrase.unlock_title: Desbloquear credenciales guardadas
 chrome.passphrase.unlock_body: No hay llavero del sistema que usar, así que tus sesiones de GOG y otras credenciales están en un fichero de este ordenador, cifrado con tu frase de paso. Escríbela para usarlas durante esta sesión.
 chrome.passphrase.unlock: Desbloquear

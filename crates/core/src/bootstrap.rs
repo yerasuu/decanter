@@ -16,10 +16,13 @@
     reason = "directly contradicts needless_return from clippy::all, also enabled"
 )]
 
+use std::cmp::Reverse;
+use std::collections::HashSet;
 use std::fs::{self, File, OpenOptions, TryLockError};
 use std::io::{self, Write as _};
 use std::path::{Path, PathBuf};
 use std::sync::{OnceLock, RwLock};
+use std::time::SystemTime;
 
 use crate::db::Db;
 use crate::library::Library;
@@ -42,6 +45,25 @@ pub enum Location {
     Legacy(PathBuf),
     /// No library yet: the first-run screen makes one.
     Unconfigured,
+    /// `libraries.toml` is there and doesn't say which library is active, so there may well be one.
+    Unknown(ConfigError),
+}
+
+/// Why `libraries.toml`, which is there, can't be used.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum ConfigError {
+    /// What it holds is no list of libraries: [`rebuild`] replaces it once the user agrees.
+    #[error("{} is damaged ({reason}); open decanter's window to rebuild it", path.display())]
+    Damaged { path: PathBuf, reason: String },
+    /// Out of reach (permissions, a failing disk), and maybe whole: never replaced.
+    #[error("cannot read {}: {reason}", path.display())]
+    Unreadable { path: PathBuf, reason: String },
+}
+
+impl From<ConfigError> for io::Error {
+    fn from(err: ConfigError) -> Self {
+        Self::other(err)
+    }
 }
 
 /// `--library`, which wins over everything else.
@@ -100,6 +122,12 @@ pub fn location() -> Location {
     location
 }
 
+/// Reads `libraries.toml` again on the next question, after a [`Location::Unknown`] whose cause may
+/// be gone.
+pub fn recheck() {
+    forget();
+}
+
 fn forget() {
     *LOCATION.write().unwrap_or_else(std::sync::PoisonError::into_inner) = None;
 }
@@ -121,8 +149,8 @@ fn resolve() -> Location {
         Err(err) => {
             // Not the old database either: after the migration it's a stale
             // copy, and what got written to it would be lost.
-            tracing::error!(%err, "cannot read libraries.toml");
-            return Location::Unconfigured;
+            tracing::error!(%err, "cannot use libraries.toml");
+            return Location::Unknown(err);
         }
     }
     match (legacy_dir(), legacy_db_path()) {
@@ -138,7 +166,7 @@ pub fn active_root() -> Option<PathBuf> {
     match location() {
         Location::Library(root) => root.is_dir().then_some(root),
         Location::Legacy(dir) => Some(dir.join("steamapps")),
-        Location::Unconfigured => None,
+        Location::Unconfigured | Location::Unknown(_) => None,
     }
 }
 
@@ -147,7 +175,7 @@ pub fn active_root() -> Option<PathBuf> {
 pub fn unavailable_root() -> Option<PathBuf> {
     match location() {
         Location::Library(root) => (!root.is_dir()).then_some(root),
-        Location::Legacy(_) | Location::Unconfigured => None,
+        Location::Legacy(_) | Location::Unconfigured | Location::Unknown(_) => None,
     }
 }
 
@@ -158,7 +186,7 @@ pub fn data_dir() -> Option<PathBuf> {
     match location() {
         Location::Library(root) => root.is_dir().then(|| library_data_dir(&root)),
         Location::Legacy(dir) => Some(dir),
-        Location::Unconfigured => None,
+        Location::Unconfigured | Location::Unknown(_) => None,
     }
 }
 
@@ -174,7 +202,7 @@ pub fn active_db_path() -> Option<PathBuf> {
             Some(db_path(&root))
         }
         Location::Legacy(dir) => Some(dir.join("links.db")),
-        Location::Library(_) | Location::Unconfigured => None,
+        Location::Library(_) | Location::Unconfigured | Location::Unknown(_) => None,
     }
 }
 
@@ -280,13 +308,15 @@ pub fn relocate(from: &Path, to: &Path) -> io::Result<()> {
 
 /// Records the profile last in use, once there's a `libraries.toml` to hold it.
 pub fn remember_profile(profile_id: &str) {
-    let result = read_config().and_then(|libraries| match libraries {
-        Some(mut libraries) if libraries.profile.as_deref() != Some(profile_id) => {
-            libraries.profile = Some(profile_id.to_owned());
-            write_config(&libraries)
-        }
-        Some(_) | None => Ok(()),
-    });
+    let result = read_config()
+        .map_err(io::Error::from)
+        .and_then(|libraries| match libraries {
+            Some(mut libraries) if libraries.profile.as_deref() != Some(profile_id) => {
+                libraries.profile = Some(profile_id.to_owned());
+                write_config(&libraries)
+            }
+            Some(_) | None => Ok(()),
+        });
     if let Err(err) = result {
         tracing::warn!(profile_id, %err, "cannot record the active profile in libraries.toml");
     }
@@ -297,24 +327,148 @@ pub(crate) fn commit(known: Vec<PathBuf>, active: Option<PathBuf>, profile: Opti
     write_config(&Libraries { known, active, profile })
 }
 
-fn read_config() -> io::Result<Option<Libraries>> {
+fn read_config() -> Result<Option<Libraries>, ConfigError> {
     let Some(path) = config_path() else {
         return Ok(None);
     };
-    let text = match fs::read_to_string(&path) {
-        Ok(text) => text,
-        Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(None),
-        Err(err) => return Err(err),
+    match read_bytes(&path)? {
+        Some(content) => parse_config(&path, &content).map(Some),
+        None => Ok(None),
+    }
+}
+
+fn read_bytes(path: &Path) -> Result<Option<Vec<u8>>, ConfigError> {
+    match fs::read(path) {
+        Ok(content) => Ok(Some(content)),
+        Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(err) => Err(ConfigError::Unreadable {
+            path: path.to_path_buf(),
+            reason: err.to_string(),
+        }),
+    }
+}
+
+fn parse_config(path: &Path, content: &[u8]) -> Result<Libraries, ConfigError> {
+    let damaged = |reason: String| ConfigError::Damaged {
+        path: path.to_path_buf(),
+        reason,
     };
-    toml::from_str(crate::bom::strip_str(&text, &path))
-        .map(Some)
-        .map_err(|err| io::Error::new(io::ErrorKind::InvalidData, err))
+    let text = std::str::from_utf8(content).map_err(|err| damaged(err.to_string()))?;
+    let text = crate::bom::strip_str(text, path);
+    // Valid TOML with nothing in it, which decanter never writes: what a disk that filled up or lost
+    // power leaves of the file.
+    if text.trim().is_empty() {
+        return Err(damaged("it is empty".to_owned()));
+    }
+    toml::from_str(text).map_err(|err| damaged(err.message().to_owned()))
+}
+
+/// How many of the paths in a damaged file are looked at: a list of libraries has a few, and each
+/// one is a visit to its disk.
+const MAX_SALVAGED: usize = 64;
+
+/// The libraries on this machine that [`rebuild`] can list, the last one used first: the paths
+/// still legible in `libraries.toml` and in the copy an unfinished write left beside it, the ones
+/// the migration noted down, the default library, and the ones on removable disks. Only those whose
+/// database reads. Blocking: it asks every one of those disks.
+#[must_use]
+pub fn find_libraries() -> Vec<PathBuf> {
+    usable(noted_places().chain(crate::mounts::removable_mounts()))
+}
+
+fn noted_places() -> impl Iterator<Item = PathBuf> {
+    let texts = config_path().into_iter().flat_map(|path| {
+        let partial = path.with_extension("toml.part");
+        [path, partial]
+    });
+    let salvaged = texts
+        .filter_map(|path| fs::read(path).ok())
+        .flat_map(|content| quoted_paths(&String::from_utf8_lossy(&content)));
+    let migrated = legacy_dir()
+        .and_then(|dir| fs::read_to_string(dir.join(crate::migrate::NOTE)).ok())
+        .into_iter()
+        .flat_map(|note| {
+            note.lines()
+                .filter_map(|line| Path::new(line).parent().map(Path::to_path_buf))
+                .collect::<Vec<_>>()
+        });
+    salvaged.chain(migrated).chain(Library::default_path())
+}
+
+fn usable(places: impl Iterator<Item = PathBuf>) -> Vec<PathBuf> {
+    let mut seen = HashSet::new();
+    let mut found: Vec<(SystemTime, PathBuf)> = places
+        .filter_map(|place| library_in(&place))
+        // One folder reached by two paths is one library.
+        .filter(|root| platform::folder_identity(root).is_ok_and(|identity| seen.insert(identity)))
+        .map(|root| {
+            let used = fs::metadata(db_path(&root))
+                .and_then(|metadata| metadata.modified())
+                .unwrap_or(SystemTime::UNIX_EPOCH);
+            (used, root)
+        })
+        .collect();
+    found.sort_by_key(|(used, _)| Reverse(*used));
+    found.into_iter().map(|(_, root)| root).collect()
+}
+
+/// Every absolute path between quotes in `text`, which doesn't parse.
+fn quoted_paths(text: &str) -> Vec<PathBuf> {
+    text.split(['"', '\'', '\n'])
+        .map(PathBuf::from)
+        .filter(|path| path.is_absolute())
+        .take(MAX_SALVAGED)
+        .collect()
+}
+
+/// Writes `libraries.toml` again listing `roots`, the first one active, in place of a damaged one,
+/// and returns the copy of the damaged file left beside it. Only after the user agreed. With no
+/// `roots` the first-run screen makes a library. `None`, with the file left alone, when it is not
+/// damaged any more.
+///
+/// # Errors
+/// Fails when the file can't be read, copied or written; the damaged one stays in its place then.
+pub fn rebuild(roots: &[PathBuf]) -> io::Result<Option<PathBuf>> {
+    let path = config_path().ok_or_else(no_config_dir)?;
+    let content = read_bytes(&path)?;
+    let Some(content) = content.filter(|content| parse_config(&path, content).is_err()) else {
+        forget();
+        return Ok(None);
+    };
+    let copy = keep_copy(&path, &content)?;
+    write_config(&Libraries {
+        known: roots.to_vec(),
+        active: roots.first().cloned(),
+        profile: None,
+    })?;
+    tracing::warn!(copy = %copy.display(), ?roots, "rebuilt the damaged libraries.toml");
+    Ok(Some(copy))
+}
+
+/// Under a name of its own, so that a second damage doesn't replace the copy of the first.
+fn keep_copy(path: &Path, content: &[u8]) -> io::Result<PathBuf> {
+    let mut number = 1_u32;
+    let (copy, mut file) = loop {
+        let copy = path.with_extension(format!("toml.damaged-{number}"));
+        match OpenOptions::new().write(true).create_new(true).open(&copy) {
+            Ok(file) => break (copy, file),
+            Err(err) if err.kind() == io::ErrorKind::AlreadyExists => number = number.saturating_add(1),
+            Err(err) => return Err(err),
+        }
+    };
+    file.write_all(content)?;
+    file.sync_all()?;
+    Ok(copy)
+}
+
+fn no_config_dir() -> io::Error {
+    io::Error::new(io::ErrorKind::NotFound, "no config directory")
 }
 
 /// Written aside, synced and renamed into place: this file is what says a
 /// migration finished, so it's either there whole or not at all.
 fn write_config(libraries: &Libraries) -> io::Result<()> {
-    let path = config_path().ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "no config directory"))?;
+    let path = config_path().ok_or_else(no_config_dir)?;
     let dir = path.parent().unwrap_or_else(|| Path::new("/"));
     fs::create_dir_all(dir)?;
     let text = toml::to_string(libraries).map_err(|err| io::Error::new(io::ErrorKind::InvalidData, err))?;
@@ -449,6 +603,135 @@ mod tests {
         assert_eq!(location(), Location::Library(other.clone()));
         assert_eq!(known_roots(), [other, away]);
         Ok(())
+    }
+
+    fn write_damaged(content: &[u8]) -> std::result::Result<PathBuf, Box<dyn std::error::Error>> {
+        let path = config_path().ok_or("no config directory")?;
+        fs::create_dir_all(path.parent().ok_or("no parent")?)?;
+        fs::write(&path, content)?;
+        forget();
+        Ok(path)
+    }
+
+    #[test]
+    fn a_damaged_list_is_never_taken_for_a_first_run() -> Outcome {
+        let name = "bootstrap::tests::a_damaged_list_is_never_taken_for_a_first_run";
+        let Some(base) = own_config::enter(name)? else {
+            return Ok(());
+        };
+        let root = base.join("library");
+        make_library(&root)?;
+        for content in [
+            &b"known = [\"/half"[..],
+            b"",
+            b" \n",
+            &[0; 64],
+            b"\xff\xfe\x00",
+            b"known = 3\n",
+            b"active = [\"/a\"]\n",
+        ] {
+            let path = write_damaged(content)?;
+            assert!(matches!(location(), Location::Unknown(ConfigError::Damaged { .. })));
+            assert_eq!(
+                (active_root(), unavailable_root(), active_db_path()),
+                (None, None, None)
+            );
+            assert!(matches!(
+                Db::open_active(),
+                Err(crate::Error::Config(ConfigError::Damaged { .. }))
+            ));
+            // Nothing writes over it without the user's answer.
+            assert!(activate(&root).is_err());
+            assert!(relocate(&base, &root).is_err());
+            remember_profile("profile");
+            assert_eq!(fs::read(&path)?, content);
+        }
+
+        // Written by hand or by decanter, and with no library yet: a first run after all.
+        write_damaged(b"known = []\n")?;
+        assert_eq!(location(), Location::Unconfigured);
+        Ok(())
+    }
+
+    #[test]
+    fn a_list_out_of_reach_is_not_damaged() -> Outcome {
+        let Some(base) = own_config::enter("bootstrap::tests::a_list_out_of_reach_is_not_damaged")? else {
+            return Ok(());
+        };
+        let path = config_path().ok_or("no config directory")?;
+        // A folder fails to read as a file whoever runs the test, root included.
+        fs::create_dir_all(&path)?;
+        assert!(matches!(location(), Location::Unknown(ConfigError::Unreadable { .. })));
+        assert!(rebuild(&[base.join("library")]).is_err());
+        assert!(path.is_dir());
+        assert_eq!(fs::read_dir(path.parent().ok_or("no parent")?)?.count(), 1);
+
+        fs::remove_dir(&path)?;
+        recheck();
+        assert_eq!(location(), Location::Unconfigured);
+        Ok(())
+    }
+
+    #[test]
+    fn a_damaged_list_is_rebuilt_from_the_libraries_on_disk() -> Outcome {
+        let name = "bootstrap::tests::a_damaged_list_is_rebuilt_from_the_libraries_on_disk";
+        let Some(base) = own_config::enter(name)? else {
+            return Ok(());
+        };
+        let default = Library::default_path().ok_or("no default library")?;
+        let (listed, noted, partial) = (base.join("listed"), base.join("noted"), base.join("partial"));
+        for (age, root) in [&noted, &default, &partial, &listed].into_iter().enumerate() {
+            make_library(root)?;
+            let used = SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_000 + age as u64);
+            File::options().write(true).open(db_path(root))?.set_modified(used)?;
+        }
+        let legacy = legacy_dir().ok_or("no legacy folder")?;
+        fs::create_dir_all(&legacy)?;
+        fs::write(
+            legacy.join(crate::migrate::NOTE),
+            format!(
+                "decanter now keeps its data in:\n{}\n",
+                library_data_dir(&noted).display()
+            ),
+        )?;
+        std::os::unix::fs::symlink(&listed, base.join("alias"))?;
+        let damaged = format!(
+            "known = [\"{}\", \"{}\", \"/nowhere\", \"relative\", \"{}\"]\nactive = \"/trunc",
+            listed.display(),
+            base.join("alias").display(),
+            base.display(),
+        );
+        let path = write_damaged(damaged.as_bytes())?;
+        fs::write(
+            path.with_extension("toml.part"),
+            format!("known = ['{}'", partial.display()),
+        )?;
+
+        // Not `find_libraries`, which would open the ones on this machine's removable disks.
+        let found = usable(noted_places());
+        assert_eq!(found, [listed.clone(), partial, default, noted]);
+        assert_eq!(fs::read_to_string(&path)?, damaged);
+
+        let copy = rebuild(&found)?.ok_or("nothing rebuilt")?;
+        assert_eq!(fs::read_to_string(&copy)?, damaged);
+        assert_eq!(location(), Location::Library(listed));
+        assert_eq!(known_roots(), found);
+
+        // A list that reads is left alone, and a second copy never replaces the first.
+        assert_eq!(rebuild(&[])?, None);
+        assert_eq!(known_roots(), found);
+        write_damaged(b"again =")?;
+        let second = rebuild(&[])?.ok_or("nothing rebuilt")?;
+        assert_ne!(second, copy);
+        assert_eq!(fs::read_to_string(&copy)?, damaged);
+        assert_eq!(location(), Location::Unconfigured);
+        Ok(())
+    }
+
+    #[test]
+    fn a_damaged_list_full_of_paths_asks_only_a_few_disks() {
+        let hostile = "\"/a\" ".repeat(10_000);
+        assert_eq!(quoted_paths(&hostile).len(), MAX_SALVAGED);
     }
 
     #[test]

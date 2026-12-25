@@ -55,7 +55,7 @@ pub fn folder() -> Option<(PathBuf, bool)> {
 fn default_folder() -> Option<PathBuf> {
     match bootstrap::location() {
         Location::Library(root) => Some(bootstrap::library_data_dir(&root).join("logs").join("debug")),
-        Location::Legacy(_) | Location::Unconfigured => None,
+        Location::Legacy(_) | Location::Unconfigured | Location::Unknown(_) => None,
     }
 }
 

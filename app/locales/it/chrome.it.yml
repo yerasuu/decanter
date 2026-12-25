@@ -30,6 +30,20 @@ chrome.unavailable.moved: 'Se hai spostato la libreria, mostra a Decanter dove s
 chrome.unavailable.find: 'Trovala'
 chrome.unavailable.find_title: 'Scegli la cartella in cui si trova ora la libreria'
 chrome.unavailable.not_a_library: 'In %{path} non c''è nessuna libreria di Decanter. Non è stato modificato nulla.'
+chrome.libraries_file.title: 'Decanter non sa dove si trovano le tue librerie'
+chrome.libraries_file.damaged: 'Il file che le elenca, %{path}, è danneggiato: %{error}. Indica solo dove si trovano: i tuoi giochi e i tuoi dati non sono lì dentro.'
+chrome.libraries_file.unreadable: 'Impossibile leggere il file che le elenca, %{path}: %{error}. Potrebbe essere integro, quindi Decanter lo lascia com''è.'
+chrome.libraries_file.retry: 'Riprova'
+chrome.libraries_file.searching: 'Ricerca delle tue librerie…'
+chrome.libraries_file.found: 'Librerie trovate:'
+chrome.libraries_file.none: 'Non è stata trovata nessuna libreria. Se ne hai una, aggiungila scegliendo la sua cartella.'
+chrome.libraries_file.add: 'Aggiungi un''altra libreria'
+chrome.libraries_file.rebuild: 'Ricostruisci il file'
+chrome.libraries_file.start_over: 'Ricomincia da zero'
+chrome.libraries_file.confirm_title: 'Ricostruire l''elenco delle librerie?'
+chrome.libraries_file.confirm_body: 'Decanter riscriverà %{path} con le librerie mostrate e aprirà %{active}. Il file danneggiato viene conservato accanto come copia.'
+chrome.libraries_file.confirm_empty: 'Decanter riscriverà %{path} senza librerie e ti chiederà di crearne una. Il file danneggiato viene conservato accanto come copia e nessuna libreria viene eliminata.'
+chrome.libraries_file.failed: 'Impossibile ricostruirlo: %{error}'
 chrome.passphrase.unlock_title: Sblocca le credenziali salvate
 chrome.passphrase.unlock_body: "Non c'è un portachiavi di sistema da usare, quindi le tue sessioni GOG e le altre credenziali sono in un file su questo computer, cifrato con la tua passphrase. Inseriscila per usarle durante questa sessione."
 chrome.passphrase.unlock: Sblocca
