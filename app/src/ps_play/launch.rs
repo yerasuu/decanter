@@ -115,6 +115,8 @@ pub struct Surroundings<F> {
     pub is_frame_gen_offered: bool,
     /// The display's aspect ratio, asked only when the port's setting is automatic.
     pub display_ratio: F,
+    /// The display in pixels, for a title without an output resolution; `None` leaves it unset.
+    pub display_pixels: Option<(u16, u16)>,
 }
 
 /// Everything a bbport launch reads besides the game and its cache folder, gathered before the
@@ -183,6 +185,7 @@ pub async fn launch_inputs(
     profile_id: &str,
     surroundings: Surroundings<impl FnOnce() -> Option<&'static str>>,
 ) -> Result<LaunchInputs, LaunchError> {
+    let display_pixels = surroundings.display_pixels;
     let read = {
         let root = root.clone();
         let title_id = game.title_id.clone();
@@ -205,6 +208,19 @@ pub async fn launch_inputs(
         Ok(Err(err)) => return Err(LaunchError::TitleSettings(err)),
         Err(err) => return Err(err),
     };
+    if let Some(display) = display_pixels
+        && port_ini.config().is_some()
+    {
+        let gpu_id = settings
+            .text("extra_env")
+            .and_then(|env| env.split_whitespace().find_map(|item| item.strip_prefix("PS_GPU_ID=")));
+        if let Err(err) = Bbport::new(root.clone())
+            .default_output(toolchain, &port_ini.path, display, gpu_id)
+            .await
+        {
+            tracing::warn!(%err, "default output resolution not saved");
+        }
+    }
     let aspect_ratio = match chosen_ratio.as_deref() {
         None | Some("auto") => (surroundings.display_ratio)(),
         Some(_) => None,

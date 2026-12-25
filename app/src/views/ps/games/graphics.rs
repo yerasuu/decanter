@@ -300,7 +300,13 @@ impl GraphicsView {
                 (toggle.into_any_element(), setting.note)
             }
             Control::Choice { options, default } => {
-                let selected = current.unwrap_or_else(|| (*default).to_owned());
+                let selected = current.unwrap_or_else(|| {
+                    if setting.key == "language" {
+                        decanter_ps::bbport::defaults::language(&rust_i18n::locale()).to_owned()
+                    } else {
+                        (*default).to_owned()
+                    }
+                });
                 let note = options
                     .iter()
                     .find(|option| option.1 == selected)

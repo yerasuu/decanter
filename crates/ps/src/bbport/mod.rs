@@ -8,6 +8,7 @@
 
 pub mod builtin_patches;
 mod compat;
+pub mod defaults;
 pub mod direct;
 pub mod effects;
 mod features;
@@ -402,7 +403,12 @@ impl Bbport {
             .env(var("MODS_ENABLED"), if mods.enabled { "1" } else { "0" })
             .env(var("PATCHES_DIR"), &mods.patches_dir)
             .env(var("PATCHES_CONFIG"), &mods.patches_config)
-            .env(var("LANGUAGE"), settings.text("language").unwrap_or("1"))
+            .env(
+                var("LANGUAGE"),
+                settings
+                    .text("language")
+                    .unwrap_or_else(|| defaults::language(menu_language)),
+            )
             .env(
                 var("FULLSCREEN"),
                 if settings.flag("fullscreen", false) { "1" } else { "0" },
@@ -491,6 +497,64 @@ impl Bbport {
         }
     }
 
+    /// Gives a title that never chose an output resolution the display's
+    /// ([`defaults::output_resolution`]). It is written to the title's `ini`, the only place the
+    /// port reads it from, so later runs and the settings view show it as the title's. Without a
+    /// GPU answer the 1080p limit of an integrated one applies.
+    ///
+    /// # Errors
+    /// Reading or writing the ini.
+    pub async fn default_output(
+        &self,
+        toolchain: Option<&Toolchain>,
+        ini: &Path,
+        screen: (u16, u16),
+        gpu_id: Option<&str>,
+    ) -> io::Result<()> {
+        const KEY: &str = "output_res";
+        if Ini::load(ini).get(KEY).is_some() {
+            return Ok(());
+        }
+        let gpus = match toolchain {
+            Some(toolchain) => self.listed_gpus(toolchain).await,
+            None => None,
+        };
+        let is_integrated = gpus
+            .and_then(|gpus| defaults::is_integrated(&gpus, gpu_id))
+            .unwrap_or(true);
+        let resolution = defaults::output_resolution(screen, is_integrated);
+        let mut values = Ini::load(ini);
+        values.set(KEY, resolution);
+        values.save(ini)?;
+        tracing::info!(
+            ?screen,
+            is_integrated,
+            resolution,
+            "default output resolution for the title"
+        );
+        Ok(())
+    }
+
+    /// `psport-gpu-capabilities --gpus`, `None` before the first build.
+    async fn listed_gpus(&self, toolchain: &Toolchain) -> Option<String> {
+        let port_dir = self.port_dir().await;
+        let tool = Names::of(&port_dir).await.gpu_capabilities();
+        let mut command = toolchain::command(
+            toolchain,
+            &self.root,
+            Port::Bbport,
+            &format!(r#""$DECANTER_PORT_DIR/{tool}" --gpus"#),
+        )
+        .await
+        .ok()?;
+        command.env("DECANTER_PORT_DIR", port_dir);
+        let (status, out) = query_port(command, MAX_GPU_LIST)
+            .await
+            .inspect_err(|err| tracing::warn!(%err, "GPUs not listed"))
+            .ok()?;
+        status.success().then(|| String::from_utf8_lossy(&out).into_owned())
+    }
+
     /// Connected controllers as `(GUID, name)`, from the tool bbport builds
     /// for this. Empty before the first build.
     pub async fn connected_gamepads(&self, toolchain: &Toolchain) -> Vec<(String, String)> {
@@ -522,6 +586,8 @@ impl Bbport {
             .unwrap_or_default()
     }
 }
+
+const MAX_GPU_LIST: usize = 16 * 1024;
 
 /// How long a query of the port's binary may take, a first start through nix-portable included.
 const QUERY_TIMEOUT: Duration = Duration::from_secs(30);

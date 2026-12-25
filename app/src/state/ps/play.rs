@@ -331,6 +331,7 @@ pub(super) fn surroundings(cx: &mut AsyncApp) -> Surroundings<impl FnOnce() -> O
         },
         is_frame_gen_offered,
         display_ratio: move || display_aspect_ratio(&mut cx),
+        display_pixels: bbport::defaults::display_size(),
     }
 }
 

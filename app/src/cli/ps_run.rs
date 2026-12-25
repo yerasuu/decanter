@@ -288,6 +288,10 @@ async fn through_toolchain(
                 online,
                 is_frame_gen_offered: features.is_frame_gen_offered,
                 display_ratio: move || display_ratio(mode),
+                display_pixels: match mode {
+                    Mode::Test => None,
+                    Mode::Play => bbport::defaults::display_size(),
+                },
             };
             let command = launch::bbport_command(root, &toolchain, game, profile_id, cache_dir, surroundings)
                 .await
@@ -350,6 +354,7 @@ async fn directly(
         online: OnlinePlay::Off,
         is_frame_gen_offered: Capabilities::detect().is_offered(Feature::PsFrameGen),
         display_ratio: no_display_ratio,
+        display_pixels: None,
     };
     let inputs = match launch::launch_inputs(root, None, game, profile_id, surroundings).await {
         Ok(inputs) => inputs,
@@ -391,11 +396,11 @@ fn display_ratio(mode: Mode) -> Option<&'static str> {
     if mode == Mode::Test {
         return no_display_ratio();
     }
-    let Some((width, height)) = display_size() else {
+    let Some((width, height)) = bbport::defaults::display_size() else {
         tracing::info!("no single connected display to take the aspect ratio from, the port keeps its own");
         return None;
     };
-    let ratio = bbport::nearest_aspect_ratio(width, height);
+    let ratio = bbport::nearest_aspect_ratio(width.into(), height.into());
     tracing::info!(width, height, ratio, "display aspect ratio for the port");
     ratio
 }
@@ -403,59 +408,6 @@ fn display_ratio(mode: Mode) -> Option<&'static str> {
 fn no_display_ratio() -> Option<&'static str> {
     tracing::info!("no window to take the display's aspect ratio from, the port keeps its own");
     None
-}
-
-/// The preferred mode of the display a game opens on, read from the kernel's DRM connectors
-/// (`status` and `modes`, [drm_sysfs.c](https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/drm_sysfs.c)):
-/// the one external display connected, else the one built-in panel, since a compositor such as
-/// gamescope moves to the external one when there is one. `None` when that isn't one display.
-#[cfg(target_os = "linux")]
-fn display_size() -> Option<(f32, f32)> {
-    let mut external = Vec::new();
-    let mut internal = Vec::new();
-    for entry in std::fs::read_dir("/sys/class/drm").ok()?.filter_map(Result::ok) {
-        let name = entry.file_name();
-        let Some((_, connector)) = name.to_str().and_then(|name| name.split_once('-')) else {
-            continue;
-        };
-        let path = entry.path();
-        let is_connected =
-            std::fs::read_to_string(path.join("status")).is_ok_and(|status| status.trim() == "connected");
-        if !is_connected {
-            continue;
-        }
-        let Some(size) = std::fs::read_to_string(path.join("modes"))
-            .ok()
-            .and_then(|modes| modes.lines().next().and_then(mode_size))
-        else {
-            continue;
-        };
-        if ["eDP", "LVDS", "DSI"].iter().any(|panel| connector.starts_with(panel)) {
-            internal.push(size);
-        } else {
-            external.push(size);
-        }
-    }
-    match (external.as_slice(), internal.as_slice()) {
-        ([one], _) | ([], [one]) => Some(*one),
-        _ => None,
-    }
-}
-
-#[cfg(not(target_os = "linux"))]
-const fn display_size() -> Option<(f32, f32)> {
-    None
-}
-
-/// `1280x800`, or `1920x1080i` for an interlaced mode.
-#[cfg(target_os = "linux")]
-fn mode_size(mode: &str) -> Option<(f32, f32)> {
-    let (width, height) = mode.trim().split_once('x')?;
-    let height = height.trim_end_matches(|ch: char| !ch.is_ascii_digit());
-    Some((
-        f32::from(width.parse::<u16>().ok()?),
-        f32::from(height.parse::<u16>().ok()?),
-    ))
 }
 
 /// Online play's variables gone from the game's environment, those the shell running this command
