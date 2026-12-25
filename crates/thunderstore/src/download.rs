@@ -242,13 +242,12 @@ pub(crate) async fn stream_to_file(
     path: &Path,
     fetch: &Fetch<'_>,
 ) -> Result<(u64, String)> {
-    let file = tokio::fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(path)
-        .await
-        .map_err(Error::io(path))?;
-    let written = write(client, url, file, path, fetch).await;
+    let mut file = tokio::fs::File::from_std(create_locked(path)?);
+    let written = write(client, url, &mut file, path, fetch).await;
+    // Windows may let go of a closed file's lock late, and bars whoever reads the file until then.
+    if let Err(err) = file.into_std().await.unlock() {
+        tracing::debug!(path = %path.display(), %err, "could not unlock a download");
+    }
     if written.is_err()
         && let Err(err) = tokio::fs::remove_file(path).await
         && err.kind() != std::io::ErrorKind::NotFound
@@ -258,10 +257,24 @@ pub(crate) async fn stream_to_file(
     written
 }
 
+/// A new file at `path`, locked while it is written so that no one takes it for one a crash left; the
+/// system drops the lock with the process. Where files can't be locked nobody else gets the lock either.
+fn create_locked(path: &Path) -> Result<fs::File> {
+    let file = fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(path)
+        .map_err(Error::io(path))?;
+    if let Err(err) = file.try_lock() {
+        tracing::debug!(path = %path.display(), %err, "could not lock a download");
+    }
+    Ok(file)
+}
+
 async fn write(
     client: &Client,
     url: url::Url,
-    mut file: tokio::fs::File,
+    file: &mut tokio::fs::File,
     path: &Path,
     fetch: &Fetch<'_>,
 ) -> Result<(u64, String)> {
@@ -357,6 +370,20 @@ mod tests {
         drop(fs::remove_file(&path));
         assert!(outcome.is_err());
         assert_eq!(kept?, "another download's");
+        Ok(())
+    }
+
+    #[test]
+    fn a_download_keeps_its_file_locked_until_it_ends() -> core::result::Result<(), Box<dyn core::error::Error>> {
+        let path = std::env::temp_dir().join(format!("decanter-thunderstore-locked-{}", std::process::id()));
+        let file = create_locked(&path)?;
+        let other = fs::OpenOptions::new().write(true).open(&path)?;
+        let during = other.try_lock();
+        drop(file);
+        let after = other.try_lock();
+        fs::remove_file(&path)?;
+        assert!(matches!(during, Err(fs::TryLockError::WouldBlock)), "{during:?}");
+        assert!(after.is_ok(), "{after:?}");
         Ok(())
     }
 

@@ -31,6 +31,8 @@ const CALL: &str = "the package listing";
 const TTL: Duration = Duration::from_hours(6);
 /// The largest communities' listings run to hundreds of megabytes; past this something is wrong.
 const MAX_LISTING_BYTES: u64 = 1 << 30;
+/// Far past the client's read timeout, after which a stalled download ends by itself.
+const ABANDONED_AFTER: Duration = Duration::from_hours(1);
 const MAX_PACKAGES: usize = 300_000;
 const MAX_VERSIONS: usize = 2_000;
 const MAX_DEPENDENCIES: usize = 200;
@@ -255,6 +257,7 @@ fn relevance(package: &Package, words: &[String]) -> Option<u8> {
 pub async fn listing(client: &Client, cache: &Path, community: &CommunityId, refresh: Refresh) -> Result<Listing> {
     let dir = cache.join("listings");
     let path = dir.join(format!("{community}.json"));
+    remove_abandoned(&dir);
     let is_fresh = fs::metadata(&path)
         .ok()
         .and_then(|metadata| metadata.modified().ok())
@@ -295,6 +298,34 @@ const fn check_space(free: Option<u64>) -> Result<()> {
         }),
         Some(_) | None => Ok(()),
     }
+}
+
+/// Removes the partial listings a crash left in `dir`. One another download may own, in this process or
+/// not, stays: its lock is held for as long as it is written ([`stream_to_file`]), and a recent one may be
+/// between two of its steps or belong to a decanter from before that lock.
+fn remove_abandoned(dir: &Path) {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return;
+    };
+    for path in entries.filter_map(|entry| Some(entry.ok()?.path())) {
+        if path.extension().is_some_and(|extension| extension == "part") && is_abandoned(&path) {
+            remove_quietly(&path);
+        }
+    }
+}
+
+fn is_abandoned(partial: &Path) -> bool {
+    // Opened to write because some network filesystems lock no file open only to read.
+    let Ok(file) = fs::OpenOptions::new().write(true).open(partial) else {
+        return false;
+    };
+    let is_old = file
+        .metadata()
+        .ok()
+        .and_then(|metadata| metadata.modified().ok())
+        .and_then(|modified| modified.elapsed().ok())
+        .is_some_and(|age| age >= ABANDONED_AFTER);
+    is_old && file.try_lock().is_ok()
 }
 
 fn remove_quietly(path: &Path) {
@@ -559,5 +590,33 @@ mod tests {
         assert!(check_space(Some(MAX_LISTING_BYTES)).is_ok());
         // A disk whose free space can't be read is not refused, as for the mods' own downloads.
         assert!(check_space(None).is_ok());
+    }
+
+    #[test]
+    fn only_partials_no_download_owns_are_removed() -> core::result::Result<(), Box<dyn core::error::Error>> {
+        let dir = std::env::temp_dir().join(format!("decanter-thunderstore-parts-{}", std::process::id()));
+        fs::create_dir_all(&dir)?;
+        let old = std::time::SystemTime::now() - ABANDONED_AFTER - Duration::from_mins(1);
+        let put = |name: &str, modified| -> std::io::Result<fs::File> {
+            let file = fs::File::create(dir.join(name))?;
+            file.set_modified(modified)?;
+            Ok(file)
+        };
+        drop(put("game.json.crashed.part", old)?);
+        drop(put("game.json", old)?);
+        drop(put("game.json.recent.part", std::time::SystemTime::now())?);
+        let stalled = put("game.json.stalled.part", old)?;
+        stalled.try_lock()?;
+
+        remove_abandoned(&dir);
+
+        let mut left: Vec<_> = fs::read_dir(&dir)?
+            .map(|entry| entry.map(|entry| entry.file_name()))
+            .collect::<std::io::Result<_>>()?;
+        left.sort();
+        drop(stalled);
+        fs::remove_dir_all(&dir)?;
+        assert_eq!(left, ["game.json", "game.json.recent.part", "game.json.stalled.part"]);
+        Ok(())
     }
 }
