@@ -10,6 +10,7 @@
 use gpui::{Context, Entity, EventEmitter, IntoElement, Window, div, prelude::*, px};
 use rust_i18n::t;
 
+use super::keyring_check::{Answer, KeyringCheck};
 use crate::i18n::Text;
 use crate::theme;
 use crate::widgets::{ButtonKind, InputEvent, TextInput, button};
@@ -29,8 +30,18 @@ pub struct LoggedIn(pub decanter_gog::Account);
 /// The user gave up before pasting a code; the embedder takes the step away.
 pub struct Cancelled;
 
+/// The step waiting for the keyring check.
+#[derive(Clone, Copy)]
+enum Next {
+    OpenPage,
+    /// Checked again, since GOG's code works once and is lost when its session can't be kept.
+    Connect,
+}
+
 pub struct GogLogin {
     pasted: Entity<TextInput>,
+    keyring: Entity<KeyringCheck>,
+    next: Next,
     status: Status,
 }
 
@@ -46,8 +57,18 @@ impl GogLogin {
             }
         })
         .detach();
+        let keyring = cx.new(|_| KeyringCheck::new());
+        cx.subscribe(&keyring, |this, _, answer, cx| match (answer, this.next) {
+            (Answer::GoOn, Next::OpenPage) => this.open_gog(cx),
+            (Answer::GoOn, Next::Connect) => this.connect(cx),
+            (Answer::Cancelled, _) => cx.notify(),
+        })
+        .detach();
+        cx.observe(&keyring, |_, _, cx| cx.notify()).detach();
         Self {
             pasted,
+            keyring,
+            next: Next::OpenPage,
             status: Status::Idle,
         }
     }
@@ -63,6 +84,11 @@ impl GogLogin {
         cx.notify();
     }
 
+    fn check(&mut self, next: Next, cx: &mut Context<Self>) {
+        self.next = next;
+        self.keyring.update(cx, KeyringCheck::ask);
+    }
+
     fn open_gog(&mut self, cx: &mut Context<Self>) {
         if let Err(err) = crate::desktop::open(decanter_gog::auth_url()) {
             tracing::error!(error = %err, "failed to open browser for gog login");
@@ -72,6 +98,9 @@ impl GogLogin {
 
     fn connect(&mut self, cx: &mut Context<Self>) {
         let code = self.pasted.read(cx).text().to_owned();
+        if self.status == Status::Working || code.trim().is_empty() {
+            return;
+        }
         self.status = Status::Working;
         cx.notify();
         tracing::info!("logging in to gog");
@@ -91,6 +120,9 @@ impl GogLogin {
 
 impl Render for GogLogin {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.keyring.read(cx).is_blocking() {
+            return self.keyring.clone().into_any_element();
+        }
         let disabled = self.status == Status::Working || self.pasted.read(cx).text().trim().is_empty();
         // `.card` has no padding of its own; children keep their natural
         // width instead of stretching, as inline buttons did in a block.
@@ -101,7 +133,7 @@ impl Render for GogLogin {
             .child(theme::muted(t!("settings.account.add.hint")).w_full())
             .child(
                 button("open-gog", ButtonKind::Primary, t!("settings.account.add.open"), false)
-                    .on_click(cx.listener(|this, _, _, cx| this.open_gog(cx))),
+                    .on_click(cx.listener(|this, _, _, cx| this.check(Next::OpenPage, cx))),
             )
             .child(
                 div()
@@ -119,7 +151,7 @@ impl Render for GogLogin {
                             disabled,
                         )
                         .when(!disabled, |b| {
-                            b.on_click(cx.listener(|this, _, _, cx| this.connect(cx)))
+                            b.on_click(cx.listener(|this, _, _, cx| this.check(Next::Connect, cx)))
                         }),
                     )
                     .child(
@@ -141,5 +173,7 @@ impl Render for GogLogin {
                 Status::Failed(message) => Some(theme::error(message.clone()).w_full()),
                 Status::Idle | Status::Working => None,
             })
+            .child(self.keyring.clone())
+            .into_any_element()
     }
 }

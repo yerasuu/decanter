@@ -59,6 +59,13 @@ chrome.passphrase.later: "暂不"
 chrome.passphrase.mismatch: "两次输入的口令不一致。"
 chrome.passphrase.wrong: "口令错误。"
 chrome.passphrase.failed: "无法打开凭据文件：%{error}"
+chrome.no_keyring.title: 'Decanter 无法保存您的登录信息'
+chrome.no_keyring.missing: 'Decanter 将商店登录信息保存在系统密钥环（Secret Service）中，而当前会话没有密钥环。这在游戏模式或精简窗口管理器中很常见；KDE Plasma 或 GNOME 等桌面自带密钥环。没有它，登录信息将会丢失。'
+chrome.no_keyring.locked: 'Decanter 用于保存商店登录信息的系统密钥环已锁定。请重试，并在系统提示时将其解锁。'
+chrome.no_keyring.create_hint: '您也可以将登录信息保存在本机的文件中，并用口令加密；Decanter 每次会话会询问一次该口令。'
+chrome.no_keyring.unlock_hint: '本机上已有凭据文件。请用您的口令解锁以继续。'
+chrome.no_keyring.create: '使用口令'
+chrome.no_keyring.retry: '重试'
 chrome.update_notice.available: "Decanter %{tag} 已发布。"
 chrome.update_notice.ready: "Decanter %{tag} 已安装。重启即可完成更新。"
 chrome.update_notice.open_settings: "打开设置"

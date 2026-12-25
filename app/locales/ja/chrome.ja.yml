@@ -59,6 +59,13 @@ chrome.passphrase.later: "あとで"
 chrome.passphrase.mismatch: "2 つのパスフレーズが一致しません。"
 chrome.passphrase.wrong: "パスフレーズが正しくありません。"
 chrome.passphrase.failed: "認証情報ファイルを開けませんでした: %{error}"
+chrome.no_keyring.title: 'ログイン情報を保存できません'
+chrome.no_keyring.missing: 'Decanter はストアのログイン情報をシステムのキーリング (Secret Service) に保存しますが、このセッションにはキーリングがありません。ゲームモードや最小構成のウィンドウマネージャーではよくあることで、KDE Plasma や GNOME などのデスクトップには付属しています。キーリングがないとログイン情報は失われます。'
+chrome.no_keyring.locked: 'ストアのログイン情報を保存するシステムのキーリングがロックされています。再試行し、システムから求められたらロックを解除してください。'
+chrome.no_keyring.create_hint: '代わりに、セッションごとに一度入力するパスフレーズで暗号化したファイルとして、このコンピューターに保存できます。'
+chrome.no_keyring.unlock_hint: 'このコンピューターには認証情報ファイルがすでにあります。続行するには、パスフレーズでロックを解除してください。'
+chrome.no_keyring.create: 'パスフレーズを使用'
+chrome.no_keyring.retry: '再試行'
 chrome.update_notice.available: "Decanter %{tag} が公開されました。"
 chrome.update_notice.ready: "Decanter %{tag} をインストールしました。再起動するとアップデートが完了します。"
 chrome.update_notice.open_settings: "設定を開く"

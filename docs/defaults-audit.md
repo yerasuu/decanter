@@ -76,7 +76,7 @@ fails silently. Read from `develop` at 854da61. Columns:
 | GPU / driver | Nothing in decanter decides by vendor; psport chooses by Vulkan capability (decision #361) | - | - | - | optimal |
 | Wayland / X11 | GPUI picks the platform; no decanter setting | `WAYLAND_DISPLAY`, `DISPLAY` | - | - | optimal |
 | gamescope | Not used by decanter; only noted in MangoHud's handling | - | - | - | optimal |
-| Keyring (GOG tokens, shadNet) | Secret Service over D-Bus (`credentials.rs`) | D-Bus Secret Service present | Unchecked here: a session without a Secret Service (gamescope session, bare WM) should make the first GOG login say so instead of a bare D-Bus error | Medium (where secrets live) | propose |
+| Keyring (GOG tokens, shadNet) | Secret Service over D-Bus (`core/src/secrets`); a store login asks it first (`Store::missing_keyring`, `views/keyring_check.rs`) and, without one, says what is missing and offers the passphrase file | D-Bus Secret Service present | - | - | done |
 
 ## First run paths
 
@@ -88,5 +88,5 @@ fails silently. Read from `develop` at 854da61. Columns:
 | Unplugged disk (active root) | Unavailable screen | - | optimal |
 | Unplugged disk (profile's own root) | Empty library, and the PS section creates `psport/games` on the mount point | Report and don't create (#1257) | #1257 |
 | No network | Library from the cache; installs and first Proton download fail with their error | Confirm by hand | owner test |
-| First GOG login | Browser login, token to the keyring | Keyring check above | propose |
+| First GOG, Amazon or Epic login | Keyring check, then browser login, token to the keyring or the passphrase file | - | done; owner test in a gamescope session |
 | First PS section open | Places the PS data in the profile's library, scans, creates `psport/games` | Don't create under a missing root (#1257) | #1257 |

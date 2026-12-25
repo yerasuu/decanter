@@ -59,6 +59,13 @@ chrome.passphrase.later: Ahora no
 chrome.passphrase.mismatch: Las dos frases de paso no coinciden.
 chrome.passphrase.wrong: La frase de paso no es correcta.
 chrome.passphrase.failed: 'No se ha podido abrir el fichero de credenciales: %{error}'
+chrome.no_keyring.title: 'Decanter no puede guardar tu inicio de sesión'
+chrome.no_keyring.missing: 'Decanter guarda los inicios de sesión de las tiendas en el llavero del sistema (Secret Service) y en esta sesión no hay ninguno. Es lo habitual en el modo Juego o con un gestor de ventanas mínimo; escritorios como KDE Plasma o GNOME traen uno. Sin él, el inicio de sesión se perdería.'
+chrome.no_keyring.locked: 'El llavero del sistema, donde Decanter guarda los inicios de sesión de las tiendas, está bloqueado. Reinténtalo y desbloquéalo cuando el sistema te lo pida.'
+chrome.no_keyring.create_hint: 'En su lugar, puedes guardar tus inicios de sesión en un fichero de este ordenador, cifrado con una frase de paso que Decanter te pedirá una vez por sesión.'
+chrome.no_keyring.unlock_hint: 'Ya tienes un fichero de credenciales en este ordenador. Desbloquéalo con tu frase de paso para continuar.'
+chrome.no_keyring.create: 'Usar una frase de paso'
+chrome.no_keyring.retry: 'Reintentar'
 chrome.update_notice.available: "Ya está disponible Decanter %{tag}."
 chrome.update_notice.ready: "Decanter %{tag} está instalado. Reinicia para terminar de actualizar."
 chrome.update_notice.open_settings: "Abrir Ajustes"

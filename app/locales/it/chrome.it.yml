@@ -59,6 +59,13 @@ chrome.passphrase.later: Non ora
 chrome.passphrase.mismatch: Le due passphrase non coincidono.
 chrome.passphrase.wrong: Passphrase errata.
 chrome.passphrase.failed: "Impossibile aprire il file delle credenziali: %{error}"
+chrome.no_keyring.title: 'Decanter non può salvare il tuo accesso'
+chrome.no_keyring.missing: 'Decanter conserva gli accessi agli store nel portachiavi di sistema (Secret Service) e in questa sessione non ce n''è uno. È normale in modalità Gioco o con un window manager minimale; desktop come KDE Plasma o GNOME ne includono uno. Senza, l''accesso andrebbe perso.'
+chrome.no_keyring.locked: 'Il portachiavi di sistema, in cui Decanter conserva gli accessi agli store, è bloccato. Riprova e sbloccalo quando il sistema lo chiede.'
+chrome.no_keyring.create_hint: 'In alternativa puoi conservare i tuoi accessi in un file su questo computer, cifrato con una passphrase che Decanter chiede una volta per sessione.'
+chrome.no_keyring.unlock_hint: 'Hai già un file delle credenziali su questo computer. Sbloccalo con la tua passphrase per continuare.'
+chrome.no_keyring.create: 'Usa una passphrase'
+chrome.no_keyring.retry: 'Riprova'
 chrome.update_notice.available: "È disponibile Decanter %{tag}."
 chrome.update_notice.ready: "Decanter %{tag} è installato. Riavvia per completare l’aggiornamento."
 chrome.update_notice.open_settings: "Apri Impostazioni"

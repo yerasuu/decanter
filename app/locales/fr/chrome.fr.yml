@@ -59,6 +59,13 @@ chrome.passphrase.later: Pas maintenant
 chrome.passphrase.mismatch: Les deux phrases secrètes ne correspondent pas.
 chrome.passphrase.wrong: Phrase secrète incorrecte.
 chrome.passphrase.failed: 'Impossible d’ouvrir le fichier d’identifiants : %{error}'
+chrome.no_keyring.title: 'Decanter ne peut pas enregistrer votre connexion'
+chrome.no_keyring.missing: 'Decanter conserve les connexions aux boutiques dans le trousseau système (Secret Service), et cette session n’en a pas. C’est courant en mode Jeu ou avec un gestionnaire de fenêtres minimal ; des bureaux comme KDE Plasma ou GNOME en fournissent un. Sans lui, la connexion serait perdue.'
+chrome.no_keyring.locked: 'Le trousseau système, où Decanter conserve les connexions aux boutiques, est verrouillé. Réessayez et déverrouillez-le quand le système le demande.'
+chrome.no_keyring.create_hint: 'Vous pouvez à la place conserver vos connexions dans un fichier sur cet ordinateur, chiffré avec une phrase secrète que Decanter demande une fois par session.'
+chrome.no_keyring.unlock_hint: 'Vous avez déjà un fichier d’identifiants sur cet ordinateur. Déverrouillez-le avec votre phrase secrète pour continuer.'
+chrome.no_keyring.create: 'Utiliser une phrase secrète'
+chrome.no_keyring.retry: 'Réessayer'
 chrome.update_notice.available: "Decanter %{tag} est disponible."
 chrome.update_notice.ready: "Decanter %{tag} est installé. Redémarrez pour terminer la mise à jour."
 chrome.update_notice.open_settings: "Ouvrir les paramètres"

@@ -59,6 +59,13 @@ chrome.passphrase.later: 'Не сейчас'
 chrome.passphrase.mismatch: 'Парольные фразы не совпадают.'
 chrome.passphrase.wrong: 'Неверная парольная фраза.'
 chrome.passphrase.failed: 'Не удалось открыть файл с учётными данными: %{error}'
+chrome.no_keyring.title: 'Decanter не может сохранить ваш вход'
+chrome.no_keyring.missing: 'Decanter хранит данные входа в магазины в системной связке ключей (Secret Service), а в этом сеансе её нет. Так обычно бывает в игровом режиме или с минимальным оконным менеджером; в KDE Plasma и GNOME она есть. Без неё данные входа будут потеряны.'
+chrome.no_keyring.locked: 'Системная связка ключей, где Decanter хранит данные входа в магазины, заблокирована. Повторите попытку и разблокируйте её, когда система попросит.'
+chrome.no_keyring.create_hint: 'Вместо этого данные входа можно хранить в файле на этом компьютере, зашифрованном парольной фразой, которую Decanter запрашивает один раз за сеанс.'
+chrome.no_keyring.unlock_hint: 'На этом компьютере уже есть файл с учётными данными. Чтобы продолжить, разблокируйте его парольной фразой.'
+chrome.no_keyring.create: 'Использовать парольную фразу'
+chrome.no_keyring.retry: 'Повторить'
 chrome.update_notice.available: "Вышел Decanter %{tag}."
 chrome.update_notice.ready: "Decanter %{tag} установлен. Перезапустите, чтобы завершить обновление."
 chrome.update_notice.open_settings: "Открыть настройки"

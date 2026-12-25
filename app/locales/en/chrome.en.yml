@@ -59,6 +59,13 @@ chrome.passphrase.later: Not now
 chrome.passphrase.mismatch: The two passphrases don't match.
 chrome.passphrase.wrong: Wrong passphrase.
 chrome.passphrase.failed: 'Could not open the credentials file: %{error}'
+chrome.no_keyring.title: 'Decanter can''t save your login'
+chrome.no_keyring.missing: 'Decanter keeps store logins in the system keyring (Secret Service), and this session has none. That''s usual in Game Mode or with a minimal window manager; desktops such as KDE Plasma or GNOME bring one. Without it, the login would be lost.'
+chrome.no_keyring.locked: 'The system keyring, where Decanter keeps store logins, is locked. Try again and unlock it when the system asks.'
+chrome.no_keyring.create_hint: 'You can instead keep your logins in a file on this computer, encrypted with a passphrase Decanter asks for once per session.'
+chrome.no_keyring.unlock_hint: 'You already have a credentials file on this computer. Unlock it with your passphrase to go on.'
+chrome.no_keyring.create: 'Use a passphrase'
+chrome.no_keyring.retry: 'Try again'
 chrome.update_notice.available: "Decanter %{tag} is out."
 chrome.update_notice.ready: "Decanter %{tag} is installed. Restart to finish updating."
 chrome.update_notice.open_settings: "Open Settings"

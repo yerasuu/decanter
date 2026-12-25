@@ -9,6 +9,7 @@ use gpui::{Context, Entity, EventEmitter, IntoElement, Window, div, prelude::*, 
 use rust_i18n::t;
 
 use super::epic_consent;
+use super::keyring_check::{Answer, KeyringCheck};
 use crate::i18n::Text;
 use crate::theme;
 use crate::widgets::{ButtonKind, InputEvent, TextInput, button};
@@ -28,6 +29,7 @@ pub struct LoggedIn(pub decanter_epic::Account);
 pub struct EpicLogin {
     profile_id: String,
     pasted: Entity<TextInput>,
+    keyring: Entity<KeyringCheck>,
     step: Step,
     failed: Option<Text>,
 }
@@ -43,9 +45,17 @@ impl EpicLogin {
             }
         })
         .detach();
+        let keyring = cx.new(|_| KeyringCheck::new());
+        cx.subscribe(&keyring, |this, _, answer, cx| match answer {
+            Answer::GoOn => this.proceed(cx),
+            Answer::Cancelled => this.reset(cx),
+        })
+        .detach();
+        cx.observe(&keyring, |_, _, cx| cx.notify()).detach();
         Self {
             profile_id,
             pasted,
+            keyring,
             step: Step::Idle,
             failed: None,
         }
@@ -69,6 +79,12 @@ impl EpicLogin {
 
     pub fn start(&mut self, cx: &mut Context<Self>) {
         self.failed = None;
+        self.step = Step::Idle;
+        self.keyring.update(cx, KeyringCheck::ask);
+        cx.notify();
+    }
+
+    fn proceed(&mut self, cx: &mut Context<Self>) {
         if epic_consent::needs_consent(&self.profile_id) {
             self.step = Step::Consent;
             cx.notify();
@@ -172,6 +188,12 @@ impl Render for EpicLogin {
                     .into_any_element()
             }
         };
-        div().flex().flex_col().gap_2().child(body).children(failed)
+        div()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .child(self.keyring.clone())
+            .child(body)
+            .children(failed)
     }
 }

@@ -59,6 +59,13 @@ chrome.passphrase.later: 나중에
 chrome.passphrase.mismatch: 두 암호 문구가 일치하지 않습니다.
 chrome.passphrase.wrong: 암호 문구가 올바르지 않습니다.
 chrome.passphrase.failed: '자격 증명 파일을 열 수 없습니다: %{error}'
+chrome.no_keyring.title: '로그인 정보를 저장할 수 없습니다'
+chrome.no_keyring.missing: 'Decanter는 스토어 로그인 정보를 시스템 키링(Secret Service)에 보관하는데, 이 세션에는 키링이 없습니다. 게임 모드나 최소한의 창 관리자에서는 흔한 일이며, KDE Plasma나 GNOME 같은 데스크톱에는 포함되어 있습니다. 키링이 없으면 로그인 정보가 사라집니다.'
+chrome.no_keyring.locked: 'Decanter가 스토어 로그인 정보를 보관하는 시스템 키링이 잠겨 있습니다. 다시 시도하고 시스템이 요청하면 잠금을 해제하세요.'
+chrome.no_keyring.create_hint: '대신 이 컴퓨터의 파일에 로그인 정보를 보관할 수 있습니다. 파일은 Decanter가 세션마다 한 번 요청하는 암호 문구로 암호화됩니다.'
+chrome.no_keyring.unlock_hint: '이 컴퓨터에 이미 자격 증명 파일이 있습니다. 계속하려면 암호 문구로 잠금을 해제하세요.'
+chrome.no_keyring.create: '암호 문구 사용'
+chrome.no_keyring.retry: '다시 시도'
 chrome.update_notice.available: "Decanter %{tag}이(가) 나왔습니다."
 chrome.update_notice.ready: "Decanter %{tag}이(가) 설치되었습니다. 다시 시작하면 업데이트가 끝납니다."
 chrome.update_notice.open_settings: "설정 열기"

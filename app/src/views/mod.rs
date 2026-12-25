@@ -11,6 +11,7 @@ mod epic_login;
 pub mod external;
 mod game_tools;
 mod gog_login;
+mod keyring_check;
 mod libraries_file;
 pub mod library;
 mod passphrase;

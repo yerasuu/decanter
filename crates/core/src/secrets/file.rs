@@ -75,6 +75,16 @@ pub enum FileOffer {
     Create,
 }
 
+/// Why a secret saved now would be lost, for what is about to ask the user for one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct NoKeyring {
+    /// There is a keyring, only locked; otherwise there is none in this session.
+    pub is_locked: bool,
+    /// What the passphrase file can do instead.
+    pub offer: Option<FileOffer>,
+}
+
 /// Why the secrets file could not be opened or created. None of these carries the passphrase or
 /// anything the file holds.
 #[derive(Debug, thiserror::Error)]
@@ -123,17 +133,34 @@ impl Store {
             // Only the store's status is wanted; a failure is already logged and reflected there.
             drop(self.get(&SecretKey::STEAMGRIDDB));
         }
-        match self.status() {
-            Status::Missing { .. } | Status::Locked { .. } => {
-                let path = file_path()?;
-                Some(if path.exists() {
-                    FileOffer::Unlock
-                } else {
-                    FileOffer::Create
-                })
+        self.unkept()?.offer
+    }
+
+    /// Whether what is saved now would be lost, asking the store again rather than going by its last
+    /// answer: a keyring may have started, stopped or been unlocked since. A locked one shows its
+    /// unlock prompt. `None` when secrets can be kept. Blocking, like every call here.
+    #[inline]
+    #[must_use]
+    pub fn missing_keyring(&self) -> Option<NoKeyring> {
+        // As in `file_offer`.
+        drop(self.get(&SecretKey::STEAMGRIDDB));
+        self.unkept()
+    }
+
+    fn unkept(&self) -> Option<NoKeyring> {
+        let is_locked = match self.status() {
+            Status::Missing { .. } => false,
+            Status::Locked { .. } => true,
+            Status::Unknown | Status::Ready(_) => return None,
+        };
+        let offer = file_path().map(|path| {
+            if path.exists() {
+                FileOffer::Unlock
+            } else {
+                FileOffer::Create
             }
-            Status::Unknown | Status::Ready(_) => None,
-        }
+        });
+        Some(NoKeyring { is_locked, offer })
     }
 
     /// Opens the existing secrets file with `passphrase` and keeps it as the store for this run.
@@ -521,4 +548,100 @@ fn tighten(path: &Path, mode: u32) -> io::Result<()> {
         tracing::warn!(path = %path.display(), was = format_args!("{:04o}", current & 0o7777), "loose permissions narrowed");
     }
     Ok(())
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod tests {
+    use core::sync::atomic::{AtomicBool, Ordering};
+
+    use super::*;
+    use crate::own_config;
+
+    type Outcome = Result<(), Box<dyn core::error::Error>>;
+
+    /// A keyring that is locked until told otherwise.
+    #[derive(Default)]
+    struct Lockable {
+        is_open: AtomicBool,
+    }
+
+    impl Lockable {
+        fn answer<T>(&self, value: T) -> Result<T, Failure> {
+            if self.is_open.load(Ordering::Relaxed) {
+                Ok(value)
+            } else {
+                Err(Failure::Locked("prompt dismissed".to_owned()))
+            }
+        }
+    }
+
+    impl Backend for Lockable {
+        fn kind(&self) -> BackendKind {
+            BackendKind::Native
+        }
+
+        fn get(&self, _: &str) -> Result<Option<Secret>, Failure> {
+            self.answer(None)
+        }
+
+        fn put(&self, _: &str, _: &Secret) -> Result<(), Failure> {
+            self.answer(())
+        }
+
+        fn delete(&self, _: &str) -> Result<(), Failure> {
+            self.answer(())
+        }
+    }
+
+    #[test]
+    fn a_session_without_a_keyring_is_told_before_a_login() -> Outcome {
+        let name = "secrets::file::tests::a_session_without_a_keyring_is_told_before_a_login";
+        if own_config::enter(name)?.is_none() {
+            return Ok(());
+        }
+        // No session bus at all, as under gamescope or a bare window manager.
+        let store = Store::new();
+        let none = NoKeyring {
+            is_locked: false,
+            offer: Some(FileOffer::Create),
+        };
+        assert_eq!(store.missing_keyring(), Some(none));
+        let path = file_path().ok_or("no config directory")?;
+        assert!(!path.exists());
+
+        // Whatever is under the file's name is asked to be unlocked, never replaced by a new one.
+        fs::create_dir_all(path.parent().ok_or("no parent")?)?;
+        fs::write(&path, "not a secrets file")?;
+        let unlock = Some(FileOffer::Unlock);
+        assert_eq!(store.missing_keyring(), Some(NoKeyring { offer: unlock, ..none }));
+        assert_eq!(store.file_offer(), unlock);
+        assert!(matches!(
+            store.unlock_file(&Secret::from("passphrase".to_owned())),
+            Err(FileError::Corrupt(_))
+        ));
+        assert!(store.missing_keyring().is_some());
+        assert_eq!(fs::read(&path)?, b"not a secrets file");
+        Ok(())
+    }
+
+    #[test]
+    fn a_keyring_is_asked_again_before_each_login() -> Outcome {
+        if own_config::enter("secrets::file::tests::a_keyring_is_asked_again_before_each_login")?.is_none() {
+            return Ok(());
+        }
+        let keyring = Arc::new(Lockable::default());
+        let store = Store::new();
+        let backend: Arc<dyn Backend> = Arc::<Lockable>::clone(&keyring);
+        store.install(backend);
+        // `install` leaves it as ready, which is only its last known state.
+        let locked = store.missing_keyring().ok_or("taken for an open keyring")?;
+        assert!(locked.is_locked);
+        assert_eq!(locked.offer, Some(FileOffer::Create));
+
+        keyring.is_open.store(true, Ordering::Relaxed);
+        assert_eq!(store.missing_keyring(), None);
+        keyring.is_open.store(false, Ordering::Relaxed);
+        assert!(store.missing_keyring().is_some());
+        Ok(())
+    }
 }

@@ -36,7 +36,7 @@ mod native;
 mod secret;
 mod store;
 
-pub use file::{FileError, FileOffer, file_path};
+pub use file::{FileError, FileOffer, NoKeyring, file_path};
 pub use key::{SecretKey, SecretKind, ShadnetSecret};
 #[cfg(feature = "memory-secrets")]
 pub use memory::use_memory;

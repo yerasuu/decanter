@@ -59,6 +59,13 @@ chrome.passphrase.later: Jetzt nicht
 chrome.passphrase.mismatch: Die beiden Passphrasen stimmen nicht überein.
 chrome.passphrase.wrong: Falsche Passphrase.
 chrome.passphrase.failed: 'Die Datei mit den Zugangsdaten konnte nicht geöffnet werden: %{error}'
+chrome.no_keyring.title: 'Decanter kann deine Anmeldung nicht speichern'
+chrome.no_keyring.missing: 'Decanter speichert Store-Anmeldungen im System-Keyring (Secret Service), und in dieser Sitzung gibt es keinen. Das ist im Spielmodus oder mit einem minimalen Fenstermanager üblich; Desktops wie KDE Plasma oder GNOME bringen einen mit. Ohne ihn ginge die Anmeldung verloren.'
+chrome.no_keyring.locked: 'Der System-Keyring, in dem Decanter Store-Anmeldungen speichert, ist gesperrt. Versuche es erneut und entsperre ihn, wenn das System danach fragt.'
+chrome.no_keyring.create_hint: 'Stattdessen kannst du deine Anmeldungen in einer Datei auf diesem Computer speichern, verschlüsselt mit einer Passphrase, nach der Decanter einmal pro Sitzung fragt.'
+chrome.no_keyring.unlock_hint: 'Auf diesem Computer gibt es bereits eine Datei mit deinen Zugangsdaten. Entsperre sie mit deiner Passphrase, um fortzufahren.'
+chrome.no_keyring.create: 'Passphrase verwenden'
+chrome.no_keyring.retry: 'Erneut versuchen'
 chrome.update_notice.available: "Decanter %{tag} ist erschienen."
 chrome.update_notice.ready: "Decanter %{tag} ist installiert. Starte neu, um das Update abzuschließen."
 chrome.update_notice.open_settings: "Einstellungen öffnen"
