@@ -366,6 +366,7 @@ impl Render for DetailView {
             playtime,
             is_fav,
             is_mod,
+            collections,
             cx,
         );
         let bar = BarState {
@@ -466,7 +467,6 @@ impl Render for DetailView {
             .child(reveal(hero.id("detail-hero")))
             .child(reveal(action_bar.id("detail-actions")))
             .children(epic_dlc_list)
-            .children(collection_chips(collections))
             .children(saves_line)
             .child(reveal(
                 div().id("detail-tabs-row").mx(px(32.)).mt(px(24.)).child(tab_row),
@@ -492,34 +492,4 @@ pub(super) fn dlcs_of<'games>(
         .iter()
         .filter(move |entry| is_dlc_of(entry, account_id, product_id))
         .map(|entry| (entry.game.id.clone(), entry.game.title.clone()))
-}
-
-/// Which shelves this game sits on. Read-only here — membership is edited
-/// from the right-click menu in the list, where you can see the shelf you
-/// are putting it on.
-fn collection_chips(names: Vec<String>) -> Option<Div> {
-    // Favourite isn't a shelf: the star on the hero says it, and a chip
-    // here would only repeat it. An empty row renders nothing.
-    if names.is_empty() {
-        return None;
-    }
-    Some(
-        div()
-            .flex()
-            .flex_wrap()
-            .gap(px(6.))
-            .pb_4()
-            .children(names.into_iter().map(|name| {
-                div()
-                    .bg(rgb(theme::BG_PANEL))
-                    .border_1()
-                    .border_color(rgb(theme::LINE))
-                    .text_color(rgb(theme::TEXT_MUTED))
-                    .rounded_full()
-                    .px(px(9.))
-                    .py(px(3.))
-                    .text_size(px(11.))
-                    .child(name)
-            })),
-    )
 }

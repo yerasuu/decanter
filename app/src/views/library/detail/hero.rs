@@ -14,6 +14,7 @@ pub(super) fn hero(
     playtime: Playtime,
     is_fav: bool,
     is_mod: bool,
+    collections: Vec<String>,
     cx: &Context<DetailView>,
 ) -> Div {
     let storefront = game.storefront;
@@ -49,6 +50,7 @@ pub(super) fn hero(
                 .child(
                     div()
                         .flex()
+                        .flex_wrap()
                         .gap(px(6.))
                         .child(match storefront {
                             Storefront::Gog => theme::badge("GOG", true),
@@ -59,7 +61,8 @@ pub(super) fn hero(
                         })
                         .when(is_mod, |badges| {
                             badges.child(theme::badge(t!("library.mods.badge"), true))
-                        }),
+                        })
+                        .children(collections.into_iter().map(|name| theme::badge(name, false))),
                 )
                 // Beside the title rather than at the end of the action bar: it
                 // says something about the game, not something to do with it,
