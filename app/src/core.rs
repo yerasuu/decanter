@@ -342,6 +342,26 @@ pub fn library_for_profile(profile_id: &str) -> Result<Library, StoreError> {
     Ok(primary.with_extra_roots(extra))
 }
 
+/// Every library folder of the active profile, or none when there is no profile or its database
+/// can't be read.
+pub fn active_profile_roots() -> Vec<PathBuf> {
+    let profile = db().and_then(|db| db.active_profile().map_err(StoreError::Query));
+    match profile {
+        Ok(Some(profile)) => library_for_profile(&profile.id).map_or_else(
+            |err| {
+                tracing::warn!(profile_id = %profile.id, %err, "cannot read the profile's library folders");
+                Vec::new()
+            },
+            |library| library.roots(),
+        ),
+        Ok(None) => Vec::new(),
+        Err(err) => {
+            tracing::debug!(%err, "no active profile to list the library folders of");
+            Vec::new()
+        }
+    }
+}
+
 /// The library folder `profile_id` chose for itself when it is not there (moved by hand, or its disk
 /// unplugged), so callers can say so instead of reading it as a library with no games, or making it.
 pub fn missing_library(profile_id: &str) -> Option<std::path::PathBuf> {

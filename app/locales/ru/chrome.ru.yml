@@ -74,3 +74,4 @@ chrome.update_notice.game_running: "Сначала закройте игры: п
 chrome.update_notice.close: "Закрыть"
 chrome.read_only.config: "Decanter не может записывать в папку настроек: %{path}. Изменения в библиотеках не будут сохранены."
 chrome.read_only.library: "Decanter не может записывать в папку библиотеки: %{path}. Установка и сохранение изменений не будут работать."
+chrome.read_only.data: "Decanter не может записывать в собственную папку внутри библиотеки: %{path}. Сохранение изменений и загрузка изображений не будут работать."

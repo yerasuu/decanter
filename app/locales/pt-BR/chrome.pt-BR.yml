@@ -74,3 +74,4 @@ chrome.update_notice.game_running: "Feche seus jogos primeiro: reiniciar os inte
 chrome.update_notice.close: "Fechar"
 chrome.read_only.config: "O Decanter não consegue gravar na pasta de configuração: %{path}. As alterações nas suas bibliotecas não serão salvas."
 chrome.read_only.library: "O Decanter não consegue gravar na pasta da biblioteca: %{path}. Instalações e o salvamento de alterações vão falhar."
+chrome.read_only.data: "O Decanter não consegue gravar na própria pasta dentro da biblioteca: %{path}. O salvamento de alterações e o download de imagens vão falhar."

@@ -74,3 +74,4 @@ chrome.update_notice.game_running: "Fermez d’abord vos jeux : redémarrer les 
 chrome.update_notice.close: "Fermer"
 chrome.read_only.config: "Decanter ne peut pas écrire dans son dossier de configuration : %{path}. Les modifications de vos bibliothèques ne seront pas enregistrées."
 chrome.read_only.library: "Decanter ne peut pas écrire dans le dossier de la bibliothèque : %{path}. Les installations et l’enregistrement des modifications échoueront."
+chrome.read_only.data: "Decanter ne peut pas écrire dans son propre dossier au sein de la bibliothèque : %{path}. L’enregistrement des modifications et le téléchargement des images échoueront."

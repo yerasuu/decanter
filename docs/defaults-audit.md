@@ -59,7 +59,7 @@ fails silently. Read from `develop` at 854da61. Columns:
 | Database from an older version | Column adds and cache-table rebuilds in `Db::open` | - | - | - | optimal |
 | Database from a newer version | Refused before anything is written (`db::Error::Newer`): the window says to update decanter and offers the update there; the CLI fails with the same reason | `PRAGMA user_version` above `SCHEMA_VERSION` | - | - | done |
 | Missing profile (active id gone) | `active_profile()` reads `None`; `ps run` says there is no profile (GUI path not checked here) | - | Owner test: delete the active profile in another library and reopen | Low | owner test |
-| Read-only home / config dir | `write_config` error surfaces as "could not save libraries"; library writes fail per operation with their path | `access(2)` | Checked once at startup (`app/src/writability.rs`, a file made and removed): a notice names the config or library folder that can't be written | Low | done |
+| Read-only home / config dir | `write_config` error surfaces as "could not save libraries"; library writes fail per operation with their path | `access(2)` | Checked once at startup (`app/src/writability.rs`, a file made and removed): a notice names the config folder, the library, decanter's folder inside it or the profile's other library folder that can't be written | Low | done |
 
 ## Runtime and tools
 

@@ -74,3 +74,4 @@ chrome.update_notice.game_running: "先にゲームを終了してください�
 chrome.update_notice.close: "閉じる"
 chrome.read_only.config: "Decanter は設定フォルダーに書き込めません: %{path}。ライブラリへの変更は保存されません。"
 chrome.read_only.library: "Decanter はライブラリフォルダーに書き込めません: %{path}。インストールや変更の保存は失敗します。"
+chrome.read_only.data: "Decanter はライブラリ内の専用フォルダーに書き込めません: %{path}。変更の保存や画像のダウンロードは失敗します。"

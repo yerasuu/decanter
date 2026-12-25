@@ -74,3 +74,4 @@ chrome.update_notice.game_running: "Close your games first: restarting would sto
 chrome.update_notice.close: "Close"
 chrome.read_only.config: "Decanter can't write in its settings folder: %{path}. Changes to your libraries won't be saved."
 chrome.read_only.library: "Decanter can't write in the library folder: %{path}. Installing and saving changes will fail."
+chrome.read_only.data: "Decanter can't write in its own folder inside the library: %{path}. Saving changes and downloading artwork will fail."

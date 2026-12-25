@@ -17,6 +17,7 @@ pub fn render(cx: &App) -> Option<Div> {
         let path = path.display().to_string();
         theme::error(match folder {
             Folder::Config => t!("chrome.read_only.config", path = path),
+            Folder::Data => t!("chrome.read_only.data", path = path),
             Folder::Library => t!("chrome.read_only.library", path = path),
         })
     });
