@@ -45,19 +45,33 @@ pub(crate) fn read_capped(path: &Path) -> Result<Option<Vec<u8>>> {
 }
 
 pub(crate) fn write_replacing(path: &Path, text: &str) -> Result<()> {
-    let io_error = |at: &Path| {
-        let at = at.to_path_buf();
-        move |source| Error::Io { path: at, source }
-    };
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent).map_err(io_error(parent))?;
-    }
-    let partial = path.with_extension(format!("toml.{}.tmp", std::process::id()));
-    fs::write(&partial, text).map_err(io_error(&partial))?;
-    fs::rename(&partial, path).map_err(|err| {
-        // The rename's failure is what the caller acts on; a leftover partial file only costs space
-        // and carries the process id, so it can't be mistaken for a pack.
-        drop(fs::remove_file(&partial));
-        io_error(path)(err)
+    decanter_core::atomic::write(path, text.as_bytes()).map_err(|source| Error::Io {
+        path: path.to_path_buf(),
+        source,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn two_writers_of_a_pack_never_fail_each_other() -> core::result::Result<(), Box<dyn core::error::Error>> {
+        let dir = std::env::temp_dir().join(format!("decanter-modpack-file-{}", uuid::Uuid::new_v4()));
+        let path = dir.join("pack.toml");
+        let text = "x".repeat(4096);
+        let refused = std::thread::scope(|scope| {
+            [(); 4]
+                .map(|()| scope.spawn(|| (0..100).filter(|_| write_replacing(&path, &text).is_err()).count()))
+                .into_iter()
+                .map(|writer| writer.join().unwrap_or(usize::MAX))
+                .fold(0, usize::saturating_add)
+        });
+        let left = fs::read_dir(&dir)?.count();
+        let kept = read_capped(&path);
+        fs::remove_dir_all(&dir)?;
+        assert_eq!((refused, left), (0, 1));
+        assert_eq!(kept?, Some(text.into_bytes()));
+        Ok(())
+    }
 }

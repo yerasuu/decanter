@@ -42,15 +42,32 @@ where
     T: Serialize,
 {
     let text = toml::to_string(value).map_err(|err| Error::malformed(path, &err))?;
-    let partial = path.with_extension(format!("toml.{}.tmp", std::process::id()));
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent).map_err(Error::io(parent))?;
+    decanter_core::atomic::write(path, text.as_bytes()).map_err(Error::io(path))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeMap;
+
+    use super::*;
+
+    #[test]
+    fn two_writers_of_a_record_never_fail_each_other() -> core::result::Result<(), Box<dyn core::error::Error>> {
+        let dir = std::env::temp_dir().join(format!("decanter-mods-file-{}", uuid::Uuid::new_v4()));
+        let path = dir.join("mod.toml");
+        let value = BTreeMap::from([("name".to_owned(), "x".repeat(4096))]);
+        let refused = std::thread::scope(|scope| {
+            [(); 4]
+                .map(|()| scope.spawn(|| (0..100).filter(|_| write(&path, &value).is_err()).count()))
+                .into_iter()
+                .map(|writer| writer.join().unwrap_or(usize::MAX))
+                .fold(0, usize::saturating_add)
+        });
+        let left = fs::read_dir(&dir)?.count();
+        let kept = read(&path);
+        fs::remove_dir_all(&dir)?;
+        assert_eq!((refused, left), (0, 1));
+        assert_eq!(kept?, Some(value));
+        Ok(())
     }
-    fs::write(&partial, text).map_err(Error::io(&partial))?;
-    fs::rename(&partial, path).map_err(|err| {
-        if let Err(cleanup) = fs::remove_file(&partial) {
-            tracing::warn!(path = %partial.display(), %cleanup, "could not remove a partial file");
-        }
-        Error::io(path)(err)
-    })
 }

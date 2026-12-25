@@ -13,6 +13,7 @@ workspace = true
 # validator, the resolver, the diff and the plan. Pure: no network and no provider types, which stay
 # in the app's glue, so the only filesystem access is reading and writing the pack's own files.
 [dependencies]
+decanter-core.workspace = true
 decanter-mods.workspace = true
 serde = { workspace = true, features = ["derive"] }
 thiserror.workspace = true
