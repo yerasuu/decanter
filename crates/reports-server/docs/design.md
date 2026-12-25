@@ -91,7 +91,8 @@ with a version in it (`vulkan-1.dll`), never a plain executable name taken from 
 listed or camel-case words. The stored form (`CleanLog`, closed JSON, unknown fields refused) is re-validated by
 `decanter_report::validate_clean_log` every time a page reads it: shape, product, counts, increasing line numbers,
 every template and slot against the vocabulary and the public rule. A report's own `failure.message` is held to the
-image and constant parts of that rule (`is_reportable_slot`), not to the call and valid-usage id ones. One that fails is not shown: the page answers
+image and constant parts of that rule (`is_reportable_slot`), not to the call and valid-usage id ones, and its
+images, like those of `fault.frames`, also to a closed list of names (`is_known_image`). One that fails is not shown: the page answers
 500 and the log line `stored clean log refused by the validator` names nothing of it.
 
 **Limits.** At most 2000 kept lines; once reached, the rest of the log is not examined and the page says so. Only

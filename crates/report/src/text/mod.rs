@@ -5,10 +5,12 @@
 //! becomes a placeholder. The normalizer and the validator classify with the same function, so
 //! what the client keeps is what the server takes.
 
+mod images;
 mod shapes;
 
 use serde::Serialize;
 
+pub use images::is_known_image;
 pub use shapes::{classify, has_secret_prefix, is_driver, is_gpu_model_tail, is_image, is_os_version, is_pre_release};
 use shapes::{classify_in, has_markup, is_label_word, is_path_like, strip_markup};
 

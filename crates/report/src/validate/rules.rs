@@ -6,7 +6,9 @@ use crate::schema::{
     Build, Calls, DecanterReport, Failure, FailureKind, Fault, Game, Gpu, GpuVendor, Perf, Product, PsportReport,
     Report, SCHEMA, Setting, System,
 };
-use crate::text::{Mode, has_secret_prefix, is_driver, is_gpu_model_tail, is_image, is_os_version, is_pre_release};
+use crate::text::{
+    Mode, has_secret_prefix, is_driver, is_gpu_model_tail, is_image, is_known_image, is_os_version, is_pre_release,
+};
 use crate::vocab::{self, Family};
 
 pub const MAX_CALLS: usize = 64;
@@ -90,6 +92,11 @@ pub fn is_symbol(text: &str, max: usize) -> bool {
             .next()
             .is_some_and(|b| b.is_ascii_alphabetic() || b == b'_')
         && text.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+}
+
+/// The image a fault's frame is in: decanter's, the system's or the console's, never a third party's.
+pub fn is_module(text: &str) -> bool {
+    text.len() <= 64 && is_image(text) && is_known_image(text)
 }
 
 /// Whether the GPU's model starts with its own vendor's brand, as Vulkan and DXGI word it.
@@ -307,7 +314,7 @@ fn fault(fault: &Fault, out: &mut Vec<Rejection>) {
         out.push(Rejection::new("fault.frames", Rule::TooMany));
     }
     for (index, frame) in fault.frames.iter().enumerate() {
-        if frame.module.as_deref().is_some_and(|m| m.len() > 64 || !is_image(m)) {
+        if frame.module.as_deref().is_some_and(|m| !is_module(m)) {
             out.push(Rejection::new(format!("fault.frames[{index}].module"), Rule::Pattern));
         }
         if frame.symbol.as_deref().is_some_and(|s| !is_symbol(s, 128)) {

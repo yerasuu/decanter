@@ -42,8 +42,9 @@ Three layers keep them out:
 2. **Closed vocabulary (#1034).** `failure.message` is not text: it is one of
    the known templates of psport's and decanter's messages with typed slots (a
    call name, a code, an offset, an image name). An image or a constant is held to
-   the clean log's public rule, so a third-party module's file name or a device's
-   name never travels. A line that fits no template is reported by its kind alone.
+   the clean log's public rule and an image, there and in `fault.frames[].module`, to
+   a closed list as well (`crates/report/src/text/images.rs`), so a third-party
+   module's file name or a device's name never travels. A line that fits no template is reported by its kind alone.
 3. **Identity (#1034).** The client knows what the server cannot: the names of
    this machine and person. Before a report is built, decanter collects them and
    the builders refuse or drop any value that holds one. The server never

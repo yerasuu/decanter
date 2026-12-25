@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::schema::{Message, Product, Slot};
 use crate::sources::day_log::failing_line;
-use crate::text::cap_line;
+use crate::text::{cap_line, is_known_image};
 use crate::validate::{Rejection, Rule};
 use crate::vocab::{self, Family, MAX_LINE, Matcher};
 
@@ -275,11 +275,13 @@ fn is_public_slot(slot: &Slot) -> bool {
 
 /// What a report's message slots are held to beyond their shape. An image or a constant is read out of
 /// text the port does not write (a module path, a driver's words), so it could be a third-party file
-/// or a device; a call is the port's own function or an import, and holding it to the public rule
+/// or a device; an image is also held to the names a fault's frames may hold, since both name the same
+/// one. A call is the port's own function or an import, and holding it to the public rule
 /// would drop mangled symbols and one-word functions, which tell one failure from another.
 pub fn is_reportable_slot(slot: &Slot) -> bool {
     match slot {
-        Slot::Image(_) | Slot::Const(_) => is_public_slot(slot),
+        Slot::Image(name) => is_public_image(name) && is_known_image(name),
+        Slot::Const(_) => is_public_slot(slot),
         Slot::Call(_)
         | Slot::Vuid(_)
         | Slot::Number(_)
@@ -443,7 +445,16 @@ mod tests {
 
     #[test]
     fn a_report_never_names_a_third_party_module() {
-        for module in ["JohnsTrainer.dll", "my-overlay.so", "Game.exe"] {
+        for module in [
+            "JohnsTrainer.dll",
+            "my-overlay.so",
+            "Game.exe",
+            "LibraryOfJohn.dll",
+            "libjohn.so",
+            "libJohnsTrainer-2.dll",
+            "john2.dll",
+            "libSceJohn.dll",
+        ] {
             let line = format!("Host fault (signal 11) in /home/x/{module}+0x10 (Hook), address 0x0");
             assert_eq!(named(&line), None, "{module}");
             let rejected = validate(image_report(module).as_bytes()).err().unwrap_or_default();

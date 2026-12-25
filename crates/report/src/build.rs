@@ -13,10 +13,10 @@ use crate::sources::day_log::DayFailure;
 use crate::sources::day_of;
 use crate::sources::failures::{FailureRecord, RecordCall, RecordCalls};
 use crate::sources::game_log::GameLog;
-use crate::text::{self, Mode, is_image};
+use crate::text::{self, Mode};
 use crate::validate::rules::{
-    MAX_CALL_COUNT, MAX_CALLS, MAX_COUNT, MAX_FRAMES, is_commit, is_day, is_game_version, is_gpu_model, is_perf_value,
-    is_setting_value, is_symbol, is_version, round_perf,
+    MAX_CALL_COUNT, MAX_CALLS, MAX_COUNT, MAX_FRAMES, is_commit, is_day, is_game_version, is_gpu_model, is_module,
+    is_perf_value, is_setting_value, is_symbol, is_version, round_perf,
 };
 use crate::validate::{Rejection, Rule, check};
 use crate::vocab::{self, Family};
@@ -142,9 +142,7 @@ fn fault(fault: &Fault) -> Option<Fault> {
     let frames = fault
         .frames
         .iter()
-        .filter(|frame| {
-            u32::try_from(frame.offset).is_ok() && frame.module.as_deref().is_none_or(|m| m.len() <= 64 && is_image(m))
-        })
+        .filter(|frame| u32::try_from(frame.offset).is_ok() && frame.module.as_deref().is_none_or(is_module))
         .take(MAX_FRAMES)
         .map(|frame| crate::schema::Frame {
             module: frame.module.clone(),
@@ -320,4 +318,61 @@ pub fn decanter_report(failure_entry: &DayFailure, host: &Host, identity: &Ident
     }
     check(&report)?;
     Ok(report)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::validate::validate;
+
+    fn frames_sent(module: &str) -> usize {
+        let log = format!("Host fault (signal 11) in /home/x/{module}+0x10 (Hook), address 0x0\n");
+        GameLog::parse(&log)
+            .fault
+            .as_ref()
+            .and_then(|(_, found)| fault(found))
+            .map_or(0, |fault| fault.frames.len())
+    }
+
+    fn is_accepted(module: &str) -> bool {
+        let report = format!(
+            r#"{{"schema":2,"product":"psport","date":"2026-12-25","decanter":{{}},"psport":{{}},"system":{{"os":"linux"}},"game":{{"title_id":"CUSA03173"}},"failure":{{"kind":"crash","count":1}},"fault":{{"side":"host","signal":11,"frames":[{{"module":"{module}","offset":16}}]}}}}"#
+        );
+        validate(report.as_bytes()).is_ok()
+    }
+
+    #[test]
+    fn a_fault_never_names_a_third_partys_image_on_either_side() {
+        for module in [
+            "LibraryOfJohn.dll",
+            "libjohn.so",
+            "libJohnsTrainer-2.dll",
+            "eboot-john.bin",
+            "scenejohn.dll",
+            "psportJohn.exe",
+            "libSceJohn.dll",
+        ] {
+            assert_eq!(frames_sent(module), 0, "{module}");
+            assert!(!is_accepted(module), "{module}");
+        }
+    }
+
+    #[test]
+    fn a_fault_still_names_the_images_that_tell_crashes_apart() {
+        for module in [
+            "libpsport-gpu.dll",
+            "libpsport-net.so",
+            "psport_dlss.dll",
+            "psport.exe",
+            "eboot.bin",
+            "libvulkan_radeon.so",
+            "libLLVM-23.dll",
+            "libavcodec-62.dll",
+            "libc.prx",
+            "libSceFios2.prx",
+        ] {
+            assert_eq!(frames_sent(module), 1, "{module}");
+            assert!(is_accepted(module), "{module}");
+        }
+    }
 }
