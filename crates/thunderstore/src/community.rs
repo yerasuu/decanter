@@ -16,6 +16,7 @@ use std::path::Path;
 use decanter_mods::Likeness;
 use serde::{Deserialize, Serialize};
 
+use crate::download::partial_of;
 use crate::http::Client;
 use crate::id::{CommunityId, DOMAIN, checked_url, display_text};
 use crate::{Error, Refresh, Result};
@@ -178,7 +179,7 @@ fn write_cache(cache: &Path, path: &Path, communities: &[Community]) -> Result<(
         path: path.to_path_buf(),
         reason: err.to_string(),
     })?;
-    let partial = path.with_extension(format!("json.{}.tmp", std::process::id()));
+    let partial = partial_of(path);
     fs::write(&partial, text).map_err(Error::io(&partial))?;
     fs::rename(&partial, path).map_err(|err| {
         if let Err(cleanup) = fs::remove_file(&partial)

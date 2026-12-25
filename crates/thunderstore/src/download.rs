@@ -13,6 +13,7 @@ use std::path::{Path, PathBuf};
 
 use sha2::{Digest as _, Sha256};
 use tokio::io::AsyncWriteExt as _;
+use uuid::Uuid;
 
 use crate::http::Client;
 use crate::id::PackageId;
@@ -227,15 +228,27 @@ pub(crate) struct Fetch<'transfer> {
     pub transfer: Option<&'transfer Transfer>,
 }
 
+/// Where a cache file at `path` is written before it is renamed over it: another name each time,
+/// since two writers sharing one would remove or rename each other's half.
+pub(crate) fn partial_of(path: &Path) -> PathBuf {
+    path.with_added_extension(format!("{}.part", Uuid::new_v4().simple()))
+}
+
 /// Streams a GET of `url` into a new file at `path` and returns its size and SHA-256; a failure
-/// removes the file.
+/// removes the file, but never one that was already there, which is another download's.
 pub(crate) async fn stream_to_file(
     client: &Client,
     url: url::Url,
     path: &Path,
     fetch: &Fetch<'_>,
 ) -> Result<(u64, String)> {
-    let written = write(client, url, path, fetch).await;
+    let file = tokio::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(path)
+        .await
+        .map_err(Error::io(path))?;
+    let written = write(client, url, file, path, fetch).await;
     if written.is_err()
         && let Err(err) = tokio::fs::remove_file(path).await
         && err.kind() != std::io::ErrorKind::NotFound
@@ -245,7 +258,13 @@ pub(crate) async fn stream_to_file(
     written
 }
 
-async fn write(client: &Client, url: url::Url, path: &Path, fetch: &Fetch<'_>) -> Result<(u64, String)> {
+async fn write(
+    client: &Client,
+    url: url::Url,
+    mut file: tokio::fs::File,
+    path: &Path,
+    fetch: &Fetch<'_>,
+) -> Result<(u64, String)> {
     let &Fetch {
         call,
         limit,
@@ -273,12 +292,6 @@ async fn write(client: &Client, url: url::Url, path: &Path, fetch: &Fetch<'_>) -
     {
         counter.expect(length);
     }
-    let mut file = tokio::fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(path)
-        .await
-        .map_err(Error::io(path))?;
     let mut hasher = Sha256::new();
     let mut size = 0_u64;
     while let Some(chunk) = response.chunk().await.map_err(|err| Error::network(call, err))? {
@@ -321,4 +334,37 @@ fn hex(digest: &[u8]) -> String {
         }
     }
     text
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn a_download_leaves_another_ones_file_alone() -> core::result::Result<(), Box<dyn core::error::Error>> {
+        let path = std::env::temp_dir().join(format!("decanter-thunderstore-taken-{}", std::process::id()));
+        fs::write(&path, "another download's")?;
+        let fetch = Fetch {
+            call: CALL,
+            limit: 1,
+            // Past the limit, so that nothing is asked of the network either way.
+            expected: Some(2),
+            transfer: None,
+        };
+        let url = url::Url::parse("https://thunderstore.io/")?;
+        let outcome = stream_to_file(&Client::new()?, url, &path, &fetch).await;
+        let kept = fs::read_to_string(&path);
+        drop(fs::remove_file(&path));
+        assert!(outcome.is_err());
+        assert_eq!(kept?, "another download's");
+        Ok(())
+    }
+
+    #[test]
+    fn two_writers_of_one_cache_file_never_share_a_partial() {
+        let path = Path::new("listings/riskofrain2.json");
+        let (first, second) = (partial_of(path), partial_of(path));
+        assert_ne!(first, second);
+        assert_eq!(first.parent(), path.parent());
+    }
 }

@@ -22,7 +22,7 @@ use std::path::Path;
 use serde::Deserialize;
 use serde::de::{IgnoredAny, SeqAccess, Visitor};
 
-use crate::download::{Fetch, stream_to_file};
+use crate::download::{Fetch, partial_of, stream_to_file};
 use crate::http::Client;
 use crate::id::{CommunityId, DOMAIN, Dependency, PackageId, VersionNumber, checked_url, date, display_text};
 use crate::{Error, Refresh, Result};
@@ -265,7 +265,7 @@ pub async fn listing(client: &Client, cache: &Path, community: &CommunityId, ref
             .ok_or_else(|| Error::InvalidCommunity(community.to_string()))?;
         fs::create_dir_all(&dir).map_err(Error::io(&dir))?;
         check_space(decanter_core::disk_usage(&dir).map(|(free, _)| free))?;
-        let partial = dir.join(format!("{community}.json.{}.part", std::process::id()));
+        let partial = partial_of(&path);
         let fetch = Fetch {
             call: CALL,
             limit: MAX_LISTING_BYTES,
@@ -273,7 +273,10 @@ pub async fn listing(client: &Client, cache: &Path, community: &CommunityId, ref
             transfer: None,
         };
         stream_to_file(client, url, &partial, &fetch).await?;
-        fs::rename(&partial, &path).map_err(Error::io(&path))?;
+        fs::rename(&partial, &path).map_err(|err| {
+            remove_quietly(&partial);
+            Error::io(&path)(err)
+        })?;
     }
     let owned = community.clone();
     let read = tokio::task::spawn_blocking(move || read_listing(&path, owned)).await;
