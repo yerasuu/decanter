@@ -145,7 +145,6 @@ impl From<&Entry> for RawEntry {
             target: entry.target.as_ref().map(|target| target.as_str().to_owned()),
             name: entry.name.clone(),
             author: entry.author.clone(),
-            md5: entry.md5.as_ref().map(|md5| md5.as_str().to_owned()),
             sha256: entry.sha256.as_ref().map(|sha256| sha256.as_str().to_owned()),
             size: entry.size,
             requires: entry.requires.iter().map(|key| key.as_str().to_owned()).collect(),
@@ -160,6 +159,7 @@ impl From<&Entry> for RawEntry {
                 .collect(),
             ..Self::default()
         };
+        let md5 = || entry.md5.as_ref().map(|md5| md5.as_str().to_owned());
         match &entry.source {
             Source::Thunderstore { package, version } => {
                 raw.package = Some(package.clone());
@@ -171,6 +171,7 @@ impl From<&Entry> for RawEntry {
                 file,
                 version,
             } => {
+                raw.md5 = md5();
                 raw.domain = Some(domain.clone());
                 raw.mod_id = Some(*mod_id);
                 raw.file = Some(*file);
@@ -182,6 +183,7 @@ impl From<&Entry> for RawEntry {
                 file,
                 version,
             } => {
+                raw.md5 = md5();
                 raw.game = Some(*game);
                 raw.mod_id = Some(*mod_id);
                 raw.file = Some(*file);
@@ -543,4 +545,52 @@ fn file_name(text: &str) -> core::result::Result<String, Reason> {
         return Err(Reason::Characters);
     }
     Ok(name)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn written(source: Source) -> Result<Pack> {
+        let field = |name| move |reason| Error::invalid(Field::top(name), reason);
+        let mut entry = Entry::new("some-mod".parse().map_err(field("key"))?, 10, source);
+        entry.md5 = Some("0123456789abcdef0123456789abcdef".parse().map_err(field("md5"))?);
+        let mut pack = Pack::new("Pack".to_owned());
+        pack.entries.push(entry);
+        Pack::parse(pack.to_toml()?.as_bytes())
+    }
+
+    fn has_md5(pack: &Pack) -> Vec<bool> {
+        pack.entries.iter().map(|entry| entry.md5.is_some()).collect()
+    }
+
+    #[test]
+    fn an_md5_is_written_only_where_the_format_has_it() -> Result<()> {
+        let thunderstore = Source::Thunderstore {
+            package: "Team-Name".to_owned(),
+            version: "1.2.3".to_owned(),
+        };
+        let local = Source::Local {
+            file_name: "mod.zip".to_owned(),
+        };
+        let nexus = Source::Nexus {
+            domain: "game".to_owned(),
+            mod_id: 1,
+            file: 2,
+            version: None,
+        };
+        let modio = Source::Modio {
+            game: 1,
+            mod_id: 2,
+            file: 3,
+            version: None,
+        };
+        for source in [thunderstore, local] {
+            assert_eq!(has_md5(&written(source)?), [false]);
+        }
+        for source in [nexus, modio] {
+            assert_eq!(has_md5(&written(source)?), [true]);
+        }
+        Ok(())
+    }
 }
