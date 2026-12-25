@@ -249,7 +249,7 @@ fn relevance(package: &Package, words: &[String]) -> Option<u8> {
 ///
 /// # Errors
 ///
-/// As a request, [`Error::TooLarge`] past 1 `GiB`, [`Error::Malformed`] when it is not an array or no
+/// As a request, [`Error::TooLarge`] past 1 `GiB`, [`Error::NoSpace`] when the disk has less than that free, [`Error::Malformed`] when it is not an array or no
 /// package in it holds up, or [`Error::Io`] when the cache can't be written or read.
 #[inline]
 pub async fn listing(client: &Client, cache: &Path, community: &CommunityId, refresh: Refresh) -> Result<Listing> {
@@ -264,6 +264,7 @@ pub async fn listing(client: &Client, cache: &Path, community: &CommunityId, ref
         let url = checked_url(&format!("https://{DOMAIN}/c/{community}/api/v1/package/"))
             .ok_or_else(|| Error::InvalidCommunity(community.to_string()))?;
         fs::create_dir_all(&dir).map_err(Error::io(&dir))?;
+        check_space(decanter_core::disk_usage(&dir).map(|(free, _)| free))?;
         let partial = dir.join(format!("{community}.json.{}.part", std::process::id()));
         let fetch = Fetch {
             call: CALL,
@@ -279,6 +280,17 @@ pub async fn listing(client: &Client, cache: &Path, community: &CommunityId, ref
     match read {
         Ok(listing) => listing,
         Err(err) => Err(Error::malformed(CALL, format!("reading it stopped: {err}"))),
+    }
+}
+
+/// The answer does not always say its size before it comes, so the room asked for is the most it may take.
+const fn check_space(free: Option<u64>) -> Result<()> {
+    match free {
+        Some(free) if free < MAX_LISTING_BYTES => Err(Error::NoSpace {
+            needed: MAX_LISTING_BYTES,
+            free,
+        }),
+        Some(_) | None => Ok(()),
     }
 }
 
@@ -529,4 +541,20 @@ fn version(raw: &RawVersion) -> Option<(PackageVersion, String, Option<String>)>
         description,
         icon,
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_listing_is_not_fetched_onto_a_disk_it_could_fill() {
+        assert!(matches!(
+            check_space(Some(MAX_LISTING_BYTES - 1)),
+            Err(Error::NoSpace { .. })
+        ));
+        assert!(check_space(Some(MAX_LISTING_BYTES)).is_ok());
+        // A disk whose free space can't be read is not refused, as for the mods' own downloads.
+        assert!(check_space(None).is_ok());
+    }
 }
