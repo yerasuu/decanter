@@ -17,6 +17,7 @@
 //! by [`disk`].
 
 mod disk;
+mod origin;
 
 use std::collections::HashMap;
 use std::io::Cursor;
@@ -31,41 +32,51 @@ use gpui::{
 use image::{DynamicImage, ImageFormat, ImageReader, Limits, imageops::FilterType};
 use reqwest::redirect;
 use tokio::io::AsyncReadExt as _;
+use url::Url;
+
+use origin::{Guard, Reach, Resolver};
 
 static TOKIO: OnceLock<tokio::runtime::Handle> = OnceLock::new();
-/// `None` when it can't be built: a default client would follow a link or a redirect to plain HTTP.
-static CLIENT: LazyLock<Option<reqwest::Client>> = LazyLock::new(|| {
-    client(Scheme::HttpsOnly)
+/// `None` when it can't be built: a default client would follow a link or a redirect to plain HTTP,
+/// or into the local network.
+static CLIENT: LazyLock<Option<ArtClient>> = LazyLock::new(|| {
+    ArtClient::new(Reach::Internet)
         .inspect_err(|err| tracing::error!(%err, "could not build the artwork client, no artwork is downloaded"))
         .ok()
 });
 
 const MAX_REDIRECTS: usize = 5;
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Scheme {
-    HttpsOnly,
-    /// A test's own server speaks no TLS.
-    #[cfg(test)]
-    Any,
+struct ArtClient {
+    http: reqwest::Client,
+    guard: Arc<Guard>,
 }
 
-fn client(scheme: Scheme) -> reqwest::Result<reqwest::Client> {
-    let is_https_only = scheme == Scheme::HttpsOnly;
-    reqwest::Client::builder()
-        .https_only(is_https_only)
-        .redirect(redirect::Policy::custom(move |attempt| {
-            if attempt.previous().len() > MAX_REDIRECTS {
-                attempt.error("too many redirects")
-            } else if is_https_only && attempt.url().scheme() != "https" {
-                attempt.error("redirected to plain HTTP")
-            } else {
-                attempt.follow()
-            }
-        }))
-        .connect_timeout(Duration::from_secs(15))
-        .read_timeout(Duration::from_secs(30))
-        .build()
+impl ArtClient {
+    fn new(reach: Reach) -> reqwest::Result<Self> {
+        Self::build(reach, reqwest::Client::builder())
+    }
+
+    fn build(reach: Reach, builder: reqwest::ClientBuilder) -> reqwest::Result<Self> {
+        let guard = Arc::new(Guard::new(reach));
+        let redirects = Arc::clone(&guard);
+        let http = builder
+            .https_only(reach.is_https_only())
+            .dns_resolver(Resolver(Arc::clone(&guard)))
+            .redirect(redirect::Policy::custom(move |attempt| {
+                if attempt.previous().len() > MAX_REDIRECTS {
+                    return attempt.error("too many redirects");
+                }
+                match redirects.check(attempt.url()) {
+                    Ok(()) => attempt.follow(),
+                    Err(err) => attempt.error(err),
+                }
+            }))
+            .connect_timeout(Duration::from_secs(15))
+            .read_timeout(Duration::from_secs(30))
+            .build()?;
+        Ok(Self { http, guard })
+    }
 }
 
 /// Caps on art, far above any cover or hero, so that a wrong or hostile file can't exhaust memory.
@@ -136,8 +147,13 @@ async fn get(url: &str) -> anyhow::Result<Vec<u8>> {
     }
 }
 
-async fn get_with(client: &reqwest::Client, url: &str) -> anyhow::Result<Vec<u8>> {
-    let response = match client.get(url).send().await {
+async fn get_with(client: &ArtClient, url: &str) -> anyhow::Result<Vec<u8>> {
+    let target = Url::parse(url).map_err(|err| anyhow::anyhow!("artwork link {url}: {err}"))?;
+    client
+        .guard
+        .check(&target)
+        .map_err(|err| anyhow::anyhow!("refusing {url}: {err}"))?;
+    let response = match client.http.get(target).send().await {
         Ok(response) => response,
         Err(err) => return Err(anyhow::anyhow!("requesting {url}: {err}")),
     };
@@ -542,9 +558,74 @@ mod tests {
             stream.write_all(b"HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n")?;
             stream.write_all(&vec![0; MAX_ART_BYTES + 1])
         });
-        assert!(get_with(&client(Scheme::Any)?, &url).await.is_err());
+        assert!(get_with(&ArtClient::new(Reach::TestServer)?, &url).await.is_err());
         // The client may hang up before the last byte, which the server sees as a failed write.
         drop(server.join());
+        Ok(())
+    }
+
+    /// Answers one connection with `response`, returning its port and what was asked.
+    fn serve_once(response: String) -> std::io::Result<(u16, std::thread::JoinHandle<std::io::Result<String>>)> {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0")?;
+        let port = listener.local_addr()?.port();
+        let server = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept()?;
+            let mut request = [0; 1024];
+            let read = stream.read(&mut request)?;
+            stream.write_all(response.as_bytes())?;
+            Ok(String::from_utf8_lossy(request.get(..read).unwrap_or_default()).into_owned())
+        });
+        Ok((port, server))
+    }
+
+    #[tokio::test]
+    async fn a_redirect_into_the_local_network_is_not_followed() -> anyhow::Result<()> {
+        let inside = std::net::TcpListener::bind("127.0.0.1:0")?;
+        inside.set_nonblocking(true)?;
+        let port = inside.local_addr()?.port();
+        for host in ["localhost", "127.0.0.2", "[::ffff:127.0.0.1]", "2130706434"] {
+            let (outside, server) = serve_once(format!(
+                "HTTP/1.1 302 Found\r\nLocation: http://{host}:{port}/\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+            ))?;
+            let client = ArtClient::new(Reach::TestServer)?;
+            let Err(err) = get_with(&client, &format!("http://127.0.0.1:{outside}/art")).await else {
+                anyhow::bail!("{host} was followed");
+            };
+            assert!(format!("{err:?}").contains("requesting"), "{err:?}");
+            drop(server.join());
+            let accepted = inside.accept();
+            assert!(
+                accepted.is_err_and(|err| err.kind() == std::io::ErrorKind::WouldBlock),
+                "{host} was reached"
+            );
+        }
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn a_proxy_on_this_machine_still_works() -> anyhow::Result<()> {
+        let (port, server) =
+            serve_once("HTTP/1.1 200 OK\r\nContent-Length: 3\r\nConnection: close\r\n\r\nart".to_owned())?;
+        let proxied = reqwest::Client::builder().proxy(reqwest::Proxy::all(format!("http://localhost:{port}"))?);
+        let client = ArtClient::build(Reach::TestServer, proxied)?;
+        assert_eq!(get_with(&client, "http://images.gog.com/art").await?, b"art");
+        let request = server.join().map_err(|_| anyhow::anyhow!("the proxy panicked"))??;
+        assert!(request.starts_with("GET http://images.gog.com/art"), "{request}");
+        assert!(get_with(&client, "http://localhost/art").await.is_err());
+        Ok(())
+    }
+
+    /// Needs the resolver in the client: nothing in the link itself is local.
+    #[tokio::test]
+    async fn a_public_name_pointing_at_this_machine_is_not_connected_to() -> anyhow::Result<()> {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0")?;
+        listener.set_nonblocking(true)?;
+        let client = ArtClient::new(Reach::TestServer)?;
+        client.guard.add_target("localhost".to_owned());
+        let url = format!("http://localhost:{}/art", listener.local_addr()?.port());
+        assert!(client.http.get(url).send().await.is_err());
+        let accepted = listener.accept();
+        assert!(accepted.is_err_and(|err| err.kind() == std::io::ErrorKind::WouldBlock));
         Ok(())
     }
 }
