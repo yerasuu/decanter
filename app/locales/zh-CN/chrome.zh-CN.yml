@@ -72,3 +72,5 @@ chrome.update_notice.ready: "Decanter %{tag} 已安装。重启即可完成更�
 chrome.update_notice.open_settings: "打开设置"
 chrome.update_notice.game_running: "请先关闭游戏：重启会停止它们。"
 chrome.update_notice.close: "关闭"
+chrome.read_only.config: "Decanter 无法写入其配置文件夹：%{path}。对游戏库的更改将不会保存。"
+chrome.read_only.library: "Decanter 无法写入游戏库文件夹：%{path}。安装和保存更改将会失败。"

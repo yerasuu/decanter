@@ -72,3 +72,5 @@ chrome.update_notice.ready: "Decanter %{tag} está instalado. Reinicia para term
 chrome.update_notice.open_settings: "Abrir Ajustes"
 chrome.update_notice.game_running: "Cierra antes tus juegos: reiniciar los detendría."
 chrome.update_notice.close: "Cerrar"
+chrome.read_only.config: "Decanter no puede escribir en su carpeta de configuración: %{path}. Los cambios en tus bibliotecas no se guardarán."
+chrome.read_only.library: "Decanter no puede escribir en la carpeta de la biblioteca: %{path}. Las instalaciones y el guardado de cambios fallarán."

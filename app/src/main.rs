@@ -145,6 +145,7 @@ mod tray;
 mod update_check;
 mod views;
 mod widgets;
+mod writability;
 
 rust_i18n::i18n!("locales", fallback = ["en", "es"]);
 
@@ -211,6 +212,7 @@ fn main() {
             capabilities::Caps::init(cx);
             views::Lifecycle::init(close_to_tray, cx);
             memory::start(cx);
+            writability::check_at_startup(cx);
             steam_compat::on_start(cx);
 
             // Once, at the root: a game keeps running after decanter is

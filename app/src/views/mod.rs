@@ -18,6 +18,7 @@ mod passphrase;
 mod profile_form;
 mod ps;
 mod raven;
+mod read_only_notice;
 pub mod session_renewal;
 pub mod settings;
 mod shell;
@@ -140,9 +141,10 @@ impl Root {
 }
 
 impl Render for Root {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         theme::with_cjk_fallbacks(div())
             .size_full()
+            .relative()
             .bg(rgb(theme::BG_DEEP))
             .text_color(rgb(theme::TEXT_PRIMARY))
             .font_family(theme::SANS)
@@ -159,6 +161,7 @@ impl Render for Root {
                     (None, None, None) => root,
                 }
             })
+            .children(read_only_notice::render(cx))
     }
 }
 

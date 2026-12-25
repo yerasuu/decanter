@@ -72,3 +72,5 @@ chrome.update_notice.ready: "Decanter %{tag} установлен. Переза�
 chrome.update_notice.open_settings: "Открыть настройки"
 chrome.update_notice.game_running: "Сначала закройте игры: перезапуск остановит их."
 chrome.update_notice.close: "Закрыть"
+chrome.read_only.config: "Decanter не может записывать в папку настроек: %{path}. Изменения в библиотеках не будут сохранены."
+chrome.read_only.library: "Decanter не может записывать в папку библиотеки: %{path}. Установка и сохранение изменений не будут работать."

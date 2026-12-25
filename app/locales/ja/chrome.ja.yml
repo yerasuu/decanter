@@ -72,3 +72,5 @@ chrome.update_notice.ready: "Decanter %{tag} をインストールしました�
 chrome.update_notice.open_settings: "設定を開く"
 chrome.update_notice.game_running: "先にゲームを終了してください。再起動するとゲームが停止します。"
 chrome.update_notice.close: "閉じる"
+chrome.read_only.config: "Decanter は設定フォルダーに書き込めません: %{path}。ライブラリへの変更は保存されません。"
+chrome.read_only.library: "Decanter はライブラリフォルダーに書き込めません: %{path}。インストールや変更の保存は失敗します。"
