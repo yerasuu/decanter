@@ -9,9 +9,7 @@ mod shapes;
 
 use serde::Serialize;
 
-pub use shapes::{
-    classify, has_secret_prefix, is_driver, is_gpu_model_tail, is_image, is_os_version, is_pre_release, is_word,
-};
+pub use shapes::{classify, has_secret_prefix, is_driver, is_gpu_model_tail, is_image, is_os_version, is_pre_release};
 use shapes::{classify_in, has_markup, is_label_word, is_path_like, strip_markup};
 
 /// Why a token cannot stay; serialized as the rule a rejection names, never with the token.
