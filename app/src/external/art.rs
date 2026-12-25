@@ -8,13 +8,19 @@
 //! sessions. Without one only Steam is searched.
 
 use std::sync::LazyLock;
+use std::time::Duration;
 
 use decanter_core::secrets::{self, Secret, SecretKey};
+use decanter_runtime::artwork::https_link;
 use serde::Deserialize;
 
 use crate::i18n::Text;
 
 static CLIENT: LazyLock<reqwest::Client> = LazyLock::new(reqwest::Client::new);
+
+/// Far above any search answer, so that a wrong one can't exhaust memory.
+const MAX_ANSWER_BYTES: usize = 8 << 20;
+const ANSWER_TIMEOUT: Duration = Duration::from_secs(30);
 
 const SGDB_API: &str = "https://www.steamgriddb.com/api/v2";
 /// Where someone signed in to SteamGridDB generates their key.
@@ -148,6 +154,7 @@ struct SgdbImage {
 
 async fn get_json<T: serde::de::DeserializeOwned>(request: reqwest::RequestBuilder) -> Result<T, Text> {
     let response = request
+        .timeout(ANSWER_TIMEOUT)
         .send()
         .await
         .map_err(|err| Text::new("external.art.errors.offline").arg("error", err))?;
@@ -160,11 +167,34 @@ async fn get_json<T: serde::de::DeserializeOwned>(request: reqwest::RequestBuild
             .arg("status", status)
             .arg("error", err)
     })?;
-    let bytes = response
-        .bytes()
-        .await
-        .map_err(|err| Text::new("external.art.errors.truncated").arg("error", err))?;
+    let bytes = body(response, MAX_ANSWER_BYTES).await?;
     serde_json::from_slice(&bytes).map_err(|err| Text::new("external.art.errors.unexpected").arg("error", err))
+}
+
+async fn body(mut response: reqwest::Response, max: usize) -> Result<Vec<u8>, Text> {
+    let mut bytes = Vec::new();
+    loop {
+        match response.chunk().await {
+            Ok(Some(chunk)) if chunk.len() <= max.saturating_sub(bytes.len()) => bytes.extend_from_slice(&chunk),
+            Ok(Some(_)) => return Err(Text::new("external.art.errors.unexpected").arg("error", "answer too large")),
+            Ok(None) => return Ok(bytes),
+            Err(err) => return Err(Text::new("external.art.errors.truncated").arg("error", err)),
+        }
+    }
+}
+
+/// The offered images, without the links that aren't HTTPS: a `file://` one would have decanter
+/// read a local file.
+fn sgdb_candidates(images: Vec<SgdbImage>) -> Vec<Candidate> {
+    images
+        .into_iter()
+        .filter_map(|image| https_link(Some(&image.url)))
+        .take(SGDB_PER_KIND)
+        .map(|url| Candidate {
+            url,
+            source: Source::SteamGridDb,
+        })
+        .collect()
 }
 
 fn sgdb_url(segments: &[&str], query: &[(&str, &str)]) -> Result<reqwest::Url, Text> {
@@ -194,15 +224,7 @@ async fn search_sgdb(key: &str, name: &str) -> Result<Candidates, Text> {
         get_json::<SgdbResponse<SgdbImage>>(request(sgdb_url(&["icons", "game", &id], &safe)?)),
     );
     let candidates = |images: Result<SgdbResponse<SgdbImage>, Text>| -> Result<Vec<Candidate>, Text> {
-        Ok(images?
-            .data
-            .into_iter()
-            .take(SGDB_PER_KIND)
-            .map(|image| Candidate {
-                url: image.url,
-                source: Source::SteamGridDb,
-            })
-            .collect())
+        Ok(sgdb_candidates(images?.data))
     };
     Ok(Candidates {
         covers: candidates(covers)?,
@@ -274,4 +296,44 @@ async fn steam_app(appid: u64) -> Result<SteamApp, Text> {
             source: Source::Steam,
         }),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use std::io::{Read as _, Write as _};
+
+    use super::{SgdbImage, body, sgdb_candidates};
+
+    #[test]
+    fn only_https_images_are_offered() {
+        let images = [
+            "file:///etc/passwd",
+            "https://cdn2.steamgriddb.com/a.png",
+            "http://a/b.png",
+        ]
+        .map(|url| SgdbImage { url: url.to_owned() });
+        let offered: Vec<_> = sgdb_candidates(images.into())
+            .into_iter()
+            .map(|found| found.url)
+            .collect();
+        assert_eq!(offered, ["https://cdn2.steamgriddb.com/a.png"]);
+    }
+
+    #[tokio::test]
+    async fn an_oversized_answer_is_refused() -> anyhow::Result<()> {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0")?;
+        let url = format!("http://{}/", listener.local_addr()?);
+        std::thread::spawn(move || {
+            for mut stream in listener.incoming().take(2).flatten() {
+                _ = stream.read(&mut [0; 1024]);
+                _ = stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 4\r\nConnection: close\r\n\r\nabcd");
+            }
+        });
+        let client = reqwest::Client::builder().no_proxy().build()?;
+        let small = client.get(&url).send().await?;
+        assert!(body(small, 3).await.is_err());
+        let fits = client.get(&url).send().await?;
+        assert_eq!(body(fits, 4).await.ok(), Some(b"abcd".to_vec()));
+        Ok(())
+    }
 }

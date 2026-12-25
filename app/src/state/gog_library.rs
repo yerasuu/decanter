@@ -19,6 +19,7 @@
 //! themselves). A later cycle never re-enters "loading": `state` only ever
 //! moves forward.
 
+use decanter_runtime::artwork::https_link;
 use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
 
@@ -988,10 +989,16 @@ fn keep_known(mut entry: LibraryEntry, previous: &LibraryEntry) -> LibraryEntry 
             *field = previous.cloned();
         }
     }
+    // A link cached before they were checked may name a local file.
+    fn keep_link(field: &mut Option<String>, previous: Option<&String>) {
+        if field.is_none() {
+            *field = https_link(previous.map(String::as_str));
+        }
+    }
     let (game, old) = (&mut entry.game, &previous.game);
-    keep(&mut game.icon_url, old.icon_url.as_ref());
-    keep(&mut game.cover_url, old.cover_url.as_ref());
-    keep(&mut game.background_url, old.background_url.as_ref());
+    keep_link(&mut game.icon_url, old.icon_url.as_ref());
+    keep_link(&mut game.cover_url, old.cover_url.as_ref());
+    keep_link(&mut game.background_url, old.background_url.as_ref());
     keep(&mut game.description, old.description.as_ref());
     keep(&mut game.developer, old.developer.as_ref());
     keep(&mut game.publisher, old.publisher.as_ref());
@@ -1114,5 +1121,15 @@ mod tests {
                 ("two", "second")
             ])
         );
+    }
+
+    #[test]
+    fn a_cached_local_file_link_is_not_carried_over() {
+        let mut old = entry("a", "1", None, false);
+        old.game.icon_url = Some("file:///etc/passwd".to_owned());
+        old.game.cover_url = Some("https://images.gog.com/a.jpg".to_owned());
+        let kept = keep_known(entry("a", "1", None, false), &old);
+        assert_eq!(kept.game.icon_url, None);
+        assert_eq!(kept.game.cover_url, old.game.cover_url);
     }
 }

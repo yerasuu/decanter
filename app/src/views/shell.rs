@@ -417,6 +417,9 @@ impl Shell {
             // While games run or install, the switcher's own labels already say why.
             let is_busy = busy(cx);
             let refused = switch_library(root, chosen, cx).err();
+            if refused.is_none() {
+                crate::writability::check(cx);
+            }
             self.switch_error = refused.filter(|_| !is_busy);
             cx.notify();
             return;
@@ -431,6 +434,7 @@ impl Shell {
                     session.active_profile = Some(chosen);
                     cx.notify();
                 });
+                crate::writability::check(cx);
             }
             Err(err) => tracing::warn!(profile_id = chosen, error = %err, "failed to switch active profile"),
         }

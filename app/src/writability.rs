@@ -1,4 +1,4 @@
-//! Once at startup: whether decanter can write in its config folder, in the libraries and in its own
+//! At startup and on a profile switch: whether decanter can write in its config folder, in the libraries and in its own
 //! folder inside them, since otherwise it only shows as saves and installs failing one by one.
 
 use std::path::{Path, PathBuf};
@@ -20,7 +20,8 @@ pub struct ReadOnly(pub Vec<(Folder, PathBuf)>);
 
 impl Global for ReadOnly {}
 
-pub fn check_at_startup(cx: &mut App) {
+pub fn check(cx: &mut App) {
+    cx.set_global(ReadOnly::default());
     cx.spawn(async move |cx| {
         // The profile's folders apart, since one on a network or sleeping disk can take long to
         // answer and would hold back what is already known of the main ones.
@@ -30,7 +31,13 @@ pub fn check_at_startup(cx: &mut App) {
                 continue;
             }
             cx.update(|cx| {
-                cx.default_global::<ReadOnly>().0.extend(found);
+                let shown = &mut cx.default_global::<ReadOnly>().0;
+                for folder in found {
+                    // A check still running from before the switch may answer too.
+                    if !shown.contains(&folder) {
+                        shown.push(folder);
+                    }
+                }
                 cx.refresh_windows();
             });
         }
