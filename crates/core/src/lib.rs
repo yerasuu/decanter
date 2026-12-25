@@ -3,7 +3,7 @@
 //! Accounts group under a profile — see [`profiles`] and [`accounts`].
 
 mod accounts;
-mod atomic;
+pub mod atomic;
 pub mod bom;
 pub mod bootstrap;
 mod cache;

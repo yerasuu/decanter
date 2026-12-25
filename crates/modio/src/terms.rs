@@ -183,7 +183,7 @@ pub fn record_agreement(dir: &Path, terms: &Terms) -> Result<()> {
         path: path.clone(),
         reason: err.to_string(),
     })?;
-    write_replacing(dir, &path, &text)?;
+    decanter_core::atomic::write(&path, text.as_bytes()).map_err(Error::io(&path))?;
     tracing::info!("modio terms of use agreed by the user");
     Ok(())
 }
@@ -206,20 +206,6 @@ pub fn forget_agreement(dir: &Path) -> Result<()> {
     }
 }
 
-pub(crate) fn write_replacing(dir: &Path, path: &Path, text: &str) -> Result<()> {
-    fs::create_dir_all(dir).map_err(Error::io(dir))?;
-    let partial = path.with_extension(format!("toml.{}.tmp", std::process::id()));
-    fs::write(&partial, text).map_err(Error::io(&partial))?;
-    fs::rename(&partial, path).map_err(|err| {
-        if let Err(cleanup) = fs::remove_file(&partial)
-            && cleanup.kind() != io::ErrorKind::NotFound
-        {
-            tracing::warn!(path = %partial.display(), %cleanup, "could not remove a partial file");
-        }
-        Error::io(path)(err)
-    })
-}
-
 pub(crate) fn hex(digest: &[u8]) -> String {
     let mut text = String::with_capacity(digest.len().saturating_mul(2));
     for byte in digest {
@@ -228,4 +214,39 @@ pub(crate) fn hex(digest: &[u8]) -> String {
         }
     }
     text
+}
+
+#[cfg(test)]
+mod tests {
+    use core::sync::atomic::{AtomicUsize, Ordering};
+
+    use super::*;
+
+    #[test]
+    fn two_writers_of_the_agreement_never_fail_each_other() -> core::result::Result<(), Box<dyn core::error::Error>> {
+        let dir = std::env::temp_dir().join(format!("decanter-modio-terms-{}", std::process::id()));
+        let terms = Terms {
+            text: String::new(),
+            agree: String::new(),
+            disagree: String::new(),
+            terms_url: TERMS_PAGE.to_owned(),
+            privacy_url: PRIVACY_PAGE.to_owned(),
+            digest: "0a".to_owned(),
+        };
+        let failed = AtomicUsize::new(0);
+        std::thread::scope(|scope| {
+            for _ in 0..4 {
+                scope.spawn(|| {
+                    let refused = (0..100).filter(|_| record_agreement(&dir, &terms).is_err()).count();
+                    failed.fetch_add(refused, Ordering::Relaxed);
+                });
+            }
+        });
+        let is_agreed = agreed(&dir, &terms);
+        let left = fs::read_dir(&dir)?.count();
+        fs::remove_dir_all(&dir)?;
+        assert_eq!((failed.into_inner(), left), (0, 1));
+        assert!(is_agreed?);
+        Ok(())
+    }
 }

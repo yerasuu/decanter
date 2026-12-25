@@ -9,7 +9,6 @@ use std::path::PathBuf;
 use serde::{Deserialize, Serialize};
 
 use crate::id::{GameId, display_text};
-use crate::terms::write_replacing;
 use crate::{Error, Result};
 
 const FILE: &str = "modio.toml";
@@ -91,7 +90,7 @@ impl GameSettings {
             path: path.clone(),
             reason: err.to_string(),
         })?;
-        write_replacing(mods.dir(), &path, &text)?;
+        decanter_core::atomic::write(&path, text.as_bytes()).map_err(Error::io(&path))?;
         tracing::info!(game_id = %self.game, "modio game settings saved");
         Ok(())
     }

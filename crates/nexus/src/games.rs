@@ -10,7 +10,6 @@
 use core::time::Duration;
 use std::collections::HashSet;
 use std::fs;
-use std::io;
 use std::path::Path;
 
 use decanter_mods::Likeness;
@@ -91,7 +90,7 @@ pub async fn games(client: &Client, cache: &Path, refresh: Refresh) -> Result<Ve
         ));
     }
     games.sort_by_key(|game| game.name.to_lowercase());
-    write_cache(cache, &path, &games)?;
+    write_cache(&path, &games)?;
     Ok(games)
 }
 
@@ -129,8 +128,7 @@ fn read_cache(path: &Path) -> Option<Vec<Game>> {
     }
 }
 
-fn write_cache(cache: &Path, path: &Path, games: &[Game]) -> Result<()> {
-    fs::create_dir_all(cache).map_err(Error::io(cache))?;
+fn write_cache(path: &Path, games: &[Game]) -> Result<()> {
     let text = serde_json::to_vec(&Cached {
         games: games
             .iter()
@@ -145,16 +143,7 @@ fn write_cache(cache: &Path, path: &Path, games: &[Game]) -> Result<()> {
         path: path.to_path_buf(),
         reason: err.to_string(),
     })?;
-    let partial = path.with_extension(format!("json.{}.tmp", std::process::id()));
-    fs::write(&partial, text).map_err(Error::io(&partial))?;
-    fs::rename(&partial, path).map_err(|err| {
-        if let Err(cleanup) = fs::remove_file(&partial)
-            && cleanup.kind() != io::ErrorKind::NotFound
-        {
-            tracing::warn!(path = %partial.display(), %cleanup, "could not remove a partial cache file");
-        }
-        Error::io(path)(err)
-    })
+    decanter_core::atomic::write(path, &text).map_err(Error::io(path))
 }
 
 /// Which games a library game titled `title` may be, best first.
@@ -192,5 +181,36 @@ pub fn suggest(games: &[Game], title: &str) -> Suggestions {
             .take(MAX_SUGGESTIONS)
             .map(|(_, _, index)| index)
             .collect(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use core::sync::atomic::{AtomicUsize, Ordering};
+
+    use super::*;
+
+    #[test]
+    fn two_writers_of_the_cache_never_fail_each_other() -> core::result::Result<(), Box<dyn core::error::Error>> {
+        let dir = std::env::temp_dir().join(format!("decanter-nexus-games-{}", std::process::id()));
+        let path = dir.join("games.json");
+        let games = [Game {
+            domain: "skyrim".parse()?,
+            name: "Skyrim".to_owned(),
+            mods: Some(1),
+        }];
+        let failed = AtomicUsize::new(0);
+        std::thread::scope(|scope| {
+            for _ in 0..4 {
+                scope.spawn(|| {
+                    let refused = (0..100).filter(|_| write_cache(&path, &games).is_err()).count();
+                    failed.fetch_add(refused, Ordering::Relaxed);
+                });
+            }
+        });
+        let left = fs::read_dir(&dir)?.count();
+        fs::remove_dir_all(&dir)?;
+        assert_eq!((failed.into_inner(), left), (0, 1));
+        Ok(())
     }
 }

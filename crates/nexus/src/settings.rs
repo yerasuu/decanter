@@ -84,15 +84,7 @@ impl GameSettings {
             path: path.clone(),
             reason: err.to_string(),
         })?;
-        fs::create_dir_all(mods.dir()).map_err(Error::io(mods.dir()))?;
-        let partial = path.with_extension(format!("toml.{}.tmp", std::process::id()));
-        fs::write(&partial, text).map_err(Error::io(&partial))?;
-        fs::rename(&partial, &path).map_err(|err| {
-            if let Err(cleanup) = fs::remove_file(&partial) {
-                tracing::warn!(path = %partial.display(), %cleanup, "could not remove a partial file");
-            }
-            Error::io(&path)(err)
-        })?;
+        decanter_core::atomic::write(&path, text.as_bytes()).map_err(Error::io(&path))?;
         tracing::info!(domain = %self.domain, "nexus game settings saved");
         Ok(())
     }
