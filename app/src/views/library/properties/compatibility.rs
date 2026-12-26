@@ -4,9 +4,9 @@
 
 use std::rc::Rc;
 
-use decanter_core::InstalledGame;
 use decanter_core::capabilities::Feature;
 use decanter_core::runner::Runner;
+use decanter_core::{Collection, GameCopy, InstalledGame};
 use gpui::{Context, Entity, SharedString, Window, prelude::*};
 use rust_i18n::t;
 
@@ -16,6 +16,7 @@ use crate::capabilities::Caps;
 use crate::i18n::Text;
 use crate::theme;
 use crate::views::game_tools::GameToolsPanel;
+use crate::views::library::collection_runner;
 use crate::widgets::{ButtonKind, Select, button, tooltip};
 
 pub(super) struct CompatibilityTab {
@@ -24,6 +25,9 @@ pub(super) struct CompatibilityTab {
     /// A Linux program added as an external game, which runs without Proton.
     native: bool,
     runners: Vec<String>,
+    /// The collections with a Proton that hold this game, and the one of them it inherits from.
+    offered: Vec<Collection>,
+    inherited: Option<Collection>,
     created: bool,
     busy: bool,
     error: Option<Text>,
@@ -43,6 +47,8 @@ impl CompatibilityTab {
             installed: None,
             native: false,
             runners: Vec::new(),
+            offered: Vec::new(),
+            inherited: None,
             created: false,
             busy: false,
             error: None,
@@ -76,14 +82,31 @@ impl CompatibilityTab {
             .iter()
             .map(|installed| installed.pin.to_string())
             .collect();
+        self.offered = collection_runner::offered(self.copy());
+        self.inherited = collection_runner::inherited(self.copy());
         // A prefix that was never launched into doesn't exist yet, which is
         // the normal state for a game you installed but haven't opened.
         self.created = crate::core::prefix_for(account_id, product_id).is_some_and(|prefix| prefix.path().is_dir());
     }
 
-    fn pin(&mut self, chosen: &str, cx: &mut Context<Self>) {
-        let chosen = (!chosen.is_empty()).then_some(chosen);
-        match set_proton(&self.target.account_id, &self.target.product_id, chosen) {
+    fn copy(&self) -> GameCopy<'_> {
+        GameCopy {
+            account_id: &self.target.account_id,
+            storefront: self.target.storefront,
+            product_id: &self.target.product_id,
+        }
+    }
+
+    fn choose(&mut self, chosen: &str, cx: &mut Context<Self>) {
+        let collection = self
+            .offered
+            .iter()
+            .find(|collection| inherit_value(collection) == chosen)
+            .map(|collection| collection.id.as_str());
+        let pin = (collection.is_none() && !chosen.is_empty()).then_some(chosen);
+        let stored = collection_runner::inherit(self.copy(), collection)
+            .and_then(|()| set_proton(&self.target.account_id, &self.target.product_id, pin));
+        match stored {
             Ok(()) => {
                 self.error = None;
                 self.reload();
@@ -156,6 +179,14 @@ impl Render for CompatibilityTab {
             SharedString::default(),
             SharedString::from(t!("library.properties.compatibility.default_proton")),
         ))
+        .chain(self.offered.iter().map(|collection| {
+            let label = t!(
+                "library.properties.compatibility.inherit",
+                name = collection.name,
+                proton = collection.proton.as_deref().unwrap_or_default()
+            );
+            (inherit_value(collection), SharedString::from(label))
+        }))
         .chain(self.runners.iter().map(|runner| {
             let runner = SharedString::from(runner.clone());
             (runner.clone(), runner)
@@ -163,13 +194,19 @@ impl Render for CompatibilityTab {
         let entity = cx.entity();
         // A pin to a Proton that's no longer installed shows as the default,
         // the way a native select falls back to its first option.
-        let selected = installed
-            .proton
-            .clone()
-            .filter(|pinned| self.runners.contains(pinned))
-            .unwrap_or_default();
+        let selected = self.inherited.as_ref().map_or_else(
+            || {
+                installed
+                    .proton
+                    .clone()
+                    .filter(|pinned| self.runners.contains(pinned))
+                    .unwrap_or_default()
+                    .into()
+            },
+            inherit_value,
+        );
         let proton = Select::new("proton", options, selected).on_change(move |chosen, _, cx| {
-            entity.update(cx, |this, cx| this.pin(chosen, cx));
+            entity.update(cx, |this, cx| this.choose(chosen, cx));
         });
 
         let reset_disabled = !self.created || self.busy;
@@ -239,6 +276,12 @@ impl Render for CompatibilityTab {
             .child(self.tools.clone())
             .child(self.launch_options.clone())
     }
+}
+
+/// The Proton list's value for inheriting from `collection`, prefixed so that it can't be the name
+/// of a Proton build.
+fn inherit_value(collection: &Collection) -> SharedString {
+    format!("collection:{}", collection.id).into()
 }
 
 /// Pins (or unpins) a game's Proton by rewriting its manifest — the

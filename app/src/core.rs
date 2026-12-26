@@ -517,7 +517,7 @@ pub fn library_for_account(account_id: &str) -> Result<Library, StoreError> {
     }
 }
 
-fn profile_for_account(account_id: &str) -> Result<Option<String>, StoreError> {
+pub(crate) fn profile_for_account(account_id: &str) -> Result<Option<String>, StoreError> {
     profile_in(&db()?, account_id)
 }
 
@@ -824,10 +824,20 @@ pub fn executable_for(game: &InstalledGame) -> Option<std::path::PathBuf> {
     Some(root.join(relative))
 }
 
-/// Which Proton a game runs on: its own pin, else the app-wide default,
-/// else whatever umu resolves.
+/// Which Proton a game runs on: the one of the collection it inherits
+/// from, else its own pin, else the app-wide default, else whatever umu
+/// resolves.
 pub fn proton_for(game: &InstalledGame) -> decanter_runtime::Proton {
-    proton_or_default(game.proton.clone())
+    let inherited = crate::views::library::inherited_runner(decanter_core::GameCopy {
+        account_id: &game.account_id,
+        storefront: game.storefront,
+        product_id: &game.game_id,
+    });
+    proton_or_default(
+        inherited
+            .and_then(|collection| collection.proton)
+            .or_else(|| game.proton.clone()),
+    )
 }
 
 /// `pin` if there is one, else the app-wide default, else whatever umu

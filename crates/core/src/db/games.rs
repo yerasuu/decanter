@@ -352,6 +352,7 @@ impl Db {
             "compared_saves",
             "save_syncs",
             "synced_saves",
+            "runner_collections",
         ] {
             tx.execute(
                 &format!("DELETE FROM {table} WHERE account_id = ?1 AND storefront = ?2 AND product_id = ?3"),

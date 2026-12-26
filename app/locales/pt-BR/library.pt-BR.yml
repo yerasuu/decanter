@@ -36,6 +36,13 @@ library.collections.move_down: Mover para baixo
 library.collections.delete: Excluir coleção
 library.collections.delete_title: 'Excluir a coleção "%{name}"?'
 library.collections.delete_note: 'Os jogos dela continuam na sua biblioteca.'
+library.collections.runner.menu: 'Escolher Proton…'
+library.collections.runner.title: 'Proton de "%{name}"'
+library.collections.runner.intro: 'Os jogos desta coleção podem herdar o Proton escolhido aqui em vez de usar o padrão.'
+library.collections.runner.none: 'Nenhum'
+library.collections.runner.everyone: 'Aplicar a toda a coleção'
+library.collections.runner.everyone_help: 'Todos os jogos dela passam a herdar este Proton, inclusive os que tinham um próprio. Os adicionados depois mantêm o que tiverem.'
+library.collections.runner.save: 'Salvar'
 library.filters.heading: FILTROS DA BIBLIOTECA
 library.filters.clear: Limpar filtros
 library.filters.save_dynamic: Salvar como coleção dinâmica
@@ -261,6 +268,7 @@ library.properties.versions.install: Instalar esta versão
 library.properties.versions.installing: Instalando...
 library.properties.versions.note: Instalar uma versão mais antiga baixa o jogo inteiro de novo a partir desse build. Verificar arquivos vai tratá-la como a versão instalada, não como desatualizada.
 library.properties.compatibility.default_proton: Usar o padrão
+library.properties.compatibility.inherit: 'Herdar de "%{name}" (%{proton})'
 library.properties.compatibility.reset: Redefinir prefixo
 library.properties.compatibility.resetting: Redefinindo...
 library.properties.compatibility.reset_tooltip: Exclui o prefixo. Ele é recriado quando o jogo inicia. Saves guardados dentro do prefixo são perdidos.

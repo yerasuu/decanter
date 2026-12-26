@@ -35,7 +35,7 @@ type ProfileRoot = (String, Option<String>);
 pub(crate) const NOTE: &str = "MIGRATED-TO";
 
 /// Rows keyed by the account (or, for external games, the profile) owning them.
-const OWNER_TABLES: [&str; 11] = [
+const OWNER_TABLES: [&str; 12] = [
     "games_cache",
     "achievement_cache",
     "hook_diagnostics",
@@ -47,6 +47,7 @@ const OWNER_TABLES: [&str; 11] = [
     "compared_saves",
     "save_syncs",
     "synced_saves",
+    "runner_collections",
 ];
 
 /// Rows keyed by the profile itself.

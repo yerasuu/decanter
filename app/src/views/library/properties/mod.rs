@@ -3,7 +3,7 @@
 //! Actualizaciones, Archivos locales, Betas, plus decanter's own on top:
 //! Versiones (rollback to a specific historical build, not just Steam's
 //! per-branch newest), Idioma (which language's files are installed) and
-//! Compatibilidad (this game's own Proton pin; not on Windows, where games
+//! Compatibilidad (this game's Proton, its own or a collection's; not on Windows, where games
 //! run natively). Mods have their own tab in the game's detail view, which has
 //! the room they need.
 //!
@@ -103,12 +103,18 @@ const STEAM_TABS: &[Tab] = &[Tab::General];
 
 /// Amazon has no branches, languages, DLC or cloud saves decanter reads yet;
 /// its files are verified and updated like any store's.
-const AMAZON_TABS: &[Tab] = &[Tab::General, Tab::Updates, Tab::LocalFiles];
+const AMAZON_TABS: &[Tab] = &[Tab::General, Tab::Updates, Tab::LocalFiles, Tab::Compatibility];
 
 /// Epic has no languages yet, and its DLC are listed under the game's detail;
 /// its files are verified and updated like Amazon's, its cloud saves are its
 /// own (`epic_cloud_saves`).
-const EPIC_TABS: &[Tab] = &[Tab::General, Tab::Updates, Tab::LocalFiles, Tab::CloudSaves];
+const EPIC_TABS: &[Tab] = &[
+    Tab::General,
+    Tab::Updates,
+    Tab::LocalFiles,
+    Tab::CloudSaves,
+    Tab::Compatibility,
+];
 
 /// Opens Propiedades for `game` in its own window. Fire-and-forget: unlike
 /// an overlay, there's no state here for the caller to hold onto or close
@@ -187,7 +193,7 @@ impl PropertiesWindow {
         if crate::launch::in_prefixes() {
             tabs
         } else {
-            // Kept last in both lists so that it's the one dropped here.
+            // Kept last in every list so that it's the one dropped here.
             tabs.strip_suffix(&[Tab::Compatibility]).unwrap_or(tabs)
         }
     }

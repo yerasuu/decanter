@@ -36,6 +36,13 @@ library.collections.move_down: "下へ移動"
 library.collections.delete: "コレクションを削除"
 library.collections.delete_title: 'コレクション「%{name}」を削除しますか？'
 library.collections.delete_note: 'コレクション内のゲームはライブラリに残ります。'
+library.collections.runner.menu: 'Proton を選択…'
+library.collections.runner.title: '「%{name}」の Proton'
+library.collections.runner.intro: 'このコレクションのゲームは、デフォルトの代わりにここで選んだ Proton を継承できます。'
+library.collections.runner.none: 'なし'
+library.collections.runner.everyone: 'コレクション全体に適用'
+library.collections.runner.everyone_help: '個別の Proton を設定したものも含め、すべてのゲームがこの Proton を継承します。後から追加したゲームの設定は変わりません。'
+library.collections.runner.save: '保存'
 library.filters.heading: "ライブラリのフィルター"
 library.filters.clear: "フィルターをクリア"
 library.filters.save_dynamic: "ダイナミックコレクションとして保存"
@@ -261,6 +268,7 @@ library.properties.versions.install: "このバージョンをインストール
 library.properties.versions.installing: "インストール中..."
 library.properties.versions.note: "古いバージョンをインストールすると、そのビルドからゲーム全体を再ダウンロードします。ファイルの検証では、古いものではなく、インストール済みのバージョンとして扱われます。"
 library.properties.compatibility.default_proton: "デフォルトを使用"
+library.properties.compatibility.inherit: '「%{name}」から継承 (%{proton})'
 library.properties.compatibility.reset: "プレフィックスをリセット"
 library.properties.compatibility.resetting: "リセット中..."
 library.properties.compatibility.reset_tooltip: "プレフィックスを削除します。ゲームの起動時に再作成されます。プレフィックス内に保存されたセーブデータは失われます。"

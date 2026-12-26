@@ -31,7 +31,8 @@ your own PS4 dumps through psport.
   unlocks stay local: decanter cannot report them to GOG.
 - **Proton.** Windows games run through Proton via `umu-run`, each in its
   own prefix, with a default Proton in Ajustes > Compatibilidad and a
-  per-game pin in the game's properties.
+  per-game pin in the game's properties. A collection can have a Proton too
+  (right-click it in the Library), which its games can inherit.
 - **Mods.** Third-party mods for GOG, Amazon and Epic games: see
   [Mods](#mods).
 - **Other Windows games.** Add any `.exe`, run a game's own `.exe` or `.msi`

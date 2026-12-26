@@ -36,6 +36,13 @@ library.collections.move_down: Sposta giù
 library.collections.delete: Elimina collezione
 library.collections.delete_title: 'Eliminare la collezione "%{name}"?'
 library.collections.delete_note: 'I suoi giochi restano nella tua libreria.'
+library.collections.runner.menu: 'Scegli Proton…'
+library.collections.runner.title: 'Proton di "%{name}"'
+library.collections.runner.intro: 'I giochi di questa collezione possono ereditare il Proton scelto qui invece di usare il predefinito.'
+library.collections.runner.none: 'Nessuno'
+library.collections.runner.everyone: 'Applica a tutta la collezione'
+library.collections.runner.everyone_help: 'Tutti i suoi giochi ereditano questo Proton, compresi quelli che ne avevano uno proprio. Quelli aggiunti in seguito mantengono la loro impostazione.'
+library.collections.runner.save: 'Salva'
 library.filters.heading: FILTRI DELLA LIBRERIA
 library.filters.clear: Cancella filtri
 library.filters.save_dynamic: Salva come collezione dinamica
@@ -261,6 +268,7 @@ library.properties.versions.install: Installa questa versione
 library.properties.versions.installing: Installazione...
 library.properties.versions.note: "Installare una versione precedente scarica di nuovo l'intero gioco da quella build. La verifica dei file la tratterà come la versione installata, non come obsoleta."
 library.properties.compatibility.default_proton: Usa il predefinito
+library.properties.compatibility.inherit: 'Eredita da "%{name}" (%{proton})'
 library.properties.compatibility.reset: Reimposta prefisso
 library.properties.compatibility.resetting: Reimpostazione...
 library.properties.compatibility.reset_tooltip: "Elimina il prefisso. Viene ricreato all'avvio del gioco. I salvataggi conservati dentro il prefisso vanno persi."

@@ -12,7 +12,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use rusqlite::params;
+use rusqlite::{Row, params};
 use uuid::Uuid;
 
 use crate::catalog::Storefront;
@@ -26,6 +26,21 @@ pub struct Collection {
     /// `Some` makes this a dynamic collection — an encoded saved filter,
     /// evaluated live rather than backed by [`Db::collection_members`].
     pub filter: Option<String>,
+    /// The Proton build this collection's games can inherit (see [`Db::runner_collection`]), a name
+    /// like the one [`Db::default_proton`] holds; `None` offers them nothing.
+    pub proton: Option<String>,
+}
+
+impl Collection {
+    /// Reads a row of `id, name, filter, proton`, in that order.
+    pub(crate) fn from_row(row: &Row<'_>) -> rusqlite::Result<Self> {
+        Ok(Self {
+            id: row.get(0)?,
+            name: row.get(1)?,
+            filter: row.get(2)?,
+            proton: row.get(3)?,
+        })
+    }
 }
 
 impl Db {
@@ -33,14 +48,8 @@ impl Db {
     pub fn list_collections(&self, profile_id: &str) -> Result<Vec<Collection>> {
         let mut stmt = self
             .conn
-            .prepare("SELECT id, name, filter FROM collections WHERE profile_id = ?1 ORDER BY position ASC")?;
-        let rows = stmt.query_map(params![profile_id], |row| {
-            Ok(Collection {
-                id: row.get(0)?,
-                name: row.get(1)?,
-                filter: row.get(2)?,
-            })
-        })?;
+            .prepare("SELECT id, name, filter, proton FROM collections WHERE profile_id = ?1 ORDER BY position ASC")?;
+        let rows = stmt.query_map(params![profile_id], Collection::from_row)?;
         let collections = rows.collect::<rusqlite::Result<Vec<_>>>().map_err(Error::from)?;
         tracing::debug!(profile_id, collection_count = collections.len(), "listed collections");
         Ok(collections)
@@ -98,6 +107,7 @@ impl Db {
             id,
             name: name.to_owned(),
             filter: None,
+            proton: None,
         })
     }
 
@@ -121,8 +131,13 @@ impl Db {
         Ok(())
     }
 
-    /// Removes a collection and every explicit membership row it had.
+    /// Removes a collection, every explicit membership row it had and every game's choice of
+    /// inheriting its Proton.
     pub fn delete_collection(&self, collection_id: &str) -> Result<()> {
+        self.conn.execute(
+            "DELETE FROM runner_collections WHERE collection_id = ?1",
+            params![collection_id],
+        )?;
         self.conn.execute(
             "DELETE FROM collection_members WHERE collection_id = ?1",
             params![collection_id],
@@ -138,7 +153,8 @@ impl Db {
     /// Adds or drops one game from an explicit collection. Writing to a
     /// dynamic collection's membership isn't rejected here — its rows are
     /// simply never read while `filter` is set (see the module doc); the
-    /// UI itself disables the action for one.
+    /// UI itself disables the action for one. A game dropped from it no
+    /// longer inherits its Proton, nor does it again if it comes back.
     pub fn set_collection_member(
         &self,
         collection_id: &str,
@@ -154,6 +170,10 @@ impl Db {
         } else {
             self.conn.execute(
                 "DELETE FROM collection_members WHERE collection_id = ?1 AND storefront = ?2 AND product_id = ?3",
+                params![collection_id, storefront as i32, product_id],
+            )?;
+            self.conn.execute(
+                "DELETE FROM runner_collections WHERE collection_id = ?1 AND storefront = ?2 AND product_id = ?3",
                 params![collection_id, storefront as i32, product_id],
             )?;
         }

@@ -36,6 +36,13 @@ library.collections.move_down: Nach unten
 library.collections.delete: Sammlung löschen
 library.collections.delete_title: 'Sammlung „%{name}“ löschen?'
 library.collections.delete_note: 'Ihre Spiele bleiben in deiner Bibliothek.'
+library.collections.runner.menu: 'Proton auswählen…'
+library.collections.runner.title: 'Proton von „%{name}“'
+library.collections.runner.intro: 'Die Spiele dieser Sammlung können das hier gewählte Proton übernehmen, statt den Standard zu verwenden.'
+library.collections.runner.none: 'Keines'
+library.collections.runner.everyone: 'Auf die ganze Sammlung anwenden'
+library.collections.runner.everyone_help: 'Alle ihre Spiele übernehmen dieses Proton, auch die mit einem eigenen. Später hinzugefügte Spiele behalten ihre Einstellung.'
+library.collections.runner.save: 'Speichern'
 library.filters.heading: BIBLIOTHEKSFILTER
 library.filters.clear: Filter zurücksetzen
 library.filters.save_dynamic: Als dynamische Sammlung speichern
@@ -261,6 +268,7 @@ library.properties.versions.install: Diese Version installieren
 library.properties.versions.installing: Wird installiert...
 library.properties.versions.note: Beim Installieren einer älteren Version wird das ganze Spiel aus diesem Build erneut heruntergeladen. Dateien prüfen behandelt sie als installierte Version, nicht als veraltet.
 library.properties.compatibility.default_proton: Standard verwenden
+library.properties.compatibility.inherit: 'Von „%{name}“ übernehmen (%{proton})'
 library.properties.compatibility.reset: Prefix zurücksetzen
 library.properties.compatibility.resetting: Wird zurückgesetzt...
 library.properties.compatibility.reset_tooltip: Löscht das Prefix. Es wird beim Start des Spiels neu erstellt. Im Prefix gespeicherte Spielstände gehen verloren.

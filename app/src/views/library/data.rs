@@ -416,7 +416,7 @@ pub(super) fn set_favorite(
 /// in which row `gog_library` happens to show — then the profile itself,
 /// which external games and Steam entries are filed under (see
 /// `crate::external`).
-fn owners(profile_id: &str) -> Vec<(String, Storefront)> {
+pub(super) fn owners(profile_id: &str) -> Vec<(String, Storefront)> {
     let accounts = Db::open_active()
         .and_then(|db| db.accounts_in_profile(profile_id))
         .inspect_err(|err| tracing::warn!(profile_id, error = %err, "failed to list accounts in profile"))

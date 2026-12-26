@@ -7,6 +7,7 @@
 //! straight off its manifests — this store never duplicates it.
 
 mod achievements;
+mod collection_runners;
 mod compared_saves;
 mod dismissed_folders;
 mod dump_sizes;
@@ -34,6 +35,7 @@ use crate::bootstrap::{self, ConfigError, Location};
 
 pub use self::{
     achievements::{CachedAchievement, HookDiagnostic},
+    collection_runners::GameCopy,
     compared_saves::ComparedSave,
     games::CachedGame,
     launch_options::StoredLaunchOptions,
@@ -172,7 +174,8 @@ CREATE TABLE IF NOT EXISTS collections (
     profile_id  TEXT NOT NULL,
     name        TEXT NOT NULL,
     filter      TEXT,
-    position    INTEGER NOT NULL
+    position    INTEGER NOT NULL,
+    proton      TEXT
 );
 
 CREATE TABLE IF NOT EXISTS collection_members (
@@ -180,6 +183,14 @@ CREATE TABLE IF NOT EXISTS collection_members (
     storefront     INTEGER NOT NULL,
     product_id     TEXT NOT NULL,
     PRIMARY KEY (collection_id, storefront, product_id)
+);
+
+CREATE TABLE IF NOT EXISTS runner_collections (
+    account_id     TEXT NOT NULL,
+    storefront     INTEGER NOT NULL,
+    product_id     TEXT NOT NULL,
+    collection_id  TEXT NOT NULL,
+    PRIMARY KEY (account_id, storefront, product_id)
 );
 
 CREATE TABLE IF NOT EXISTS hidden (
@@ -306,7 +317,7 @@ DROP TABLE IF EXISTS game_links;
 /// Stamped in `PRAGMA user_version` once [`Db::open`] has migrated a file, so the next open of
 /// the same file skips the migration. Bump it whenever `SCHEMA` or a migration below changes,
 /// otherwise existing databases never run the new step.
-const SCHEMA_VERSION: i64 = 18;
+const SCHEMA_VERSION: i64 = 19;
 
 pub struct Db {
     pub(crate) conn: Connection,
@@ -503,6 +514,11 @@ impl Db {
         if !has_column(&migration, "hidden", "origin")? {
             tracing::info!(table = "hidden", column = "origin", "adding column");
             migration.execute_batch("ALTER TABLE hidden ADD COLUMN origin TEXT;")?;
+        }
+
+        if !has_column(&migration, "collections", "proton")? {
+            tracing::info!(table = "collections", column = "proton", "adding column");
+            migration.execute_batch("ALTER TABLE collections ADD COLUMN proton TEXT;")?;
         }
 
         db.reset_unbacked_first_seen()?;

@@ -48,7 +48,7 @@ pub use install::{
     unfinished_downloads, uninstall, uninstall_dlc, unused_language_files, use_language, verify,
 };
 pub use library::{Batch, GameKind, LibraryEntry, enrich_games, find_game, list_games};
-pub use mods::{GogMod, gog_mods};
+pub use mods::{GogMod, cached_mod_ids, gog_mods};
 pub use orders::purchase_dates;
 pub use session::{SessionState, check_session, renew_session};
 pub use steam_export::{remove_steam_shortcut, sync_steam_shortcut};

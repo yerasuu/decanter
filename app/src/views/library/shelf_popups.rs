@@ -6,10 +6,15 @@
 
 use std::rc::Rc;
 
-use gpui::{AnyElement, App, Context, Entity, Focusable as _, Pixels, Point, SharedString, Window, div, prelude::*};
+use decanter_core::Collection;
+use gpui::{
+    AnyElement, App, Context, Div, Entity, Focusable as _, Pixels, Point, SharedString, Stateful, Window, div,
+    prelude::*,
+};
 use rust_i18n::t;
 
 use super::actions::bump_organisation;
+use super::collection_runner;
 use super::context_menu::PopupState;
 use super::data;
 use super::install_dialog::dialog_frame;
@@ -23,7 +28,7 @@ pub struct ShelfMenuTarget {
     pub position: Point<Pixels>,
 }
 
-/// Rename, reorder and delete for one collection shelf. Reordering here is
+/// Rename, reorder, choose the Proton of and delete for one collection shelf. Reordering here is
 /// the click-reachable fallback; dragging the shelf header is the fast path.
 pub fn shelf_menu(
     target: ShelfMenuTarget,
@@ -59,6 +64,10 @@ pub fn shelf_menu(
     let rename_model = model.clone();
     let rename_target = (target.collection_id.clone(), target.title.clone());
     let rename_close = Rc::clone(close);
+    let runner = crate::launch::in_prefixes()
+        .then(|| index.and_then(|index| all.get(index)))
+        .flatten()
+        .map(|collection| runner_item(collection.clone(), model, close));
     let delete_model = model.clone();
     let delete_target = (target.collection_id.clone(), target.title.clone());
     let delete_close = Rc::clone(close);
@@ -88,6 +97,7 @@ pub fn shelf_menu(
             down_delta,
             can_move_down,
         ))
+        .children(runner)
         .child(menu::separator())
         .child(
             menu::danger_item("shelf-delete")
@@ -102,6 +112,21 @@ pub fn shelf_menu(
                 .child(t!("library.collections.delete")),
         )
         .into_any_element()
+}
+
+/// Opens the choice of the collection's Proton, which only means something where games run under it.
+fn runner_item(collection: Collection, model: &Entity<LibraryModel>, close: &menu::Dismiss) -> Stateful<Div> {
+    let (model, close) = (model.clone(), Rc::clone(close));
+    menu::item("shelf-runner", false)
+        .on_click(move |_, window, cx| {
+            close(window, cx);
+            let dialog = collection_runner::Dialog::new(&collection);
+            model.update(cx, |model, cx| {
+                model.choosing_runner = Some(dialog);
+                cx.notify();
+            });
+        })
+        .child(t!("library.collections.runner.menu"))
 }
 
 /// The question before a collection goes, over the library since the menu it came from has closed.

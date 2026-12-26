@@ -11,6 +11,8 @@ pub mod actions;
 pub mod amazon_install;
 mod browser;
 mod bulk;
+mod collection_runner;
+pub(crate) use collection_runner::inherited as inherited_runner;
 mod context_menu;
 mod data;
 pub(crate) use data::hidden_ids_in_profile;
@@ -79,6 +81,8 @@ struct LibraryModel {
     pub(crate) renaming: Option<(String, String)>,
     /// A collection whose "Eliminar" waits for the user's answer, as `(id, name)`.
     pub(crate) deleting: Option<(String, String)>,
+    /// The collection whose Proton is being chosen, over the library.
+    pub(crate) choosing_runner: Option<collection_runner::Dialog>,
     pub(crate) poll_status: PollStatus,
     /// The GOG mods list stands in for the shelf browser while nothing is
     /// selected.
@@ -138,6 +142,7 @@ impl LibraryModel {
             filters: filters::Filters::default(),
             renaming: None,
             deleting: None,
+            choosing_runner: None,
             poll_status: PollStatus::Idle,
             mods_open: false,
             achievements: None,
@@ -415,6 +420,7 @@ impl Render for LibraryView {
         let popup = context_menu::render_popup(&self.model, window, cx);
         let uninstall = bulk::uninstall_modal(&self.model, window, cx);
         let deleting = shelf_popups::delete_modal(&self.model, window, cx);
+        let choosing_runner = collection_runner::modal(&self.model, window, cx);
 
         div()
             .size_full()
@@ -440,6 +446,7 @@ impl Render for LibraryView {
             .children(popup)
             .children(uninstall)
             .children(deleting)
+            .children(choosing_runner)
             .children(
                 self.dialog
                     .as_ref()

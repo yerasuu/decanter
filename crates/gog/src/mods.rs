@@ -70,6 +70,18 @@ pub async fn gog_mods() -> Option<Vec<GogMod>> {
     }
 }
 
+/// The ids of the mods the cache holds, however old it is, without asking GOG; empty when there is
+/// no cache. For what decides about one game outside the window, where no list is kept up to date.
+#[must_use]
+pub fn cached_mod_ids() -> HashSet<String> {
+    let Some(path) = cache_path() else {
+        return HashSet::new();
+    };
+    checked_cache(&path, std::fs::read(&path))
+        .map(|cached| cached.mods.into_iter().map(|product| product.id).collect())
+        .unwrap_or_default()
+}
+
 /// A cache stamped in the future counts as stale, so a clock set back
 /// can't keep an old list alive.
 async fn fresh_cache(path: &Path, now: i64) -> Option<Vec<GogMod>> {
@@ -151,7 +163,11 @@ fn store_url(raw: &str) -> Option<String> {
 }
 
 async fn read_cache(path: &Path) -> Option<CacheFile> {
-    let raw = match tokio::fs::read(path).await {
+    checked_cache(path, tokio::fs::read(path).await)
+}
+
+fn checked_cache(path: &Path, read: std::io::Result<Vec<u8>>) -> Option<CacheFile> {
+    let raw = match read {
         Ok(raw) => raw,
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => return None,
         Err(err) => {

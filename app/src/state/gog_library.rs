@@ -517,6 +517,44 @@ impl GogLibrary {
     const fn refresh_all_amazon_install_state(&mut self) {}
 }
 
+/// The library `profile_id` shows, as its last listings left it on disk, for what decides about a
+/// game where no window keeps one (`decanter launch`).
+pub(crate) fn cached_library(profile_id: &str) -> Vec<LibraryEntry> {
+    let accounts = crate::core::db()
+        .ok()
+        .and_then(|db| {
+            db.accounts_in_profile(profile_id)
+                .inspect_err(|err| tracing::warn!(profile_id, %err, "could not list accounts for the cached library"))
+                .ok()
+        })
+        .unwrap_or_default();
+    let cached = |storefront| {
+        let order: Vec<String> = accounts
+            .iter()
+            .filter(|account| account.storefront == storefront)
+            .map(|account| account.id.clone())
+            .collect();
+        let by_account = order
+            .iter()
+            .map(|account_id| (account_id.clone(), load_cached_games(account_id)))
+            .collect::<HashMap<_, _>>();
+        (order, by_account)
+    };
+    let one_copy = |storefront| {
+        let (order, by_account) = cached(storefront);
+        one_copy_each(&order, &by_account)
+    };
+    let (order, by_account) = cached(decanter_core::Storefront::Gog);
+    merge(
+        &by_account,
+        &order,
+        &one_copy(decanter_core::Storefront::AmazonGames),
+        &one_copy(decanter_core::Storefront::EpicGames),
+        &external_entries(profile_id),
+        &decanter_gog::cached_mod_ids(),
+    )
+}
+
 fn external_entries(profile_id: &str) -> Vec<LibraryEntry> {
     crate::external::list(profile_id)
         .iter()
