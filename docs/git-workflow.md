@@ -154,7 +154,8 @@ Los 117 commits caben en unos 12:
 - **psport tiene versión propia** (D5). Sus tags `vX.Y.Z` son las versiones del canal Release.
   La CI publica la build de cada tag; hoy lo hace con el tag `nix-cache`.
 - **Notas de cada versión:**
-  - un fichero `tag-changelog/vX.Y.Z.md` con viñetas técnicas leídas del árbol en ese tag;
+  - un fichero `tag-changelog/vX.Y.Z.md`, leído del árbol en ese tag: en decanter, para quien
+    usa la aplicación (desde después de la v0.5.0); en psport, viñetas técnicas;
   - `CHANGELOG.md` por áreas, como piden las reglas.
   - El build falla si falta el fichero de la versión en curso. En decanter, un `include_str!` por
     `CARGO_PKG_VERSION`; en psport, una comprobación en `build.sh`.

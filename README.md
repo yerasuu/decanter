@@ -443,8 +443,8 @@ Without Nix, the same `cargo` commands need:
   breaking change bumps `y` in `0.y.z`). Each version's notes are written
   first in `tag-changelog/vX.Y.Z.md`; the build fails without the file for
   the current version, and CI publishes it with the AppImage when a `v*`
-  tag is pushed. [CHANGELOG.md](CHANGELOG.md) groups the same changes by
-  area.
+  tag is pushed. [CHANGELOG.md](CHANGELOG.md) gathers them all.
+  Both are written for people who use decanter.
 
 ## Related projects
 

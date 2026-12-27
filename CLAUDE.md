@@ -165,16 +165,21 @@ the range, never by feel:
 - decanter is an application: what breaks is its stored data and
   layout (the library's `decanter/` folder, the database schema,
   `libraries.toml`), its CLI and its settings.
-- Tag notes are a technical record: terse bullets anchored in code
-  (module, function, setting, path, constant and value), facts read
-  from the tree *at that tag*, no narrative.
+- Release notes are for whoever uses decanter: what they can now do,
+  what changed for them, what was fixed and what they have to watch out
+  for (a breaking change says what stops working and what to do). Plain
+  words and the names the interface shows; no modules, functions,
+  tables, constants, dependencies or CI. Facts read from the tree *at
+  that tag*. What only a developer or a server operator needs goes in
+  `docs/`, not in the notes.
 - One version per workspace (`[workspace.package]`), never a crate
   at a time.
 - Write the version's notes first (`tag-changelog/vX.Y.Z.md`, with
   the build failing without it), then the bump as its own commit,
   then tag `vX.Y.Z` annotated and signed on `main` once `develop`
   has fast-forwarded into it.
-- `CHANGELOG.md` is the other half of the notes, grouped by area.
+- `CHANGELOG.md` gathers every version's notes, written for the same
+  reader.
   A dependency repin alone is a `chore` and earns no version.
 
 ## Security
