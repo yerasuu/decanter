@@ -178,6 +178,8 @@ the range, never by feel:
   the build failing without it), then the bump as its own commit,
   then tag `vX.Y.Z` annotated and signed on `main` once `develop`
   has fast-forwarded into it.
+- The notes file has no version heading: the release page already
+  shows it as its title.
 - `CHANGELOG.md` gathers every version's notes, written for the same
   reader.
   A dependency repin alone is a `chore` and earns no version.
