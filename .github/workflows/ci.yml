@@ -79,9 +79,8 @@ jobs:
               cargo clippy --manifest-path crates/$crate/Cargo.toml --all-targets --target x86_64-pc-windows-gnu"
           done
 
-  # Windows and macOS builds of the tree (decision #439): they start and
-  # browse the library; both launch games natively (macOS its macOS builds).
-  # Not blocking until that port settles, and they ship nothing.
+  # The Windows build of the tree (decision #439), not blocking until that port settles.
+  # macOS is left out: its hosted runners are too scarce (#1951).
   check-other:
     strategy:
       fail-fast: false
@@ -89,11 +88,6 @@ jobs:
         include:
           - os: windows-2025
             target: x86_64-pc-windows-msvc
-          - os: macos-26
-            target: aarch64-apple-darwin
-          # Cross from the arm64 runner: Apple's SDK carries both architectures.
-          - os: macos-26
-            target: x86_64-apple-darwin
     runs-on: ${{ matrix.os }}
     continue-on-error: true
     env:

@@ -5,9 +5,9 @@ Recorded on 2026-10-12 as an option, with what it would take; started on
 
 ## Phase 1: decanter builds and starts on Windows and macOS
 
-The workspace compiles for Windows and macOS (CI checks
-`x86_64-pc-windows-msvc`, `aarch64-apple-darwin` and `x86_64-apple-darwin`,
-not yet blocking). Starting up works: first-run language, library, GOG
+The workspace compiles for Windows and macOS (CI checks only
+`x86_64-pc-windows-msvc`, not yet blocking; nothing checks the macOS
+targets). Starting up works: first-run language, library, GOG
 login, browsing the library and achievements. Platform differences live in
 the platform layer (see below):
 
