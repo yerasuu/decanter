@@ -42,12 +42,21 @@ elif command -v dnf >/dev/null; then
     # The package depends on nothing, so no repository metadata is needed.
     install=(dnf install -y --disablerepo='*' "${package[0]}")
     remove=(dnf remove -y decanter)
+elif command -v apk >/dev/null; then
+    package=("$dir"/decanter_*_"$arch".apk)
+    install=(apk add --allow-untrusted "${package[0]}")
+    remove=(apk del decanter)
+elif command -v xbps-install >/dev/null; then
+    # The package depends on nothing: a repository of its own, ignoring the configured ones.
+    xbps-rindex -a "$dir"/decanter-*."$arch".xbps
+    install=(xbps-install --ignore-conf-repos --repository="$dir" --yes decanter)
+    remove=(xbps-remove --yes decanter)
 elif command -v pacman >/dev/null; then
     package=("$dir"/decanter-*-"$arch".pkg.tar.zst)
     install=(pacman -U --noconfirm "${package[0]}")
     remove=(pacman -R --noconfirm decanter)
 else
-    echo "no apt-get, dnf or pacman here" >&2
+    echo "no apt-get, dnf, apk, xbps-install or pacman here" >&2
     exit 1
 fi
 

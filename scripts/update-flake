@@ -1,0 +1,37 @@
+#!/usr/bin/env bash
+# Points flake.nix at a published release: its version and the hashes of its AppImages,
+# written to packaging/nix/release.json. Run once the release is published, then commit.
+#
+# Usage: scripts/update-flake X.Y.Z
+set -euo pipefail
+
+repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+
+[[ $# -eq 1 && "${1#v}" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "usage: $0 X.Y.Z" >&2; exit 2; }
+version="${1#v}"
+
+if ! command -v gh >/dev/null; then
+    exec nix-shell -p gh --run "$(printf '%q ' "$0" "$@")"
+fi
+
+work="$(mktemp -d)"
+trap 'rm -rf -- "$work"' EXIT
+gh release download "v$version" --repo yerasuu/decanter --dir "$work" \
+    --pattern Decanter-x86_64.AppImage --pattern Decanter-aarch64.AppImage
+
+hash_of() {
+    nix --extra-experimental-features nix-command hash file --type sha256 --sri "$work/Decanter-$1.AppImage"
+}
+
+x86_64="$(hash_of x86_64)"
+aarch64="$(hash_of aarch64)"
+cat > "$repo_root/packaging/nix/release.json" <<JSON
+{
+  "version": "$version",
+  "systems": {
+    "x86_64-linux": { "file": "Decanter-x86_64.AppImage", "hash": "$x86_64" },
+    "aarch64-linux": { "file": "Decanter-aarch64.AppImage", "hash": "$aarch64" }
+  }
+}
+JSON
+echo "packaging/nix/release.json now names v$version"

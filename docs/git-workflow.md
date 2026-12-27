@@ -157,6 +157,8 @@ Los 117 commits caben en unos 12:
   - un fichero `tag-changelog/vX.Y.Z.md`, leído del árbol en ese tag: en decanter, para quien
     usa la aplicación (desde después de la v0.5.0); en psport, viñetas técnicas;
   - `CHANGELOG.md` por áreas, como piden las reglas.
+- **Tras publicar una release de decanter:** `scripts/update-flake X.Y.Z` apunta `flake.nix` a
+  ella (versión y hashes en `packaging/nix/release.json`) y se commitea.
   - El build falla si falta el fichero de la versión en curso. En decanter, un `include_str!` por
     `CARGO_PKG_VERSION`; en psport, una comprobación en `build.sh`.
 - **Secuencia de una versión:**

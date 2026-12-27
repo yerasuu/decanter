@@ -209,7 +209,8 @@ jobs:
       fail-fast: false
       matrix:
         arch: [x86_64, aarch64]
-        where: [ubuntu-24.04, ubuntu-26.04, 'ubuntu:24.04', 'debian:stable', 'fedora:latest', 'archlinux:latest']
+        where: [ubuntu-24.04, ubuntu-26.04, 'ubuntu:24.04', 'debian:stable', 'fedora:latest', 'archlinux:latest', 'alpine:latest',
+          'ghcr.io/void-linux/void-glibc:latest']
         exclude:
           # Arch Linux publishes no aarch64 image.
           - where: 'archlinux:latest'
@@ -237,7 +238,11 @@ jobs:
         if: contains(matrix.where, ':')
         env:
           IMAGE: ${{ matrix.where }}
-        run: docker run --rm -v "$PWD/dist:/dist" -v "$PWD/scripts:/scripts:ro" "$IMAGE" /scripts/smoke /dist "${{ matrix.arch }}" --packages
+        # Alpine and Void ship no bash, which scripts/smoke is written in.
+        run: >-
+          docker run --rm -v "$PWD/dist:/dist" -v "$PWD/scripts:/scripts:ro" "$IMAGE" sh -c
+          'command -v bash >/dev/null || if command -v apk >/dev/null; then apk add --no-cache bash; else xbps-install -Sy bash; fi;
+          exec /scripts/smoke /dist "${{ matrix.arch }}" --packages'
 
   release:
     # Waits for the Windows build too, whatever its result: only smoke has to pass.
@@ -287,6 +292,7 @@ jobs:
           else
             echo "::warning::no Windows build to attach"
           fi
+          scripts/pkgbuild dist "$version"
           # What the file-level updater reads (docs/concepts/autoupdate-design.md): a manifest per architecture,
           # its files compressed under their hashes, and a patch against the previous release. The
           # manifest is signed by hand afterwards (scripts/sign-release), like the AppImage.

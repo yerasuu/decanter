@@ -1,0 +1,23 @@
+#!/usr/bin/env bash
+# Writes the AUR recipe (decanter-bin) of a release from the pacman packages it ships,
+# with the hashes of those very files.
+#
+# Usage: scripts/pkgbuild DIST_DIR X.Y.Z
+set -euo pipefail
+
+repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+
+[[ $# -eq 2 && "$2" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "usage: $0 DIST_DIR X.Y.Z" >&2; exit 2; }
+dir="$1"
+version="$2"
+
+sha_of() {
+    local sum
+    sum="$(sha256sum "$dir/decanter-$version-1-$1.pkg.tar.zst")"
+    echo "${sum%% *}"
+}
+
+x86_64="$(sha_of x86_64)"
+aarch64="$(sha_of aarch64)"
+sed -e "s/@VERSION@/$version/" -e "s/@SHA256_X86_64@/$x86_64/" -e "s/@SHA256_AARCH64@/$aarch64/" \
+    "$repo_root/packaging/arch/PKGBUILD" > "$dir/PKGBUILD"

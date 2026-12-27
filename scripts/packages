@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# Packages the AppDir scripts/appimage built as .deb, .rpm and pacman
-# packages, without building anything again.
+# Packages the AppDir scripts/appimage built as .deb, .rpm, pacman, Alpine
+# (.apk) and Void (.xbps) packages, without building anything again, and puts
+# the Gentoo ebuild of that version beside them.
 #
 # The binary is linked against nix's glibc, newer than Debian's or
 # Ubuntu's, so the packages carry the whole AppDir (its glibc, loader and
@@ -16,7 +17,7 @@ set -euo pipefail
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 
 if [[ -z "${IN_NIX_SHELL:-}" ]]; then
-    exec nix-shell -p nfpm imagemagick --run "$(printf '%q ' "${BASH_SOURCE[0]}" "$@")"
+    exec nix-shell -p nfpm imagemagick xbps --run "$(printf '%q ' "${BASH_SOURCE[0]}" "$@")"
 fi
 
 [[ $# -eq 3 ]] || { echo "usage: $0 APPDIR ARCH OUT_DIR" >&2; exit 2; }
@@ -49,6 +50,8 @@ maintainer: Yerasuu <git@yerasuu.com>
 description: Linux game launcher for GOG and other Windows games
 homepage: https://github.com/yerasuu/decanter
 license: GPL-3.0-or-later
+archlinux:
+  packager: Yerasuu <git@yerasuu.com>
 contents:
   - src: $app_dir
     dst: /opt/decanter
@@ -65,6 +68,22 @@ contents:
 NFPM
 
 mkdir -p "$out_dir"
-for packager in deb rpm archlinux; do
+for packager in deb rpm archlinux apk; do
     nfpm package --config "$work/nfpm.yaml" --packager "$packager" --target "$out_dir"
 done
+
+# nfpm writes no xbps packages, so the same tree is laid out for xbps-create.
+root="$work/xbps"
+mkdir -p "$root/opt" "$root/usr/bin" "$root/usr/share/applications" \
+    "$root/usr/share/icons/hicolor/256x256/apps" "$root/usr/share/icons/hicolor/scalable/apps"
+cp -a "$app_dir" "$root/opt/decanter"
+ln -s /opt/decanter/AppRun "$root/usr/bin/decanter"
+cp "$app_dir/decanter.desktop" "$root/usr/share/applications/decanter.desktop"
+cp "$work/decanter.png" "$root/usr/share/icons/hicolor/256x256/apps/decanter.png"
+cp "$app_dir/usr/share/icons/hicolor/scalable/apps/decanter.svg" "$root/usr/share/icons/hicolor/scalable/apps/"
+out_path="$(cd "$out_dir" && pwd)"
+(cd "$out_path" && xbps-create --quiet -A "$2" -n "decanter-${version}_1" \
+    -s "Linux game launcher for GOG and other Windows games" \
+    -H https://github.com/yerasuu/decanter -l GPL-3.0-or-later -m "Yerasuu <git@yerasuu.com>" "$root")
+
+cp "$repo_root/packaging/gentoo/decanter-bin.ebuild" "$out_dir/decanter-bin-$version.ebuild"

@@ -114,8 +114,10 @@ build installed for Steam.
 
 ### Packages
 
-The release also has `.deb`, `.rpm` and pacman packages for x86_64
-(`amd64`) and aarch64 (`arm64`). They hold the same build as the AppImage,
+The release also has `.deb`, `.rpm`, pacman, Alpine (`.apk`) and Void
+(`.xbps`) packages for x86_64 (`amd64`) and aarch64 (`arm64`), a `PKGBUILD`
+for the AUR's `decanter-bin` and a Gentoo ebuild; Alpine, Void, the
+`PKGBUILD` and the ebuild start with the release after v0.5.0. They hold the same build as the AppImage,
 glibc included, under `/opt/decanter`, and add a `decanter` command, a
 desktop entry and an icon. Install the file for your system with its
 package manager:
@@ -124,6 +126,20 @@ package manager:
 sudo apt install ./decanter_<version>-1_amd64.deb                  # Debian, Ubuntu
 sudo dnf install ./decanter-<version>-1.x86_64.rpm                 # Fedora
 sudo pacman -U decanter-<version>-1-x86_64.pkg.tar.zst             # Arch Linux
+makepkg -si                                                        # Arch Linux, from the PKGBUILD
+sudo apk add --allow-untrusted decanter_<version>-r1_x86_64.apk    # Alpine
+xbps-rindex -a decanter-<version>_1.x86_64.xbps &&                 # Void (glibc)
+  sudo xbps-install --repository="$PWD" decanter
+sudo emerge games-util/decanter-bin                                # Gentoo, ebuild in an overlay of yours
+```
+
+On Alpine only the command line works: it uses musl, whose graphics drivers
+decanter's glibc cannot load, so the window and games do not run there.
+
+On NixOS, or anywhere with Nix flakes:
+
+```
+nix run github:yerasuu/decanter
 ```
 
 Packages don't update themselves: install the next release's package over

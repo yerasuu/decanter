@@ -1,0 +1,21 @@
+# Maintainer: Yerasuu <git@yerasuu.com>
+pkgname=decanter-bin
+pkgver=@VERSION@
+pkgrel=1
+pkgdesc='Linux game launcher for GOG and other Windows games'
+arch=('x86_64' 'aarch64')
+url='https://github.com/yerasuu/decanter'
+license=('GPL-3.0-or-later')
+provides=("decanter=$pkgver")
+conflicts=('decanter')
+options=('!strip' '!debug')
+# The release's pacman package is a plain tarball of its build, glibc included.
+_release="$url/releases/download/v$pkgver"
+source_x86_64=("$_release/decanter-$pkgver-1-x86_64.pkg.tar.zst")
+source_aarch64=("$_release/decanter-$pkgver-1-aarch64.pkg.tar.zst")
+sha256sums_x86_64=('@SHA256_X86_64@')
+sha256sums_aarch64=('@SHA256_AARCH64@')
+
+package() {
+    cp -a "$srcdir/opt" "$srcdir/usr" "$pkgdir/"
+}

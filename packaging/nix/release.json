@@ -1,0 +1,7 @@
+{
+  "version": "0.5.0",
+  "systems": {
+    "x86_64-linux": { "file": "Decanter-x86_64.AppImage", "hash": "sha256-jxYqn+iIkJT9YLoKicDfJS+XkU/HNk/VJJr/C4hXrI4=" },
+    "aarch64-linux": { "file": "Decanter-aarch64.AppImage", "hash": "sha256-JWK1sqPM0ZFaPxEgekQ4nOWUNRVohsPh+tqxSzsYIQU=" }
+  }
+}
