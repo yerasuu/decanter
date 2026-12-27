@@ -35,3 +35,8 @@ reason = "zvariant_derive: unmaintained notice only (merged into zbus 6); pulled
 id = "RUSTSEC-2023-0071"
 ignoreUntil = 2027-05-03
 reason = "rsa: Marvin timing attack on private-key operations; decanter-amazon only verifies manifest signatures with a public key"
+
+[[IgnoredVulns]]
+id = "RUSTSEC-2026-0724"
+ignoreUntil = 2027-05-03
+reason = "zbus 5: a local peer can cut decanter's D-Bus connection; only reached through gpui's accesskit and atspi, which have no release on zbus 6. decanter's own zbus is 6.9.0"
