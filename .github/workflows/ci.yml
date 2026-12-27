@@ -61,9 +61,11 @@ jobs:
       - name: Check
         if: matrix.rust != 'stable'
         run: nix-shell --run 'cargo check --workspace --all-targets'
+      # Without shell.nix's host loader: the runner's glibc is older than nix's, which the
+      # nix libraries a test binary loads (libstdc++, for UnRAR) need.
       - name: Test
         if: matrix.rust == 'stable'
-        run: nix-shell --run 'cargo test --workspace'
+        run: nix-shell --run 'env -u CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS cargo test --workspace'
       # Workspaces of their own, which `--workspace` above never reaches.
       - name: Reports server
         if: matrix.rust == 'stable'
@@ -107,8 +109,8 @@ jobs:
           persist-credentials: false
       - name: Toolchain
         run: |
-          rustup toolchain install stable --profile minimal --component clippy --target "${{ matrix.target }}"
-          rustup default stable
+          # On the toolchain rust-toolchain.toml pins, which overrides any default.
+          rustup target add "${{ matrix.target }}"
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
