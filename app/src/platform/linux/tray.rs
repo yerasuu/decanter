@@ -59,7 +59,7 @@ impl Tray for DecanterTray {
     // itself no longer uses) is the one place this has a real chance of
     // working, unlike the icon-click path `tray-icon`'s AppIndicator
     // backend never delivered on Linux at all.
-    fn activate(&mut self, _x: i32, _y: i32) {
+    fn activate(&mut self, _x: i32, _y: i32, _activation_token: Option<String>) {
         if self.commands.send(TrayCommand::Show).is_err() {
             tracing::warn!("tray command channel closed, could not forward show command");
         }
@@ -69,7 +69,7 @@ impl Tray for DecanterTray {
         vec![
             StandardItem {
                 label: t!("chrome.tray.show").into_owned(),
-                activate: Box::new(|tray: &mut Self| {
+                activate: Box::new(|tray: &mut Self, _| {
                     if tray.commands.send(TrayCommand::Show).is_err() {
                         tracing::warn!("tray command channel closed, could not forward show command");
                     }
@@ -80,7 +80,7 @@ impl Tray for DecanterTray {
             MenuItem::Separator,
             StandardItem {
                 label: t!("chrome.tray.quit").into_owned(),
-                activate: Box::new(|tray: &mut Self| {
+                activate: Box::new(|tray: &mut Self, _| {
                     if tray.commands.send(TrayCommand::Quit).is_err() {
                         tracing::warn!("tray command channel closed, could not forward quit command");
                     }

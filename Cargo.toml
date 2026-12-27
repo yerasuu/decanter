@@ -150,12 +150,12 @@ keyring-core = "1.1.0"
 embed-resource = "3.0.12"
 
 # --- Linux only ---
-ksni = "0.3.8"
+ksni = "0.4.0"
 nix = { version = "0.32.0", default-features = false }
 # Already in the graph through ksni, GPUI and the keyring; decanter talks to
 # KGlobalAccel and the notification server with it, on the tokio runtime.
-zbus = { version = "6.6.0", default-features = false, features = ["tokio", "proxy"] }
-zbus-secret-service-keyring-store = "1.0.1"
+zbus = { version = "6.9.0", default-features = false, features = ["tokio", "proxy"] }
+zbus-secret-service-keyring-store = "2.0.0"
 
 # --- Windows only ---
 # Job Objects for native Windows game sessions, through a safe API since the
