@@ -280,7 +280,10 @@ fn actions(raven: &Entity<Raven>, state: &Raven, pinned: Option<&Commit>) -> Div
             .children(build_buttons(raven, state, pinned));
     }
     let log = state.log().map(Path::to_path_buf);
-    actions.children(log.map(|log| open_button("raven-build-log", t!("raven.build.open_log"), log)))
+    let folder = state.folder().filter(|_| !state.is_building()).map(Path::to_path_buf);
+    actions
+        .children(folder.map(|folder| open_button("raven-folder", t!("raven.build.open_folder"), folder)))
+        .children(log.map(|log| open_button("raven-build-log", t!("raven.build.open_log"), log)))
 }
 
 /// Descargar, which asks first, while no nightly is here; Actualizar, which fetches the nightly as
@@ -1160,11 +1163,11 @@ fn stop_reason(lines: &VecDeque<String>) -> Option<Cow<'static, str>> {
     })
 }
 
-/// Hands a log file to the desktop's own opener.
+/// Hands a log file or a folder to the desktop's own opener.
 fn open_button(id: impl Into<gpui::ElementId>, label: Cow<'static, str>, path: PathBuf) -> gpui::Stateful<Div> {
     button(id, ButtonKind::Secondary, label, false).on_click(move |_, _, _| {
         if let Err(err) = crate::desktop::open(&path) {
-            tracing::warn!(path = %path.display(), %err, "could not open a Raven log");
+            tracing::warn!(path = %path.display(), %err, "could not open a Raven log or folder");
         }
     })
 }

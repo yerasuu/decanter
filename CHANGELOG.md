@@ -96,7 +96,7 @@ Grouped by area. Each version's technical record is in `tag-changelog/vX.Y.Z.md`
 
 - decanter fetches and checks its own umu-run and GE-Proton 11-6 (no Steam needed), with a card in Compatibility to remove it.
 - Raven, an experimental runtime for Windows programs, can be switched on in Ajustes, built from its pinned commit (or its branch's newest) after confirmation, and used in its own section.
-- Raven can run a `.exe` installer in a new prefix and add the program it installed.
+- Raven can run a `.exe` installer in a new prefix and add the program it installed; a button opens the folder of the Raven in use.
 - Deleting builds, packages, the toolchain, GE-Proton and Raven asks first.
 
 ### app

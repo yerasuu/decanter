@@ -56,6 +56,8 @@ pub struct Raven {
     confirming_discard: Option<String>,
     /// The installed program whose removal waits for the confirmation.
     confirming_forget: Option<String>,
+    /// The folder of the build or nightly Raven runs, while it is there.
+    folder: Option<PathBuf>,
     /// Read off the UI thread with what is built.
     channel: Option<RavenChannel>,
     built: Vec<Built>,
@@ -104,6 +106,7 @@ impl Raven {
                 installer: None,
                 confirming_discard: None,
                 confirming_forget: None,
+                folder: None,
                 channel: None,
                 built: Vec::new(),
                 in_use: None,
@@ -150,6 +153,10 @@ impl Raven {
 
     pub fn confirming_forget(&self) -> Option<&str> {
         self.confirming_forget.as_deref()
+    }
+
+    pub fn folder(&self) -> Option<&Path> {
+        self.folder.as_deref()
     }
 
     pub const fn profile_id(&self) -> Option<&String> {
@@ -760,7 +767,7 @@ fn notice(outcome: Vec<(String, Result<InstalledGame, Text>)>) -> Option<(Vec<Te
 
 async fn reload(this: &WeakEntity<Raven>, cx: &mut AsyncApp) {
     let root = paths::active();
-    let (channel, built, in_use, log) = cx
+    let (channel, built, in_use, log, in_use_folder) = cx
         .background_spawn(async move {
             let channel = RavenChannel::active();
             // The folder a commit's files are in: a build's checkout and its build tree, or a
@@ -785,7 +792,12 @@ async fn reload(this: &WeakEntity<Raven>, cx: &mut AsyncApp) {
                 })
                 .collect();
             let log = log_path(&root).filter(|log| log.is_file());
-            (channel, built, runner::raven_in_use(), log)
+            let in_use = runner::raven_in_use();
+            let in_use_folder = folder
+                .zip(in_use.as_ref())
+                .map(|(folder, commit)| folder.join(commit.as_str()))
+                .filter(|folder| folder.is_dir());
+            (channel, built, in_use, log, in_use_folder)
         })
         .await;
     let _ = this.update(cx, |this, cx| {
@@ -793,6 +805,7 @@ async fn reload(this: &WeakEntity<Raven>, cx: &mut AsyncApp) {
         this.built = built;
         this.in_use = in_use;
         this.log = log;
+        this.folder = in_use_folder;
         cx.notify();
     });
 }
