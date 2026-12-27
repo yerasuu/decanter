@@ -1,0 +1,33 @@
+{
+  "$schema": "https://raw.githubusercontent.com/Containerpak/cpak/v2/schema/manifest-v3.json",
+  "manifest_version": "3.0",
+  "name": "Decanter",
+  "description": "Game launcher for GOG and other Windows games",
+  "version": "@VERSION@",
+  "image": "ghcr.io/yerasuu/decanter-cpak@@DIGEST@",
+  "binaries": ["/usr/bin/decanter"],
+  "desktop_entries": ["/usr/share/applications/decanter.desktop"],
+  "form_factors": ["desktop"],
+  "idle_time": 0,
+  "override": {
+    "socketWayland": true,
+    "displayX11": true,
+    "clipboard": { "hostToApp": true, "appToHost": true },
+    "socketPulseAudio": true,
+    "deviceDri": true,
+    "deviceInput": true,
+    "deviceHidraw": true,
+    "deviceShm": true,
+    "userNamespaces": true,
+    "network": true,
+    "notification": true,
+    "openURI": true,
+    "hostFonts": true,
+    "trayProxy": "xembed",
+    "filesystem": [
+      { "path": "home", "access": "read-write" },
+      { "path": "/run/media", "access": "read-write" },
+      { "path": "/mnt", "access": "read-write" }
+    ]
+  }
+}

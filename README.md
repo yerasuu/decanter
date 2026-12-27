@@ -143,6 +143,15 @@ It reaches your home folder and `/run/media`, `/media` and `/mnt`; give it
 other library folders with `flatpak override`. Building psport does not work
 inside it, and it updates by installing the next release's bundle.
 
+With [cpak](https://cpak.it) (x86_64, from the release after v0.5.0):
+
+```
+cpak install github.com/yerasuu/decanter
+```
+
+It runs on a private home with your own folder, `/run/media` and `/mnt`
+shared in; games get no task bar or Steam shortcuts from there.
+
 On Alpine only the command line works: it uses musl, whose graphics drivers
 decanter's glibc cannot load, so the window and games do not run there.
 

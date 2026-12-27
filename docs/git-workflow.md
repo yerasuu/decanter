@@ -158,7 +158,9 @@ Los 117 commits caben en unos 12:
     usa la aplicación (desde después de la v0.5.0); en psport, viñetas técnicas;
   - `CHANGELOG.md` por áreas, como piden las reglas.
 - **Tras publicar una release de decanter:** `scripts/update-flake X.Y.Z` apunta `flake.nix` a
-  ella (versión y hashes en `packaging/nix/release.json`) y se commitea.
+  ella (versión y hashes en `packaging/nix/release.json`) y se commitea. Igual con
+  `scripts/update-cpak X.Y.Z`, que escribe `cpak.json` con el digest de la imagen; el paquete
+  `decanter-cpak` de GHCR tiene que ser público (una vez, en los ajustes del paquete).
   - El build falla si falta el fichero de la versión en curso. En decanter, un `include_str!` por
     `CARGO_PKG_VERSION`; en psport, una comprobación en `build.sh`.
 - **Secuencia de una versión:**

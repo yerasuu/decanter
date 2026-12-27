@@ -1,0 +1,18 @@
+# The cpak image: the release's AppDir, glibc included, over cpak's Mesa base, which gives the
+# 64 and 32 bit graphics drivers games need. The context holds the AppDir as `AppDir`.
+FROM ghcr.io/containerpak/mesa-multilib:ubuntu-26.04.20260814.4@sha256:f3a7469c2d7a12396aa363efeaaf9fdb4470922ea90d2d746302189b95503308
+
+# What decanter loads at run time rather than links, and what umu-run needs.
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends bubblewrap ca-certificates libdbus-1-3 libfontconfig1 \
+        libfreetype6 libvulkan1 libwayland-client0 libwayland-cursor0 libx11-xcb1 libxcursor1 libxi6 \
+        libxkbcommon-x11-0 libxkbcommon0 libxrandr2 python3 \
+    && cpak-clean-junk
+
+COPY AppDir /opt/decanter
+RUN ln -s /opt/decanter/AppRun /usr/bin/decanter \
+    && install -Dm644 /opt/decanter/decanter.desktop /usr/share/applications/decanter.desktop \
+    && install -Dm644 /opt/decanter/usr/share/icons/hicolor/scalable/apps/decanter.svg \
+        /usr/share/icons/hicolor/scalable/apps/decanter.svg
+
+ENTRYPOINT ["/usr/bin/decanter"]

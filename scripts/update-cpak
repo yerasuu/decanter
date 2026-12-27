@@ -1,0 +1,26 @@
+#!/usr/bin/env bash
+# Points cpak.json, what `cpak install github.com/yerasuu/decanter` reads, at a release's image.
+# Run once the release's CI has pushed it, then commit.
+#
+# Usage: scripts/update-cpak X.Y.Z
+set -euo pipefail
+
+repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+image=yerasuu/decanter-cpak
+
+[[ $# -eq 1 && "${1#v}" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "usage: $0 X.Y.Z" >&2; exit 2; }
+version="${1#v}"
+
+# An anonymous token: the package has to be public for cpak to pull it too.
+token="$(curl --fail --silent --show-error "https://ghcr.io/token?scope=repository:$image:pull" \
+    | sed -n 's/.*"token":"\([^"]*\)".*/\1/p')"
+digest="$(curl --fail --silent --show-error --head \
+    -H "Authorization: Bearer $token" \
+    -H 'Accept: application/vnd.oci.image.index.v1+json, application/vnd.oci.image.manifest.v1+json' \
+    -H 'Accept: application/vnd.docker.distribution.manifest.list.v2+json, application/vnd.docker.distribution.manifest.v2+json' \
+    "https://ghcr.io/v2/$image/manifests/$version" \
+    | tr -d '\r' | sed -n 's/^docker-content-digest: //Ip')"
+[[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "no digest for ghcr.io/$image:$version" >&2; exit 1; }
+
+sed -e "s|@VERSION@|$version|" -e "s|@DIGEST@|$digest|" "$repo_root/packaging/cpak/cpak.json" > "$repo_root/cpak.json"
+echo "cpak.json now names v$version"
