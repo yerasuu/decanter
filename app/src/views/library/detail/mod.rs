@@ -17,7 +17,7 @@ use std::collections::BTreeSet;
 
 use decanter_core::{Game, InstallState, InstalledGame, Playtime, Storefront};
 use decanter_gog::LibraryEntry;
-use gpui::{Context, Div, Entity, FocusHandle, Pixels, Window, div, prelude::*, px, rgb};
+use gpui::{Context, Entity, FocusHandle, Pixels, Window, div, prelude::*, px};
 use rust_i18n::t;
 
 use super::install_dialog::{InstallDialog, InstallHost};
