@@ -41,10 +41,11 @@ let
 in
 pkgs.mkShell {
   # squashfsTools only for `scripts/appimage`, which packs the AppDir by
-  # hand (nixpkgs has no appimagetool). git because cargo fetches git dependencies with the one
-  # on PATH, and a host's git can't load against nix's libraries on `LD_LIBRARY_PATH`.
+  # hand (nixpkgs has no appimagetool). git, which cargo fetches git dependencies with, and rsync,
+  # which moves prefixes, because a host's can't load against nix's libraries on `LD_LIBRARY_PATH`.
   nativeBuildInputs = [
     pkgs.gitMinimal
+    pkgs.rsync
     pkgs.pkg-config
     mingw.buildPackages.gcc
     pkgs.squashfsTools

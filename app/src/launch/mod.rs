@@ -246,6 +246,7 @@ async fn ready(account_id: &str, game: &InstalledGame) -> Result<Ready, Unready>
         return Err(Unready::Logged("launch executable is not on disk"));
     }
     let kind = Kind::of(game, &executable);
+    #[cfg(unix)]
     if kind == Kind::LinuxNative {
         allowed_to_run(&game.game_id, &executable)?;
     }
@@ -569,11 +570,6 @@ fn allowed_to_run(game_id: &str, executable: &Path) -> Result<(), Unready> {
         tracing::error!(game_id, path = %executable.display(), %err, "could not give the program the permission to run");
         Unready::Shown(t!("external.errors.exec_bit", path = executable.display(), error = err).into_owned())
     })
-}
-
-#[cfg(not(unix))]
-const fn allowed_to_run(_: &str, _: &Path) -> Result<(), Unready> {
-    Ok(())
 }
 
 /// Puts why `game_id` never started where its runs show, since no run of it began.
