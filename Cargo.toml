@@ -30,7 +30,7 @@ default-members = ["app"]
 exclude = ["crates/hook", "crates/galaxy-service", "crates/reports-server"]
 
 [workspace.package]
-version = "0.4.0"
+version = "0.5.0"
 authors = []
 edition = "2024"
 # gpui at the pinned zed rev calls `std::hint::cold_path`, stable since 1.95; the gpui repo pins 1.100.
