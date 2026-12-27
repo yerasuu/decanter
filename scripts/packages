@@ -17,7 +17,7 @@ set -euo pipefail
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 
 if [[ -z "${IN_NIX_SHELL:-}" ]]; then
-    exec nix-shell -p nfpm imagemagick xbps --run "$(printf '%q ' "${BASH_SOURCE[0]}" "$@")"
+    exec nix-shell -p nfpm imagemagick xbps flatpak --run "$(printf '%q ' "${BASH_SOURCE[0]}" "$@")"
 fi
 
 [[ $# -eq 3 ]] || { echo "usage: $0 APPDIR ARCH OUT_DIR" >&2; exit 2; }
@@ -87,3 +87,5 @@ out_path="$(cd "$out_dir" && pwd)"
     -H https://github.com/yerasuu/decanter -l GPL-3.0-or-later -m "Yerasuu <git@yerasuu.com>" "$root")
 
 cp "$repo_root/packaging/gentoo/decanter-bin.ebuild" "$out_dir/decanter-bin-$version.ebuild"
+
+"$repo_root/scripts/flatpak" "$app_dir" "$2" "$out_dir"

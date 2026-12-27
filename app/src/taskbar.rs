@@ -10,6 +10,7 @@
 //! folder was tried and Plasma ignored what was in it. The windows are
 //! matched by `StartupWMClass`, never by the entry's file name.
 
+use std::ffi::OsString;
 use std::io;
 use std::path::{Path, PathBuf};
 
@@ -46,7 +47,20 @@ fn links_dir() -> Option<PathBuf> {
     if !platform::support(Feature::DesktopEntries).is_offered() {
         return None;
     }
-    dirs::data_dir().map(|dir| dir.join("applications").join("decanter"))
+    let data = match crate::launcher::flatpak_id() {
+        Some(_) => host_data_dir(std::env::var_os("HOST_XDG_DATA_HOME"), dirs::home_dir()),
+        None => dirs::data_dir(),
+    };
+    data.map(|dir| dir.join("applications").join("decanter"))
+}
+
+/// The host's data folder as seen from a Flatpak, whose own is private to the sandbox and read by
+/// no desktop.
+fn host_data_dir(named: Option<OsString>, home: Option<PathBuf>) -> Option<PathBuf> {
+    named
+        .map(PathBuf::from)
+        .filter(|dir| dir.is_absolute())
+        .or_else(|| home.map(|home| home.join(".local/share")))
 }
 
 fn desktop_dir(library_root: &Path) -> PathBuf {
@@ -606,6 +620,20 @@ fn key_of(path: &Path) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_flatpak_links_its_entries_in_the_hosts_data_folder() {
+        let home = Some(PathBuf::from("/home/x"));
+        assert_eq!(
+            host_data_dir(Some("/data/x".into()), home.clone()),
+            Some(PathBuf::from("/data/x"))
+        );
+        assert_eq!(
+            host_data_dir(Some("relative".into()), home.clone()),
+            Some(PathBuf::from("/home/x/.local/share"))
+        );
+        assert_eq!(host_data_dir(None, home), Some(PathBuf::from("/home/x/.local/share")));
+    }
 
     #[test]
     fn an_exec_argument_stays_one_quoted_word() {

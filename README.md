@@ -133,6 +133,16 @@ xbps-rindex -a decanter-<version>_1.x86_64.xbps &&                 # Void (glibc
 sudo emerge games-util/decanter-bin                                # Gentoo, ebuild in an overlay of yours
 ```
 
+The release also has a Flatpak bundle (from the release after v0.5.0):
+
+```
+flatpak install --user decanter-<version>-x86_64.flatpak
+```
+
+It reaches your home folder and `/run/media`, `/media` and `/mnt`; give it
+other library folders with `flatpak override`. Building psport does not work
+inside it, and it updates by installing the next release's bundle.
+
 On Alpine only the command line works: it uses musl, whose graphics drivers
 decanter's glibc cannot load, so the window and games do not run there.
 

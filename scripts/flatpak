@@ -1,0 +1,61 @@
+#!/usr/bin/env bash
+# Wraps the AppDir scripts/appimage built in a single-file Flatpak bundle, without building
+# anything again. The AppDir keeps its own glibc; the runtime provides the graphics drivers.
+#
+# Usage: scripts/flatpak APPDIR ARCH OUT_DIR
+set -euo pipefail
+
+repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+
+if ! command -v flatpak >/dev/null; then
+    exec nix-shell -p flatpak --run "$(printf '%q ' "${BASH_SOURCE[0]}" "$@")"
+fi
+
+[[ $# -eq 3 ]] || { echo "usage: $0 APPDIR ARCH OUT_DIR" >&2; exit 2; }
+app_dir="$(cd "$1" && pwd)"
+arch="$2"
+mkdir -p "$3"
+out_dir="$(cd "$3" && pwd)"
+[[ -x "$app_dir/AppRun" ]] || { echo "$app_dir is no AppDir" >&2; exit 1; }
+
+id=com.yerasuu.decanter
+runtime=26.08
+version="$(sed -n 's/^version = "\(.*\)"$/\1/p' "$repo_root/Cargo.toml" | head -n 1)"
+
+work="$(mktemp -d)"
+trap 'rm -rf -- "$work"' EXIT
+build="$work/build"
+files="$build/files"
+share="$build/export/share"
+# The i386 folders are where the runtime mounts the 32-bit libraries games need.
+mkdir -p "$files/bin" "$files/lib/i386-linux-gnu/GL" "$share/applications" \
+    "$share/icons/hicolor/scalable/apps" "$share/metainfo"
+cp -a "$app_dir" "$files/decanter"
+
+# The bundled loader reads no cache of the runtime's, so the drivers' folders are named to it.
+sed -i 's|--library-path "$here/usr/lib:$host"|--library-path "$here/usr/lib:$host:${DECANTER_HOST_LIBS:-}"|' \
+    "$files/decanter/AppRun"
+grep -q 'DECANTER_HOST_LIBS' "$files/decanter/AppRun" || { echo "AppRun has no library path to extend" >&2; exit 1; }
+cat > "$files/bin/decanter" <<'WRAPPER'
+#!/bin/sh
+libs=
+for dir in /usr/lib/*-linux-gnu/GL/*/lib; do
+    [ -d "$dir" ] && libs="${libs:+$libs:}$dir"
+done
+export DECANTER_HOST_LIBS="$libs"
+exec /app/decanter/AppRun "$@"
+WRAPPER
+chmod +x "$files/bin/decanter"
+
+sed -e "s|^Exec=.*|Exec=decanter|" -e "s|^Icon=.*|Icon=$id|" "$app_dir/decanter.desktop" \
+    > "$share/applications/$id.desktop"
+cp "$app_dir/usr/share/icons/hicolor/scalable/apps/decanter.svg" "$share/icons/hicolor/scalable/apps/$id.svg"
+sed "s|@VERSION@|$version|" "$repo_root/packaging/flatpak/$id.metainfo.xml" > "$share/metainfo/$id.metainfo.xml"
+mkdir -p "$files/share"
+cp -a "$share/." "$files/share/"
+sed -e "s|@ARCH@|$arch|g" -e "s|@RUNTIME@|$runtime|g" "$repo_root/packaging/flatpak/metadata" > "$build/metadata"
+
+flatpak build-export --arch="$arch" "$work/repo" "$build" stable >/dev/null
+flatpak build-bundle --arch="$arch" --runtime-repo=https://dl.flathub.org/repo/flathub.flatpakrepo \
+    "$work/repo" "$out_dir/decanter-$version-$arch.flatpak" "$id" stable
+echo "$out_dir/decanter-$version-$arch.flatpak"

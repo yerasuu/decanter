@@ -32,8 +32,10 @@ impl Launcher {
     }
 
     fn new(command: &[&str]) -> Option<Self> {
-        let (program, is_appimage) = binary()?;
-        let mut args = Vec::with_capacity(command.len() + 2);
+        let (program, mut args, is_appimage) = match flatpak_id() {
+            Some(id) => flatpak_start(id),
+            None => binary().map(|(program, is_appimage)| (program, Vec::new(), is_appimage))?,
+        };
         if let Some(root) = library() {
             args.push("--library".to_owned());
             args.push(root.to_str()?.to_owned());
@@ -95,14 +97,29 @@ fn steam_arg(arg: &str) -> String {
     if is_bare { arg.to_owned() } else { format!("\"{arg}\"") }
 }
 
+/// The application id decanter runs under inside its Flatpak sandbox.
+pub fn flatpak_id() -> Option<String> {
+    std::env::var("FLATPAK_ID").ok().filter(|id| !id.is_empty())
+}
+
+/// A start from outside the sandbox goes through `flatpak run`, since no path inside it exists
+/// on the host.
+fn flatpak_start(id: String) -> (PathBuf, Vec<String>, bool) {
+    (PathBuf::from("/usr/bin/flatpak"), vec!["run".to_owned(), id], false)
+}
+
 /// The decanter binary a start from outside runs, and whether it is the `AppImage`: the `AppImage`
 /// when decanter runs as one, since the binary it runs from is inside a mount (or an extracted copy)
 /// that goes away with it, else the one `DECANTER_LAUNCHER` names,
 /// else this binary. `None` when this one was started through a dynamic loader by hand
 /// (`<ld.so> --library-path <nix libraries> target/debug/decanter`, a nix shell's development run):
 /// that command line is the development shell's, so it is never written into an entry, and
-/// decanter alone fails to start outside that shell.
+/// decanter alone fails to start outside that shell. `None` inside a Flatpak too, whose paths
+/// the host doesn't have.
 pub fn binary() -> Option<(PathBuf, bool)> {
+    if flatpak_id().is_some() {
+        return None;
+    }
     let is_binary = |path: &PathBuf| path.is_absolute() && path.is_file() && !is_loader(path);
     if let Some(appimage) = crate::self_update::opened_path().filter(is_binary) {
         return Some((appimage, true));
@@ -183,6 +200,14 @@ mod tests {
             assert!(!is_plain(bad), "{bad:?}");
         }
         assert_eq!(is_plain("a\\b"), cfg!(windows));
+    }
+
+    #[test]
+    fn a_flatpak_is_started_through_flatpak_run() {
+        let (program, args, is_appimage) = flatpak_start("com.yerasuu.decanter".to_owned());
+        assert_eq!(program, Path::new("/usr/bin/flatpak"));
+        assert_eq!(args, ["run", "com.yerasuu.decanter"]);
+        assert!(!is_appimage);
     }
 
     #[test]
