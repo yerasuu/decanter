@@ -41,7 +41,9 @@ library.collections.runner.title: '"%{name}"의 Proton'
 library.collections.runner.intro: '이 컬렉션의 게임은 기본값 대신 여기서 선택한 Proton을 상속할 수 있습니다.'
 library.collections.runner.none: '없음'
 library.collections.runner.everyone: '컬렉션 전체에 적용'
-library.collections.runner.everyone_help: '자체 Proton이 설정된 게임을 포함해 모든 게임이 이 Proton을 상속합니다. 나중에 추가한 게임은 기존 설정을 유지합니다.'
+library.collections.runner.everyone_help: '자체 Proton이 설정된 게임을 포함해 모든 게임이 이 Proton을 상속합니다.'
+library.collections.runner.new_games: '나중에 추가하는 게임에 사용'
+library.collections.runner.new_games_help: '컬렉션에 추가한 게임은 자체 Proton이 있어도 이 Proton을 상속합니다. 이미 다른 컬렉션에서 상속하는 게임은 그대로 유지됩니다.'
 library.collections.runner.save: '저장'
 library.filters.heading: 라이브러리 필터
 library.filters.clear: 필터 지우기

@@ -41,7 +41,9 @@ library.collections.runner.title: 'Proton de « %{name} »'
 library.collections.runner.intro: 'Les jeux de cette collection peuvent hériter du Proton choisi ici au lieu d''utiliser celui par défaut.'
 library.collections.runner.none: 'Aucun'
 library.collections.runner.everyone: 'Appliquer à toute la collection'
-library.collections.runner.everyone_help: 'Tous ses jeux héritent de ce Proton, y compris ceux qui avaient le leur. Les jeux ajoutés plus tard gardent leur réglage.'
+library.collections.runner.everyone_help: 'Tous ses jeux héritent de ce Proton, y compris ceux qui avaient le leur.'
+library.collections.runner.new_games: 'Utiliser pour les jeux ajoutés plus tard'
+library.collections.runner.new_games_help: 'Un jeu ajouté à la collection hérite de ce Proton, même s''il avait le sien. S''il hérite déjà d''une autre collection, il la conserve.'
 library.collections.runner.save: 'Enregistrer'
 library.filters.heading: FILTRES DE LA BIBLIOTHÈQUE
 library.filters.clear: Effacer les filtres

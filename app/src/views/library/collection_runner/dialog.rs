@@ -5,7 +5,7 @@ use decanter_core::runner::Runner;
 use gpui::{AnyElement, App, Context, Entity, SharedString, Window, div, prelude::*, px};
 use rust_i18n::t;
 
-use super::{Reach, save};
+use super::{Chosen, Reach, save};
 use crate::i18n::Text;
 use crate::state::AppState;
 use crate::theme;
@@ -21,6 +21,7 @@ pub(in crate::views::library) struct Dialog {
     runners: Vec<String>,
     chosen: Option<String>,
     is_for_everyone: bool,
+    is_for_new: bool,
     is_saving: bool,
     error: Option<Text>,
 }
@@ -41,6 +42,7 @@ impl Dialog {
         }
         Self {
             chosen: collection.proton.clone(),
+            is_for_new: collection.is_proton_for_new,
             collection: collection.clone(),
             runners,
             is_for_everyone: false,
@@ -73,8 +75,13 @@ fn confirm(model: &Entity<LibraryModel>, cx: &mut Context<LibraryView>) {
     } else {
         Reach::Inheriting
     };
-    let saved =
-        cx.background_spawn(async move { save(&profile_id, &dialog.collection, dialog.chosen.as_deref(), reach) });
+    let saved = cx.background_spawn(async move {
+        let chosen = Chosen {
+            proton: dialog.chosen.as_deref(),
+            is_for_new: dialog.is_for_new,
+        };
+        save(&profile_id, &dialog.collection, chosen, reach)
+    });
     let model = model.clone();
     cx.spawn(async move |_, cx| {
         let saved = saved.await;
@@ -141,6 +148,18 @@ pub(in crate::views::library) fn modal(
         .nested(has_runner)
         .on_click(move |_, _, cx| change(&model, cx, |dialog| dialog.is_for_everyone = !dialog.is_for_everyone))
     };
+    // No game is ever added to a dynamic collection: its filter lets them in.
+    let new_games = dialog.collection.filter.is_none().then(|| {
+        let model = model.clone();
+        SettingRow::new(
+            "collection-runner-new-games",
+            dialog.is_for_new,
+            t!("library.collections.runner.new_games"),
+        )
+        .help(t!("library.collections.runner.new_games_help"))
+        .nested(has_runner)
+        .on_click(move |_, _, cx| change(&model, cx, |dialog| dialog.is_for_new = !dialog.is_for_new))
+    });
     let title = t!("library.collections.runner.title", name = dialog.collection.name);
     let (dismiss, cancel) = (Rc::clone(&close), Rc::clone(&close));
     let confirm_model = model.clone();
@@ -156,6 +175,7 @@ pub(in crate::views::library) fn modal(
             .child(theme::muted(t!("library.collections.runner.intro")).mb_3())
             .child(div().mb_3().child(select))
             .child(everyone)
+            .children(new_games)
             .children(dialog.error.as_ref().map(|error| theme::error(error).mb_3()))
             .child(
                 div()

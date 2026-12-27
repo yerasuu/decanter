@@ -355,7 +355,16 @@ pub(super) fn rename_collection(collection_id: &str, name: &str) {
 pub(super) fn set_collection_member(collection_id: &str, storefront: Storefront, product_id: &str, member: bool) {
     if let Ok(db) = Db::open_active() {
         match db.set_collection_member(collection_id, storefront, product_id, member) {
-            Ok(()) => tracing::info!(collection_id, product_id, member, "collection membership changed"),
+            Ok(inheriting) => {
+                tracing::info!(
+                    collection_id,
+                    product_id,
+                    member,
+                    inheriting = inheriting.len(),
+                    "collection membership changed"
+                );
+                super::collection_runner::unpin_added(&inheriting, storefront, product_id);
+            }
             Err(err) => {
                 tracing::warn!(collection_id, product_id, member, error = %err, "failed to update collection membership");
             }

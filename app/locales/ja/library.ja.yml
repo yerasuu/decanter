@@ -41,7 +41,9 @@ library.collections.runner.title: '「%{name}」の Proton'
 library.collections.runner.intro: 'このコレクションのゲームは、デフォルトの代わりにここで選んだ Proton を継承できます。'
 library.collections.runner.none: 'なし'
 library.collections.runner.everyone: 'コレクション全体に適用'
-library.collections.runner.everyone_help: '個別の Proton を設定したものも含め、すべてのゲームがこの Proton を継承します。後から追加したゲームの設定は変わりません。'
+library.collections.runner.everyone_help: '個別の Proton を設定したものも含め、すべてのゲームがこの Proton を継承します。'
+library.collections.runner.new_games: '後から追加するゲームにも使用'
+library.collections.runner.new_games_help: 'コレクションに追加したゲームは、個別の Proton を設定していてもこの Proton を継承します。すでに別のコレクションから継承しているゲームはそのままです。'
 library.collections.runner.save: '保存'
 library.filters.heading: "ライブラリのフィルター"
 library.filters.clear: "フィルターをクリア"

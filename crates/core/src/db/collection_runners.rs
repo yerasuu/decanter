@@ -36,6 +36,71 @@ impl Db {
         Ok(())
     }
 
+    /// Whether games added to the collection from now on inherit its Proton by themselves (see
+    /// [`Db::set_collection_member`]).
+    pub fn set_collection_proton_for_new(&self, collection_id: &str, is_for_new: bool) -> Result<()> {
+        self.conn.execute(
+            "UPDATE collections SET proton_for_new = ?1 WHERE id = ?2",
+            params![is_for_new, collection_id],
+        )?;
+        tracing::debug!(
+            collection_id,
+            is_for_new,
+            "set whether new games inherit the collection's proton"
+        );
+        Ok(())
+    }
+
+    /// Makes every account's copy of a game just added to `collection_id` inherit its Proton, where
+    /// the collection does that, and returns those accounts. A copy that already inherits from
+    /// another collection keeps that choice, and Steam's entries are left out since Steam starts them.
+    pub(crate) fn inherit_as_new(
+        &self,
+        collection_id: &str,
+        storefront: Storefront,
+        product_id: &str,
+    ) -> Result<Vec<String>> {
+        if storefront == Storefront::Steam {
+            return Ok(Vec::new());
+        }
+        let mut statement = self.conn.prepare(
+            "WITH added_to AS (
+                 SELECT profile_id FROM collections
+                 WHERE id = ?1 AND proton IS NOT NULL AND proton_for_new != 0 AND filter IS NULL)
+             SELECT id FROM accounts WHERE storefront = ?2 AND profile_id IN (SELECT profile_id FROM added_to)
+             UNION ALL SELECT profile_id FROM added_to WHERE ?2 = ?3",
+        )?;
+        let accounts = statement
+            .query_map(
+                params![collection_id, storefront as i32, Storefront::Unspecified as i32],
+                |row| row.get(0),
+            )?
+            .collect::<rusqlite::Result<Vec<String>>>()?;
+        let mut inheriting = Vec::with_capacity(accounts.len());
+        for account_id in accounts {
+            let game = GameCopy {
+                account_id: &account_id,
+                storefront,
+                product_id,
+            };
+            if self.runner_collection(game)?.is_none() {
+                self.store_choice(collection_id, game)?;
+                inheriting.push(account_id);
+            }
+        }
+        Ok(inheriting)
+    }
+
+    fn store_choice(&self, collection_id: &str, game: GameCopy<'_>) -> Result<()> {
+        self.conn.execute(
+            "INSERT OR REPLACE INTO runner_collections (account_id, storefront, product_id, collection_id)
+             VALUES (?1, ?2, ?3, ?4)",
+            params![game.account_id, game.storefront as i32, game.product_id, collection_id],
+        )?;
+        tracing::trace!(collection_id, ?game, "game inherits the collection's proton");
+        Ok(())
+    }
+
     /// Makes `game` inherit the Proton of `collection_id`, or of none. The choice comes before the
     /// pin in the game's manifest, which the caller must clear so that losing the collection leaves
     /// the game on the default rather than on an old pin.
@@ -57,12 +122,7 @@ impl Db {
     pub fn inherit_runner<'a>(&self, collection_id: &str, games: impl IntoIterator<Item = GameCopy<'a>>) -> Result<()> {
         let tx = self.conn.unchecked_transaction()?;
         for game in games {
-            tx.execute(
-                "INSERT OR REPLACE INTO runner_collections (account_id, storefront, product_id, collection_id)
-                 VALUES (?1, ?2, ?3, ?4)",
-                params![game.account_id, game.storefront as i32, game.product_id, collection_id],
-            )?;
-            tracing::trace!(collection_id, ?game, "game inherits the collection's proton");
+            self.store_choice(collection_id, game)?;
         }
         tx.commit()?;
         Ok(())
@@ -75,7 +135,8 @@ impl Db {
     pub fn runner_collection(&self, game: GameCopy<'_>) -> Result<Option<Collection>> {
         self.conn
             .query_row(
-                "SELECT collections.id, collections.name, collections.filter, collections.proton
+                "SELECT collections.id, collections.name, collections.filter, collections.proton,
+                     collections.proton_for_new
                  FROM runner_collections AS choice
                  JOIN collections ON collections.id = choice.collection_id
                  WHERE choice.account_id = ?1 AND choice.storefront = ?2 AND choice.product_id = ?3
@@ -220,6 +281,87 @@ mod tests {
     }
 
     #[test]
+    fn a_game_added_to_a_collection_that_asks_for_it_inherits() -> TestResult {
+        with_db("new", |db| {
+            let id = collection(db, "New", "GE-Proton1")?;
+            assert_eq!(inherited(db, GAME)?, None, "off by default");
+            db.set_collection_proton_for_new(&id, true)?;
+            // Already in it, so nothing is added.
+            assert!(
+                db.set_collection_member(&id, GAME.storefront, GAME.product_id, true)?
+                    .is_empty()
+            );
+            assert_eq!(inherited(db, GAME)?, None);
+            db.set_collection_member(&id, GAME.storefront, GAME.product_id, false)?;
+            assert_eq!(
+                db.set_collection_member(&id, GAME.storefront, GAME.product_id, true)?,
+                ["account"]
+            );
+            assert_eq!(inherited(db, GAME)?.as_deref(), Some("GE-Proton1"));
+            assert_eq!(
+                db.set_collection_member(&id, Storefront::Unspecified, "uuid", true)?,
+                ["profile"]
+            );
+            assert!(db.set_collection_member(&id, Storefront::Steam, "10", true)?.is_empty());
+            Ok(())
+        })
+    }
+
+    #[test]
+    fn a_game_added_keeps_the_collection_it_inherits_from() -> TestResult {
+        with_db("keeps", |db| {
+            let first = collection(db, "First", "GE-Proton1")?;
+            db.set_runner_collection(GAME, Some(&first))?;
+            let second = db.create_collection("profile", "Second")?.id;
+            db.set_collection_proton(&second, Some("GE-Proton2"))?;
+            db.set_collection_proton_for_new(&second, true)?;
+            assert!(
+                db.set_collection_member(&second, GAME.storefront, GAME.product_id, true)?
+                    .is_empty()
+            );
+            assert_eq!(inherited(db, GAME)?.as_deref(), Some("GE-Proton1"));
+
+            // Without a Proton the setting does nothing, though it stays on for the next one.
+            db.set_collection_proton(&second, None)?;
+            assert!(
+                db.set_collection_member(&second, GAME.storefront, "other", true)?
+                    .is_empty()
+            );
+            assert!(
+                db.list_collections("profile")?
+                    .iter()
+                    .any(|kept| kept.is_proton_for_new)
+            );
+            Ok(())
+        })
+    }
+
+    #[test]
+    fn a_version_19_database_keeps_its_collection_protons() -> TestResult {
+        let base = std::env::temp_dir().join(format!("decanter-runners-v19-{}", std::process::id()));
+        std::fs::create_dir_all(&base)?;
+        let path = base.join("decanter.db");
+        let db = Db::open(&path)?;
+        db.upsert_profile("profile", "Profile", 0)?;
+        db.upsert_account("account", Storefront::Gog, "profile", "Name", 0)?;
+        let id = collection(&db, "Kept", "GE-Proton1")?;
+        db.set_runner_collection(GAME, Some(&id))?;
+        db.conn.execute_batch(
+            "ALTER TABLE collections DROP COLUMN proton_for_new;
+             PRAGMA user_version = 19;",
+        )?;
+        drop(db);
+        let migrated = Db::open(&path)?;
+        let kept = migrated.runner_collection(GAME)?;
+        drop(migrated);
+        std::fs::remove_dir_all(&base)?;
+        let kept = kept.ok_or("the choice is gone")?;
+        assert_eq!(kept.proton.as_deref(), Some("GE-Proton1"));
+        assert!(!kept.is_proton_for_new);
+        Ok(())
+    }
+
+    #[test]
     fn a_database_from_before_collection_runners_keeps_its_collections() -> TestResult {
         let base = std::env::temp_dir().join(format!("decanter-runners-migrate-{}", std::process::id()));
         std::fs::create_dir_all(&base)?;
@@ -228,6 +370,7 @@ mod tests {
         db.create_collection("profile", "Kept")?;
         db.conn.execute_batch(
             "ALTER TABLE collections DROP COLUMN proton;
+             ALTER TABLE collections DROP COLUMN proton_for_new;
              DROP TABLE runner_collections;
              PRAGMA user_version = 18;",
         )?;

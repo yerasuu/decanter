@@ -175,7 +175,8 @@ CREATE TABLE IF NOT EXISTS collections (
     name        TEXT NOT NULL,
     filter      TEXT,
     position    INTEGER NOT NULL,
-    proton      TEXT
+    proton      TEXT,
+    proton_for_new INTEGER NOT NULL DEFAULT 0
 );
 
 CREATE TABLE IF NOT EXISTS collection_members (
@@ -317,7 +318,7 @@ DROP TABLE IF EXISTS game_links;
 /// Stamped in `PRAGMA user_version` once [`Db::open`] has migrated a file, so the next open of
 /// the same file skips the migration. Bump it whenever `SCHEMA` or a migration below changes,
 /// otherwise existing databases never run the new step.
-const SCHEMA_VERSION: i64 = 19;
+const SCHEMA_VERSION: i64 = 20;
 
 pub struct Db {
     pub(crate) conn: Connection,
@@ -519,6 +520,10 @@ impl Db {
         if !has_column(&migration, "collections", "proton")? {
             tracing::info!(table = "collections", column = "proton", "adding column");
             migration.execute_batch("ALTER TABLE collections ADD COLUMN proton TEXT;")?;
+        }
+        if !has_column(&migration, "collections", "proton_for_new")? {
+            tracing::info!(table = "collections", column = "proton_for_new", "adding column");
+            migration.execute_batch("ALTER TABLE collections ADD COLUMN proton_for_new INTEGER NOT NULL DEFAULT 0;")?;
         }
 
         db.reset_unbacked_first_seen()?;

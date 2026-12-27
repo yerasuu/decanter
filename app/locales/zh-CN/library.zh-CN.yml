@@ -41,7 +41,9 @@ library.collections.runner.title: '“%{name}”的 Proton'
 library.collections.runner.intro: '此合集中的游戏可以继承在此选择的 Proton，而不使用默认值。'
 library.collections.runner.none: '无'
 library.collections.runner.everyone: '应用于整个合集'
-library.collections.runner.everyone_help: '其中所有游戏都将继承此 Proton，包括已单独设置的游戏。之后添加的游戏保留原有设置。'
+library.collections.runner.everyone_help: '其中所有游戏都将继承此 Proton，包括已单独设置的游戏。'
+library.collections.runner.new_games: '用于之后添加的游戏'
+library.collections.runner.new_games_help: '添加到合集的游戏将继承此 Proton，即使已单独设置。已从其他合集继承的游戏保持不变。'
 library.collections.runner.save: '保存'
 library.filters.heading: "游戏库筛选"
 library.filters.clear: "清除筛选"

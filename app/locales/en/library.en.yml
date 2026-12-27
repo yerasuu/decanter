@@ -41,7 +41,9 @@ library.collections.runner.title: 'Proton of "%{name}"'
 library.collections.runner.intro: 'The games of this collection can inherit the Proton you choose here instead of using the default.'
 library.collections.runner.none: 'None'
 library.collections.runner.everyone: 'Apply to the whole collection'
-library.collections.runner.everyone_help: 'All its games now inherit this Proton, including those with one of their own. Games you add later keep what they have.'
+library.collections.runner.everyone_help: 'All its games now inherit this Proton, including those with one of their own.'
+library.collections.runner.new_games: 'Use it for games added later'
+library.collections.runner.new_games_help: 'A game you add to the collection inherits this Proton, even if it had one of its own. One that already inherits from another collection keeps it.'
 library.collections.runner.save: 'Save'
 library.filters.heading: LIBRARY FILTERS
 library.filters.clear: Clear filters

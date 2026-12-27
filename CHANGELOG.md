@@ -37,7 +37,7 @@ Grouped by area. Each version's technical record is in `tag-changelog/vX.Y.Z.md`
 - Games found in your library folders are proposed, Steam games and shortcuts can be added, and SD cards are offered as locations.
 - Move several games at once between folders; a game's mods and saves go with it. A library moved outside decanter is found again, and a damaged list of libraries can be rebuilt.
 - The "move the whole library" option in Settings is gone; folders are managed in Storage.
-- Collections can have their own Proton, which their games can use; hide games, collections and folders (option off by default).
+- Collections can have their own Proton, which their games can use, games added later by themselves if you ask for it; hide games, collections and folders (option off by default).
 
 ### app
 

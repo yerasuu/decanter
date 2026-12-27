@@ -123,21 +123,31 @@ pub(super) enum Reach {
     Everyone,
 }
 
+/// What a collection's dialog sets, besides which of its games it reaches now.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct Chosen<'a> {
+    pub proton: Option<&'a str>,
+    /// Whether games added to the collection later inherit it by themselves.
+    pub is_for_new: bool,
+}
+
 /// Sets the Proton of `collection`, one of `profile_id`'s, for `reach`.
-pub(super) fn save(profile_id: &str, collection: &Collection, proton: Option<&str>, reach: Reach) -> Result<(), Text> {
-    store(profile_id, collection, proton, reach)
-        .inspect(|()| tracing::info!(collection_id = %collection.id, proton, ?reach, "collection Proton changed"))
+pub(super) fn save(profile_id: &str, collection: &Collection, chosen: Chosen<'_>, reach: Reach) -> Result<(), Text> {
+    store(profile_id, collection, chosen, reach)
+        .inspect(|()| tracing::info!(collection_id = %collection.id, ?chosen, ?reach, "collection Proton changed"))
         .inspect_err(
-            |err| tracing::error!(collection_id = %collection.id, proton, ?reach, %err, "failed to save the collection's Proton"),
+            |err| tracing::error!(collection_id = %collection.id, ?chosen, ?reach, %err, "failed to save the collection's Proton"),
         )
         .map_err(|err| err.localized())
 }
 
-fn store(profile_id: &str, collection: &Collection, proton: Option<&str>, reach: Reach) -> Result<(), StoreError> {
+fn store(profile_id: &str, collection: &Collection, chosen: Chosen<'_>, reach: Reach) -> Result<(), StoreError> {
     let db = crate::core::db()?;
-    db.set_collection_proton(&collection.id, proton)
+    db.set_collection_proton_for_new(&collection.id, chosen.is_for_new)
         .map_err(StoreError::Query)?;
-    if proton.is_none() || reach == Reach::Inheriting {
+    db.set_collection_proton(&collection.id, chosen.proton)
+        .map_err(StoreError::Query)?;
+    if chosen.proton.is_none() || reach == Reach::Inheriting {
         return Ok(());
     }
     let held = held_copies(&db, profile_id, collection)?;
@@ -199,6 +209,21 @@ fn unpin(game: GameCopy<'_>) -> Result<(), StoreError> {
     }
 }
 
+/// [`unpin`] for the copies of a game that adding it to a collection made inherit. A pin that can't
+/// be cleared is only logged, since the collection's Proton comes before it.
+pub(super) fn unpin_added(accounts: &[String], storefront: Storefront, product_id: &str) {
+    for account_id in accounts {
+        let game = GameCopy {
+            account_id,
+            storefront,
+            product_id,
+        };
+        if let Err(err) = unpin(game) {
+            tracing::warn!(?game, %err, "could not clear the own Proton of a game that now inherits its collection's");
+        }
+    }
+}
+
 fn profile_of(game: GameCopy<'_>) -> Option<String> {
     crate::core::profile_for_account(game.account_id)
         .inspect_err(|err| tracing::warn!(?game, %err, "no profile to look for the game's collections in"))
@@ -255,6 +280,13 @@ mod tests {
         Proton::Named(name.to_owned())
     }
 
+    const fn proton(name: &str) -> Chosen<'_> {
+        Chosen {
+            proton: Some(name),
+            is_for_new: false,
+        }
+    }
+
     fn ids(collections: &[Collection]) -> Vec<&str> {
         collections.iter().map(|collection| collection.id.as_str()).collect()
     }
@@ -274,14 +306,14 @@ mod tests {
         }
         let games = STORES.map(|(account_id, storefront)| copy(account_id, storefront, "1"));
 
-        save("profile", &collection, Some("Missing"), Reach::Inheriting).map_err(|err| err.to_string())?;
+        save("profile", &collection, proton("Missing"), Reach::Inheriting).map_err(|err| err.to_string())?;
         for game in games {
             assert_eq!(launched(&library, game)?, named("Own"), "{game:?}");
             assert_eq!(ids(&offered(game)), [collection.id.as_str()], "{game:?}");
         }
 
         // A build that isn't installed is passed on, as a game's own pin is.
-        save("profile", &collection, Some("Missing"), Reach::Everyone).map_err(|err| err.to_string())?;
+        save("profile", &collection, proton("Missing"), Reach::Everyone).map_err(|err| err.to_string())?;
         for game in games {
             assert_eq!(launched(&library, game)?, named("Missing"), "{game:?}");
         }
@@ -310,7 +342,7 @@ mod tests {
         let db = open()?;
         let collection = db.create_collection("profile", "All")?;
         db.set_collection_member(&collection.id, Storefront::Gog, "1", true)?;
-        save("profile", &collection, Some("Shared"), Reach::Everyone).map_err(|err| err.to_string())?;
+        save("profile", &collection, proton("Shared"), Reach::Everyone).map_err(|err| err.to_string())?;
         let library = Library::new(&base);
         install(&library, Storefront::Gog, "gog", "1", "")?;
         let game = copy("gog", Storefront::Gog, "1");
@@ -318,6 +350,39 @@ mod tests {
 
         inherit(game, None).map_err(|err| err.to_string())?;
         assert_eq!(launched(&library, game)?, Proton::Latest);
+        Ok(())
+    }
+
+    #[test]
+    fn a_game_added_later_inherits_when_the_collection_asks_for_it() -> TestResult {
+        let name =
+            "views::library::collection_runner::tests::a_game_added_later_inherits_when_the_collection_asks_for_it";
+        let Some(base) = enter(name)? else {
+            return Ok(());
+        };
+        let (db, library) = (open()?, Library::new(&base));
+        let collection = db.create_collection("profile", "All")?;
+        for (account_id, storefront) in STORES {
+            for id in ["1", "2"] {
+                install(&library, storefront, account_id, id, r#""Proton" "Own""#)?;
+            }
+            data::set_collection_member(&collection.id, storefront, "1", true);
+        }
+        let chosen = Chosen {
+            is_for_new: true,
+            ..proton("Shared")
+        };
+        save("profile", &collection, chosen, Reach::Inheriting).map_err(|err| err.to_string())?;
+        for (account_id, storefront) in STORES {
+            data::set_collection_member(&collection.id, storefront, "2", true);
+            // The ones already in it are "apply to the whole collection"'s.
+            assert_eq!(launched(&library, copy(account_id, storefront, "1"))?, named("Own"));
+            let added = copy(account_id, storefront, "2");
+            assert_eq!(launched(&library, added)?, named("Shared"), "{added:?}");
+            // Its own Proton is gone, so leaving goes to the default.
+            data::set_collection_member(&collection.id, storefront, "2", false);
+            assert_eq!(launched(&library, added)?, Proton::Latest, "{added:?}");
+        }
         Ok(())
     }
 
@@ -371,7 +436,7 @@ mod tests {
         };
         db.set_collection_filter(&id, filter.encode().as_deref())?;
         let collection = db.list_collections("profile")?.pop().ok_or("collection")?;
-        save("profile", &collection, Some("Shared"), Reach::Everyone).map_err(|err| err.to_string())?;
+        save("profile", &collection, proton("Shared"), Reach::Everyone).map_err(|err| err.to_string())?;
 
         let (matching, other) = (copy("gog", Storefront::Gog, "1"), copy("gog", Storefront::Gog, "2"));
         assert_eq!(launched(&library, matching)?, named("Shared"));

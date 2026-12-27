@@ -41,7 +41,9 @@ library.collections.runner.title: 'Proton von „%{name}“'
 library.collections.runner.intro: 'Die Spiele dieser Sammlung können das hier gewählte Proton übernehmen, statt den Standard zu verwenden.'
 library.collections.runner.none: 'Keines'
 library.collections.runner.everyone: 'Auf die ganze Sammlung anwenden'
-library.collections.runner.everyone_help: 'Alle ihre Spiele übernehmen dieses Proton, auch die mit einem eigenen. Später hinzugefügte Spiele behalten ihre Einstellung.'
+library.collections.runner.everyone_help: 'Alle ihre Spiele übernehmen dieses Proton, auch die mit einem eigenen.'
+library.collections.runner.new_games: 'Für später hinzugefügte Spiele verwenden'
+library.collections.runner.new_games_help: 'Ein Spiel, das du der Sammlung hinzufügst, übernimmt dieses Proton, auch wenn es ein eigenes hatte. Übernimmt es schon von einer anderen Sammlung, bleibt es dabei.'
 library.collections.runner.save: 'Speichern'
 library.filters.heading: BIBLIOTHEKSFILTER
 library.filters.clear: Filter zurücksetzen

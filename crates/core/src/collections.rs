@@ -29,16 +29,20 @@ pub struct Collection {
     /// The Proton build this collection's games can inherit (see [`Db::runner_collection`]), a name
     /// like the one [`Db::default_proton`] holds; `None` offers them nothing.
     pub proton: Option<String>,
+    /// Whether a game added from now on inherits `proton` without being asked to. Means nothing for
+    /// a dynamic collection, which no game is ever added to.
+    pub is_proton_for_new: bool,
 }
 
 impl Collection {
-    /// Reads a row of `id, name, filter, proton`, in that order.
+    /// Reads a row of `id, name, filter, proton, proton_for_new`, in that order.
     pub(crate) fn from_row(row: &Row<'_>) -> rusqlite::Result<Self> {
         Ok(Self {
             id: row.get(0)?,
             name: row.get(1)?,
             filter: row.get(2)?,
             proton: row.get(3)?,
+            is_proton_for_new: row.get(4)?,
         })
     }
 }
@@ -48,7 +52,7 @@ impl Db {
     pub fn list_collections(&self, profile_id: &str) -> Result<Vec<Collection>> {
         let mut stmt = self
             .conn
-            .prepare("SELECT id, name, filter, proton FROM collections WHERE profile_id = ?1 ORDER BY position ASC")?;
+            .prepare("SELECT id, name, filter, proton, proton_for_new FROM collections WHERE profile_id = ?1 ORDER BY position ASC")?;
         let rows = stmt.query_map(params![profile_id], Collection::from_row)?;
         let collections = rows.collect::<rusqlite::Result<Vec<_>>>().map_err(Error::from)?;
         tracing::debug!(profile_id, collection_count = collections.len(), "listed collections");
@@ -108,6 +112,7 @@ impl Db {
             name: name.to_owned(),
             filter: None,
             proton: None,
+            is_proton_for_new: false,
         })
     }
 
@@ -155,36 +160,50 @@ impl Db {
     /// simply never read while `filter` is set (see the module doc); the
     /// UI itself disables the action for one. A game dropped from it no
     /// longer inherits its Proton, nor does it again if it comes back.
+    ///
+    /// A game that wasn't in it starts inheriting its Proton when the
+    /// collection does that for new ones. What comes back is the accounts
+    /// whose copy did, for the caller to clear their own pins as
+    /// [`Db::set_runner_collection`] asks.
     pub fn set_collection_member(
         &self,
         collection_id: &str,
         storefront: Storefront,
         product_id: &str,
         member: bool,
-    ) -> Result<()> {
-        if member {
-            self.conn.execute(
+    ) -> Result<Vec<String>> {
+        let tx = self.conn.unchecked_transaction()?;
+        let inheriting = if member {
+            let added = tx.execute(
                 "INSERT OR IGNORE INTO collection_members (collection_id, storefront, product_id) VALUES (?1, ?2, ?3)",
                 params![collection_id, storefront as i32, product_id],
             )?;
+            if added > 0 {
+                self.inherit_as_new(collection_id, storefront, product_id)?
+            } else {
+                Vec::new()
+            }
         } else {
-            self.conn.execute(
+            tx.execute(
                 "DELETE FROM collection_members WHERE collection_id = ?1 AND storefront = ?2 AND product_id = ?3",
                 params![collection_id, storefront as i32, product_id],
             )?;
-            self.conn.execute(
+            tx.execute(
                 "DELETE FROM runner_collections WHERE collection_id = ?1 AND storefront = ?2 AND product_id = ?3",
                 params![collection_id, storefront as i32, product_id],
             )?;
-        }
+            Vec::new()
+        };
+        tx.commit()?;
         tracing::debug!(
             collection_id,
             ?storefront,
             product_id,
             member,
+            inheriting = inheriting.len(),
             "set collection membership"
         );
-        Ok(())
+        Ok(inheriting)
     }
 
     /// Shifts one profile's collection `delta` slots in its display order
