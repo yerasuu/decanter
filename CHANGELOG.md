@@ -2,6 +2,62 @@
 
 Grouped by area. Each version's technical record is in `tag-changelog/vX.Y.Z.md`.
 
+## v0.5.0
+
+### Breaking
+
+- Error-report server: it now refuses a report that names a third-party file. A report from v0.4.0 that carries one (a game's own module in a crash, say) is rejected whole.
+- Raven: a program now reaches only its own `.exe` by default. One added with v0.4.0 that needs files beside it, or saves there, needs "Acceso a su carpeta" set to read and write. Raven also runs the project's nightly by default; the build made with v0.4.0 is not used unless you switch to the Testing channel and build again.
+- The database is upgraded on first start. Do not go back to v0.4.0 with it: it does not notice the newer database.
+- Whoever runs a report server: deploy it before this release of decanter, and do not roll it back afterwards.
+
+### stores
+
+- Amazon Games and Epic Games, beside GOG: log in (after a notice of the risk, since neither publishes an API), install, verify, update, uninstall, import an existing install and play (Linux). Epic also installs DLC, reads achievements and syncs cloud saves (off until you turn it on).
+
+### gog
+
+- Updates download only what changed and bring installed DLC along.
+- Cloud saves were rewritten: changes are told by the last sync rather than the clock, saves in the cloud are never deleted over an empty folder, and decanter asks before syncing saves that another account or a launch has moved.
+- A game's store page opens from its page.
+
+### achievements
+
+- A local Galaxy service records achievements, statistics and time played for games that use GOG Galaxy (switch in Settings); achievements show rarity and hidden ones.
+
+### mods
+
+- A Mods tab for every store: load order, per-game switch, zip, 7z and RAR archives, several at once or dropped on the tab.
+- Search and download from Thunderstore, mod.io and Nexus Mods (with your own API keys for the last two).
+- Mod packs: make one from your installed mods, apply it, or import a Thunderstore code or a Nexus collection.
+- A modded game keeps its saves apart, and you can copy them into the game.
+
+### library
+
+- Games found in your library folders are proposed, Steam games and shortcuts can be added, and SD cards are offered as locations.
+- Move several games at once between folders; a game's mods and saves go with it. A library moved outside decanter is found again, and a damaged list of libraries can be rebuilt.
+- The "move the whole library" option in Settings is gone; folders are managed in Storage.
+- Collections can have their own Proton, which their games can use; hide games, collections and folders (option off by default).
+
+### app
+
+- Updates download only the files that changed, can be checked or installed in the background, and roll back if the new version does not start.
+- Steam compatibility: library folders shared with Steam, Steam's games shown and played from decanter, games added to Steam as shortcuts. These are on by default; turn them off in Settings.
+- Per-game environment variables and arguments, `.msi` installers, Wine's registry editor, and opening a game's prefix.
+- Redesigned library, game pages, Storage, Settings and Downloads; navigation with keyboard or gamepad keys; recent games; choose the screen windows open on.
+
+### cli
+
+- New `decanter ps play`; `decanter launch` now behaves like the Play button (mods, cloud saves, playtime); `cancel-install` removes the unfinished download and says when it cannot.
+
+### ps
+
+- PS games can be added to Steam; a per-game list of draws to skip; language and output follow the system; Windows builds use only as many jobs as the RAM allows.
+
+### security
+
+- Artwork is fetched over HTTPS only, never from your local network, with size limits; logs and reports hide more secrets and keep third-party file names out.
+
 ## v0.4.0
 
 ### Breaking
