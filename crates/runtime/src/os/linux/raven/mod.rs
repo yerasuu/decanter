@@ -391,11 +391,14 @@ pub(crate) async fn raven_launch(mut launch: Launch) -> anyhow::Result<Launch> {
     tokio::fs::create_dir_all(&prefix)
         .await
         .with_context(|| format!("creating the Raven prefix {}", prefix.display()))?;
-    let grant = grant_option(&launch)?;
+    // A program installed in the prefix starts from where it is, its own files beside it, and needs
+    // nothing of the host granted.
+    let is_installed = in_own_prefix(&prefix, &launch.executable).await?;
+    let grant = if is_installed { None } else { grant_option(&launch)? };
     // Started from its own folder Raven grants the program that folder read and write, which is
     // what Write asks for; through the link its DLLs and the files beside it are looked for in
     // `C:\launch`, so a program granted its whole folder is better started from there.
-    let program = if launch.folder_grant == Some(FolderGrant::Write) {
+    let program = if is_installed || launch.folder_grant == Some(FolderGrant::Write) {
         launch.executable.clone()
     } else {
         link::place(&prefix, &launch.executable).await?
@@ -662,5 +665,56 @@ impl Drop for Leftover {
         if let Err(err) = spawned {
             tracing::warn!(%err, "cannot start removing what a Raven build left");
         }
+    }
+}
+
+/// Whether `executable` is filed inside `prefix`, as a program an installer put there is.
+///
+/// # Errors
+/// When a file filed there is really somewhere else: whatever ran in the prefix can swap a folder
+/// for a link, and nothing outside was granted to the program.
+async fn in_own_prefix(prefix: &Path, executable: &Path) -> anyhow::Result<bool> {
+    if !executable.starts_with(prefix) {
+        return Ok(false);
+    }
+    let real = |path: &Path| {
+        let path = path.to_owned();
+        async move {
+            tokio::fs::canonicalize(&path)
+                .await
+                .with_context(|| format!("reading {}", path.display()))
+        }
+    };
+    if !real(executable).await?.starts_with(real(prefix).await?) {
+        bail!("{} leads out of its Raven prefix", executable.display());
+    }
+    Ok(true)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::os::unix::fs::symlink;
+
+    use super::*;
+
+    #[tokio::test]
+    async fn a_program_in_its_own_prefix_is_told_from_one_outside() -> anyhow::Result<()> {
+        let base = std::env::temp_dir().join(format!("decanter-raven-own-{}", std::process::id()));
+        let prefix = base.join("prefix");
+        std::fs::create_dir_all(prefix.join("drive_c/Game"))?;
+        std::fs::create_dir_all(base.join("outside"))?;
+        std::fs::write(prefix.join("drive_c/Game/game.exe"), "MZ")?;
+        std::fs::write(base.join("outside/game.exe"), "MZ")?;
+        symlink(base.join("outside"), prefix.join("drive_c/away"))?;
+        assert!(in_own_prefix(&prefix, &prefix.join("drive_c/Game/game.exe")).await?);
+        assert!(!in_own_prefix(&prefix, &base.join("outside/game.exe")).await?);
+        // A folder the program swapped for a link would otherwise be granted from outside.
+        assert!(
+            in_own_prefix(&prefix, &prefix.join("drive_c/away/game.exe"))
+                .await
+                .is_err()
+        );
+        std::fs::remove_dir_all(&base)?;
+        Ok(())
     }
 }

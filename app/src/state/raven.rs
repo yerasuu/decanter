@@ -9,6 +9,7 @@
 //! build's tools end with their process group, a download's files go with it
 //! ([`decanter_runtime::runner`]).
 
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 use decanter_core::runner::{Commit, Pin, Progress, Runner, Stage};
@@ -21,6 +22,7 @@ use gpui::{App, AppContext as _, AsyncApp, Context, Entity, Global, Task, WeakEn
 
 use super::AppState;
 use crate::i18n::Text;
+use crate::raven::installer::{self, Pending};
 use crate::runners;
 
 /// The end of a failed build's log the section shows; the whole of it is in the file.
@@ -44,6 +46,16 @@ pub struct Built {
 pub struct Raven {
     profile_id: Option<String>,
     programs: Vec<InstalledGame>,
+    /// The ids of the programs that live in their own prefix.
+    installed: HashSet<String>,
+    /// The installations whose program is still to be picked, the running ones included.
+    installs: Vec<Pending>,
+    /// The installer picked, waiting for the player's yes, and what it may do with its folder.
+    installer: Option<(PathBuf, FolderGrant)>,
+    /// The installation whose delete waits for the confirmation.
+    confirming_discard: Option<String>,
+    /// The installed program whose removal waits for the confirmation.
+    confirming_forget: Option<String>,
     /// Read off the UI thread with what is built.
     channel: Option<RavenChannel>,
     built: Vec<Built>,
@@ -87,6 +99,11 @@ impl Raven {
             let mut this = Self {
                 profile_id: None,
                 programs: Vec::new(),
+                installed: HashSet::new(),
+                installs: Vec::new(),
+                installer: None,
+                confirming_discard: None,
+                confirming_forget: None,
                 channel: None,
                 built: Vec::new(),
                 in_use: None,
@@ -113,6 +130,26 @@ impl Raven {
 
     pub fn programs(&self) -> &[InstalledGame] {
         &self.programs
+    }
+
+    pub fn is_installed(&self, id: &str) -> bool {
+        self.installed.contains(id)
+    }
+
+    pub fn installs(&self) -> &[Pending] {
+        &self.installs
+    }
+
+    pub fn installer(&self) -> Option<(&Path, FolderGrant)> {
+        self.installer.as_ref().map(|(path, grant)| (path.as_path(), *grant))
+    }
+
+    pub fn confirming_discard(&self) -> Option<&str> {
+        self.confirming_discard.as_deref()
+    }
+
+    pub fn confirming_forget(&self) -> Option<&str> {
+        self.confirming_forget.as_deref()
     }
 
     pub const fn profile_id(&self) -> Option<&String> {
@@ -230,6 +267,9 @@ impl Raven {
         let active = AppState::get(cx).session.read(cx).active_profile.clone();
         if active != self.profile_id {
             self.profile_id = active;
+            self.installer = None;
+            self.confirming_discard = None;
+            self.confirming_forget = None;
             self.reload_programs(cx);
         }
     }
@@ -237,15 +277,30 @@ impl Raven {
     fn reload_programs(&mut self, cx: &mut Context<Self>) {
         let Some(profile_id) = self.profile_id.clone() else {
             self.programs.clear();
+            self.installed.clear();
+            self.installs.clear();
             cx.notify();
             return;
         };
         cx.spawn(async move |this, cx| {
-            let programs = cx
-                .background_spawn(async move { crate::raven::list(&profile_id) })
+            let (programs, installed, installs) = cx
+                .background_spawn(async move {
+                    let programs = crate::raven::list(&profile_id);
+                    let installed = programs
+                        .iter()
+                        .filter(|program| crate::raven::is_installed(program))
+                        .map(|program| program.game_id.clone())
+                        .collect();
+                    let installs = runner::raven_dir()
+                        .map(|raven| installer::pending(&raven, &profile_id))
+                        .unwrap_or_default();
+                    (programs, installed, installs)
+                })
                 .await;
             let _ = this.update(cx, |this, cx| {
                 this.programs = programs;
+                this.installed = installed;
+                this.installs = installs;
                 cx.notify();
             });
         })
@@ -254,6 +309,7 @@ impl Raven {
 
     /// What is built, read from disk, with the build's size measured off the UI thread.
     pub fn reload(&mut self, cx: &mut Context<Self>) {
+        self.reload_programs(cx);
         cx.spawn(async move |this, cx| reload(&this, cx).await).detach();
     }
 
@@ -426,7 +482,9 @@ impl Raven {
         if self
             .programs
             .iter()
-            .any(|program| background.is_running(&program.game_id))
+            .map(|program| &program.game_id)
+            .chain(self.installs.iter().map(|install| &install.id))
+            .any(|id| background.is_running(id))
         {
             self.error = Some(Text::new("raven.errors.remove_running"));
             cx.notify();
@@ -503,8 +561,167 @@ impl Raven {
         .detach();
     }
 
+    /// Keeps the installer picked until the player says to run it.
+    pub fn choose_installer(&mut self, path: PathBuf, cx: &mut Context<Self>) {
+        self.installer = Some((path, FolderGrant::Read));
+        self.notice = None;
+        cx.notify();
+    }
+
+    pub fn set_installer_grant(&mut self, grant: FolderGrant, cx: &mut Context<Self>) {
+        if let Some((_, chosen)) = &mut self.installer {
+            *chosen = grant;
+            cx.notify();
+        }
+    }
+
+    pub fn cancel_installer(&mut self, cx: &mut Context<Self>) {
+        self.installer = None;
+        cx.notify();
+    }
+
+    /// Runs the picked installer in a new prefix and waits for it. A prefix nothing was written to
+    /// is forgotten; any other stays listed until the player picks its program or deletes it.
+    pub fn run_installer(&mut self, cx: &mut Context<Self>) {
+        let (Some(profile_id), Some((path, grant))) = (self.profile_id.clone(), self.installer.take()) else {
+            return;
+        };
+        let Some(raven) = runner::raven_dir() else {
+            self.fail(Text::new("raven.errors.no_library"), cx);
+            return;
+        };
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let begun = cx
+                .background_spawn({
+                    let (raven, profile_id) = (raven.clone(), profile_id.clone());
+                    async move { installer::begin(&raven, &profile_id, &path) }
+                })
+                .await;
+            let begun = match begun {
+                Ok(begun) => begun,
+                Err(err) => {
+                    let _ = this.update(cx, |this, cx| this.fail(err, cx));
+                    return;
+                }
+            };
+            let _ = this.update(cx, Self::reload_programs);
+            let name = begun
+                .installer
+                .file_name()
+                .unwrap_or_default()
+                .to_string_lossy()
+                .into_owned();
+            let executable = begun.installer.to_string_lossy().into_owned();
+            let mut program = crate::raven::manifest(&profile_id, &begun.id, name, executable);
+            program.folder_grant = Some(grant);
+            let background = cx.update(|cx| AppState::get(cx).background.clone());
+            crate::launch::install(profile_id.clone(), program, background.clone(), cx).await;
+            let id = begun.id;
+            let why = background.read_with(cx, |background, cx| {
+                background
+                    .runs
+                    .get(&id)
+                    .and_then(|job| job.read(cx).lines.back().cloned())
+            });
+            let forgotten = cx
+                .background_spawn(async move { installer::discard_if_empty(&raven, &profile_id, &id) })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                if forgotten {
+                    let why = why.unwrap_or_default();
+                    this.fail(Text::new("raven.install.not_started").arg("error", why), cx);
+                }
+                this.reload_programs(cx);
+            });
+        })
+        .detach();
+    }
+
+    /// Adds the program the player picked in installation `id`.
+    pub fn adopt(&mut self, id: &str, executable: PathBuf, cx: &mut Context<Self>) {
+        let (Some(profile_id), Some(raven), id) = (self.profile_id.clone(), runner::raven_dir(), id.to_owned()) else {
+            return;
+        };
+        if self.is_install_busy(&profile_id, &id, cx) {
+            return;
+        }
+        cx.spawn(async move |this, cx| {
+            let adopted = cx
+                .background_spawn(async move { installer::adopt(&raven, &profile_id, &id, &executable) })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                this.notice = Some(match adopted {
+                    Ok(program) => (vec![Text::new("raven.programs.added").arg("name", program.name)], false),
+                    Err(err) => (vec![err], true),
+                });
+                this.reload_programs(cx);
+            });
+        })
+        .detach();
+    }
+
+    pub fn ask_discard(&mut self, id: &str, cx: &mut Context<Self>) {
+        self.confirming_discard = Some(id.to_owned());
+        cx.notify();
+    }
+
+    pub fn cancel_discard(&mut self, cx: &mut Context<Self>) {
+        self.confirming_discard = None;
+        cx.notify();
+    }
+
+    /// Deletes the installation the player confirmed, never while something runs in its prefix.
+    pub fn discard(&mut self, cx: &mut Context<Self>) {
+        let (Some(profile_id), Some(raven), Some(id)) = (
+            self.profile_id.clone(),
+            runner::raven_dir(),
+            self.confirming_discard.take(),
+        ) else {
+            return;
+        };
+        if self.is_install_busy(&profile_id, &id, cx) {
+            return;
+        }
+        cx.spawn(async move |this, cx| {
+            let discarded = cx
+                .background_spawn(async move { installer::discard(&raven, &profile_id, &id) })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                this.notice = discarded.err().map(|err| (vec![err], true));
+                this.reload_programs(cx);
+            });
+        })
+        .detach();
+    }
+
+    /// Whether the installer of `id`, or something it left, still runs, said in the notice.
+    fn is_install_busy(&mut self, profile_id: &str, id: &str, cx: &mut Context<Self>) -> bool {
+        let is_busy = AppState::get(cx).background.read(cx).is_running(id) || crate::launch::is_running(profile_id, id);
+        if is_busy {
+            self.fail(Text::new("raven.install.errors.running"), cx);
+        }
+        is_busy
+    }
+
+    fn fail(&mut self, error: Text, cx: &mut Context<Self>) {
+        self.notice = Some((vec![error], true));
+        cx.notify();
+    }
+
+    pub fn ask_forget(&mut self, id: &str, cx: &mut Context<Self>) {
+        self.confirming_forget = Some(id.to_owned());
+        cx.notify();
+    }
+
+    pub fn cancel_forget(&mut self, cx: &mut Context<Self>) {
+        self.confirming_forget = None;
+        cx.notify();
+    }
+
     /// Forgets the program and its prefix; never while it runs.
     pub fn remove_program(&mut self, id: &str, cx: &mut Context<Self>) {
+        self.confirming_forget = None;
         let (Some(profile_id), id) = (self.profile_id.clone(), id.to_owned()) else {
             return;
         };

@@ -2,9 +2,11 @@
 //! one manifest per program read and written by the same [`Library`] code, but in Raven's own
 //! folder (`<raven>/manifests/<profile>/`) so they never show as games of the library, each with a
 //! Raven prefix of its own at `<raven>/prefixes/<id>`. The program's file is never copied, changed
-//! or moved.
+//! or moved; one installed by [`installer`] lives in that prefix.
 
-use std::path::{Path, PathBuf};
+pub mod installer;
+
+use std::path::{Component, Path, PathBuf};
 
 use decanter_core::{FolderGrant, GameArt, InstalledGame, Library, Storefront};
 
@@ -22,6 +24,9 @@ pub fn list(profile_id: &str) -> Vec<InstalledGame> {
         return Vec::new();
     };
     let mut programs: Vec<InstalledGame> = store.scan(profile_id).into_values().collect();
+    for program in &mut programs {
+        follow(program);
+    }
     programs.sort_by_cached_key(|program| program.name.to_lowercase());
     programs
 }
@@ -38,6 +43,79 @@ pub fn is_program(account_id: &str, game_id: &str) -> bool {
 pub fn prefix(game_id: &str) -> Option<PathBuf> {
     uuid::Uuid::parse_str(game_id).ok()?;
     decanter_runtime::runner::raven_dir().map(|dir| dir.join("prefixes").join(game_id))
+}
+
+/// Points a program installed in its own prefix at where the library is now.
+fn follow(program: &mut InstalledGame) {
+    let moved = prefix(&program.game_id)
+        .zip(program.launch_executable.as_deref())
+        .and_then(|(prefix, executable)| rebased(Path::new(executable), &prefix))
+        .filter(|executable| executable.is_file());
+    if let Some(executable) = moved {
+        program.launch_executable = Some(executable.to_string_lossy().into_owned());
+    }
+}
+
+/// Where `executable`, filed as a file of the prefix named like `prefix` in a library that was
+/// somewhere else, is in `prefix`; `None` for any other file.
+fn rebased(executable: &Path, prefix: &Path) -> Option<PathBuf> {
+    if executable.starts_with(prefix) {
+        return None;
+    }
+    let id = prefix.file_name()?;
+    let mut parts = executable.components();
+    while let Some(part) = parts.next() {
+        if part.as_os_str() != "prefixes" {
+            continue;
+        }
+        let mut rest = parts.clone();
+        if rest.next().is_some_and(|part| part.as_os_str() == id) {
+            let inside = rest.as_path();
+            let is_plain = inside.components().all(|part| matches!(part, Component::Normal(_)));
+            return (is_plain && inside.starts_with("drive_c")).then(|| prefix.join(inside));
+        }
+    }
+    None
+}
+
+/// Whether the program was installed in its own prefix, so removing it deletes the program too.
+pub fn is_installed(program: &InstalledGame) -> bool {
+    prefix(&program.game_id)
+        .zip(program.launch_executable.as_deref())
+        .is_some_and(|(prefix, executable)| Path::new(executable).starts_with(prefix))
+}
+
+/// Whether `id` is an installation still running or waiting for its program to be picked.
+pub fn is_install(profile_id: &str, id: &str) -> bool {
+    decanter_runtime::runner::raven_dir().is_some_and(|raven| installer::is_pending(&raven, profile_id, id))
+}
+
+/// A program of the section as its manifest files it.
+pub fn manifest(profile_id: &str, id: &str, name: String, executable: String) -> InstalledGame {
+    InstalledGame {
+        account_id: profile_id.to_owned(),
+        storefront: Storefront::Unspecified,
+        game_id: id.to_owned(),
+        name,
+        // The manifest format needs a single path component here; nothing is installed.
+        install_dir: id.to_owned(),
+        build_id: String::new(),
+        size_on_disk: None,
+        size_fingerprint: None,
+        launch_executable: Some(executable),
+        last_played: None,
+        proton: None,
+        branch: None,
+        language: None,
+        dlcs: Default::default(),
+        folder_grant: None,
+        cloud_save_path: None,
+        cloud_save_last_sync: None,
+        umu_id: None,
+        umu_store: None,
+        prefix_of: None,
+        art: GameArt::default(),
+    }
 }
 
 /// Adds the Windows program at `path` to `profile_id`'s section, or finds the one it already is.
@@ -66,30 +144,7 @@ pub fn add(profile_id: &str, path: &Path) -> Result<InstalledGame, Text> {
         return Err(Text::new("raven.errors.no_library"));
     };
     let id = uuid::Uuid::new_v4().to_string();
-    let program = InstalledGame {
-        account_id: profile_id.to_owned(),
-        storefront: Storefront::Unspecified,
-        game_id: id.clone(),
-        name: found.title,
-        // The manifest format needs a single path component here; nothing is installed.
-        install_dir: id.clone(),
-        build_id: String::new(),
-        size_on_disk: None,
-        size_fingerprint: None,
-        launch_executable: Some(executable),
-        last_played: None,
-        proton: None,
-        branch: None,
-        language: None,
-        dlcs: Default::default(),
-        folder_grant: None,
-        cloud_save_path: None,
-        cloud_save_last_sync: None,
-        umu_id: None,
-        umu_store: None,
-        prefix_of: None,
-        art: GameArt::default(),
-    };
+    let program = manifest(profile_id, &id, found.title, executable);
     store.write_manifest(&program).map_err(|err| {
         tracing::error!(profile_id, id, %err, "could not add a program to the Raven section");
         Text::new("raven.errors.save").arg("error", err)
@@ -111,17 +166,27 @@ pub fn remove(profile_id: &str, id: &str) -> Result<(), Text> {
         .remove_manifest(profile_id, Storefront::Unspecified, id)
         .map_err(|err| Text::new("raven.errors.remove").arg("error", err))?;
     if let Some(prefix) = prefix(id) {
-        for folder in [".apps", ".layers", ".snapshots"].map(|suffix| {
-            let mut name = prefix.as_os_str().to_owned();
-            name.push(suffix);
-            PathBuf::from(name)
-        }) {
-            remove_folder(profile_id, id, &folder)?;
-        }
-        remove_folder(profile_id, id, &prefix)?;
+        delete_prefix(profile_id, id, &prefix)?;
     }
     tracing::info!(profile_id, id, "program removed from the Raven section");
     Ok(())
+}
+
+/// The `.apps`, `.layers` and `.snapshots` folders Raven keeps beside a prefix.
+fn beside(prefix: &Path) -> [PathBuf; 3] {
+    [".apps", ".layers", ".snapshots"].map(|suffix| {
+        let mut name = prefix.as_os_str().to_owned();
+        name.push(suffix);
+        PathBuf::from(name)
+    })
+}
+
+/// The prefix with what Raven keeps beside it, never following a link out of them.
+fn delete_prefix(profile_id: &str, id: &str, prefix: &Path) -> Result<(), Text> {
+    for folder in beside(prefix) {
+        remove_folder(profile_id, id, &folder)?;
+    }
+    remove_folder(profile_id, id, prefix)
 }
 
 /// A folder already gone is removed; a symlink is unlinked, never followed.
@@ -173,5 +238,20 @@ pub fn record_last_played(program: &InstalledGame, now: i64) {
     current.last_played = Some(now);
     if let Err(err) = store.write_manifest(&current) {
         tracing::warn!(id = %program.game_id, %err, "could not record when a Raven program last ran");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_program_installed_in_its_prefix_follows_a_moved_library() {
+        let prefix = Path::new("/new/raven/prefixes/id");
+        let moved = Path::new("/old/raven/prefixes/id/drive_c/Game/Game.exe");
+        assert_eq!(rebased(moved, prefix), Some(prefix.join("drive_c/Game/Game.exe")));
+        assert_eq!(rebased(Path::new("/home/deck/Game.exe"), prefix), None);
+        assert_eq!(rebased(&prefix.join("drive_c/Game.exe"), prefix), None);
+        assert_eq!(rebased(Path::new("/old/prefixes/id/drive_c/../../x.exe"), prefix), None);
     }
 }

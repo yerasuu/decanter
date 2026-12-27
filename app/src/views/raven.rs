@@ -15,6 +15,7 @@ use gpui::{AnyElement, App, Context, Div, Entity, SharedString, Window, div, pre
 use rust_i18n::t;
 
 use crate::i18n::Text;
+use crate::raven::installer::Pending;
 use crate::runners;
 use crate::state::{AppState, Raven, RavenBuilt, RavenTarget};
 use crate::theme;
@@ -43,6 +44,23 @@ impl RavenView {
         cx.observe(&AppState::get(cx).background.clone(), |_, _, cx| cx.notify())
             .detach();
         Self { raven }
+    }
+
+    fn pick_installer(&self, cx: &mut Context<Self>) {
+        let raven = self.raven.clone();
+        cx.spawn(async move |_, cx| {
+            let Some(file) = rfd::AsyncFileDialog::new()
+                .set_title(t!("raven.install.pick_title"))
+                .add_filter(t!("raven.install.filter"), &["exe", "EXE"])
+                .pick_file()
+                .await
+            else {
+                return;
+            };
+            let path = file.path().to_path_buf();
+            raven.update(cx, |raven, cx| raven.choose_installer(path, cx));
+        })
+        .detach();
     }
 
     fn pick(&self, cx: &mut Context<Self>) {
@@ -651,6 +669,7 @@ impl RavenView {
                     &needs,
                     job,
                     profile_id.as_deref(),
+                    state.is_installed(&program.game_id),
                     index + 1 == count,
                 )
             })
@@ -665,6 +684,43 @@ impl RavenView {
         });
         let add = button("raven-add", ButtonKind::Secondary, t!("raven.programs.add"), false)
             .on_click(cx.listener(|this, _, _, cx| this.pick(cx)));
+        let is_ready = state.installer().is_none() && is_built;
+        let install = button(
+            "raven-install",
+            ButtonKind::Secondary,
+            t!("raven.install.button"),
+            !is_ready,
+        )
+        .when(is_ready, |b| {
+            b.on_click(cx.listener(|this, _, _, cx| this.pick_installer(cx)))
+        });
+        let installer = state
+            .installer()
+            .map(|(path, grant)| installer_confirmation(&self.raven, path, grant, is_built));
+        let installs: Vec<AnyElement> = state
+            .installs()
+            .iter()
+            .enumerate()
+            .map(|(index, pending)| {
+                install_row(
+                    &self.raven,
+                    index,
+                    pending,
+                    background.is_running(&pending.id),
+                    background.runs.get(&pending.id).map(|job| job.read(cx)),
+                    profile_id.as_deref(),
+                    index + 1 == state.installs().len(),
+                )
+            })
+            .collect();
+        let confirm_discard = state
+            .confirming_discard()
+            .and_then(|id| state.installs().iter().find(|pending| pending.id == id))
+            .map(|pending| discard_confirmation(&self.raven, pending));
+        let confirm_forget = state
+            .confirming_forget()
+            .and_then(|id| state.programs().iter().find(|program| program.game_id == id))
+            .map(|program| forget_confirmation(&self.raven, program));
         theme::card()
             .p_4()
             .gap_2()
@@ -674,14 +730,224 @@ impl RavenView {
                     .items_center()
                     .justify_between()
                     .child(theme::h3(t!("raven.programs.title")))
-                    .child(add),
+                    .child(div().flex().gap_2().child(install).child(add)),
             )
             .child(theme::muted(t!("raven.programs.drop_hint")))
             .children(notice)
+            .children(installer)
+            .children(confirm_discard)
+            .children(confirm_forget)
+            .when(!installs.is_empty(), |card| {
+                card.child(theme::muted(t!("raven.install.title")))
+                    .child(theme::card().children(installs))
+            })
             .when(count == 0, |card| card.child(theme::empty(t!("raven.programs.empty"))))
             .when(count > 0, |card| card.child(theme::card().children(rows)))
             .into_any_element()
     }
+}
+
+/// The installer picked, what it may do with its folder, and the player's yes or no.
+fn installer_confirmation(raven: &Entity<Raven>, path: &Path, grant: FolderGrant, is_built: bool) -> AnyElement {
+    let (yes, no, chosen) = (raven.clone(), raven.clone(), raven.clone());
+    let options = [FolderGrant::Read, FolderGrant::Write].map(|grant| {
+        (
+            SharedString::from(grant_value(Some(grant))),
+            SharedString::from(grant_label(Some(grant))),
+        )
+    });
+    let access = Select::new("raven-installer-grant", options, grant_value(Some(grant)))
+        .style(SelectStyle::Small)
+        .on_change(move |value, _, cx| {
+            let grant = if value.as_ref() == "write" {
+                FolderGrant::Write
+            } else {
+                FolderGrant::Read
+            };
+            chosen.update(cx, |raven, cx| raven.set_installer_grant(grant, cx));
+        });
+    div()
+        .flex()
+        .flex_col()
+        .gap_2()
+        .p_3()
+        .border_1()
+        .border_color(rgb(theme::ACCENT_GOLD))
+        .rounded_md()
+        .child(theme::h3(t!("raven.install.confirm_title")))
+        .child(theme::mono().child(path.display().to_string()))
+        .child(div().child(t!("raven.install.confirm_text")))
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap_2()
+                .child(theme::muted(t!("raven.programs.folder_grant.label")))
+                .child(access),
+        )
+        .child(theme::muted(t!("raven.install.access_hint")).text_size(px(11.)))
+        .child(
+            div()
+                .flex()
+                .gap_2()
+                .child(
+                    button(
+                        "raven-installer-run",
+                        ButtonKind::Primary,
+                        t!("raven.install.run"),
+                        !is_built,
+                    )
+                    .when(is_built, |b| {
+                        b.on_click(move |_, _, cx| yes.update(cx, Raven::run_installer))
+                    }),
+                )
+                .child(
+                    button("raven-installer-no", ButtonKind::Secondary, t!("common.cancel"), false)
+                        .on_click(move |_, _, cx| no.update(cx, Raven::cancel_installer)),
+                ),
+        )
+        .into_any_element()
+}
+
+/// One installation: Detener while it runs; then each program found in its prefix to add, or that
+/// there is none, its log, and deleting it.
+fn install_row(
+    raven: &Entity<Raven>,
+    index: usize,
+    pending: &Pending,
+    is_running: bool,
+    job: Option<&Job>,
+    profile_id: Option<&str>,
+    last: bool,
+) -> AnyElement {
+    let file = pending
+        .installer
+        .file_name()
+        .unwrap_or_default()
+        .to_string_lossy()
+        .into_owned();
+    let mut actions = div().flex().gap_2();
+    if let Some(log) = job.and_then(|job| job.log_file.clone()) {
+        actions = actions.child(open_button(
+            ("raven-install-log", index),
+            t!("raven.programs.open_log"),
+            log,
+        ));
+    }
+    if is_running {
+        if let Some(profile) = profile_id {
+            let (profile, id) = (profile.to_owned(), pending.id.clone());
+            actions = actions.child(
+                button(
+                    ("raven-install-stop", index),
+                    ButtonKind::Secondary,
+                    t!("raven.programs.stop"),
+                    false,
+                )
+                .on_click(move |_, _, cx| {
+                    let background = AppState::get(cx).background.clone();
+                    let (profile, id) = (profile.clone(), id.clone());
+                    cx.spawn(async move |cx| crate::launch::stop(profile, id, background, cx).await)
+                        .detach();
+                }),
+            );
+        }
+    } else {
+        let (raven, id) = (raven.clone(), pending.id.clone());
+        actions = actions.child(
+            button(
+                ("raven-install-delete", index),
+                ButtonKind::Secondary,
+                t!("raven.install.delete"),
+                false,
+            )
+            .on_click(move |_, _, cx| raven.update(cx, |raven, cx| raven.ask_discard(&id, cx))),
+        );
+    }
+    let state = if is_running {
+        t!("raven.install.running")
+    } else if pending.found.is_empty() {
+        t!("raven.install.none")
+    } else {
+        t!("raven.install.choose")
+    };
+    let found = pending
+        .found
+        .iter()
+        .filter(|_| !is_running)
+        .enumerate()
+        .map(|(choice, executable)| {
+            let shown: PathBuf = executable
+                .iter()
+                .skip_while(|part| *part != "drive_c")
+                .skip(1)
+                .collect();
+            let (raven, id, executable) = (raven.clone(), pending.id.clone(), executable.clone());
+            div()
+                .flex()
+                .items_center()
+                .gap_2()
+                .child(
+                    theme::mono()
+                        .flex_1()
+                        .min_w_0()
+                        .truncate()
+                        .text_size(px(11.))
+                        .child(shown.display().to_string()),
+                )
+                .child(
+                    button(
+                        SharedString::from(format!("raven-install-add-{index}-{choice}")),
+                        ButtonKind::Secondary,
+                        t!("raven.install.add"),
+                        false,
+                    )
+                    .on_click(move |_, _, cx| {
+                        raven.update(cx, |raven, cx| raven.adopt(&id, executable.clone(), cx));
+                    }),
+                )
+        });
+    theme::list_row(("raven-install", index), last)
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .flex_1()
+                .min_w_0()
+                .gap_1()
+                .child(div().truncate().child(file))
+                .child(theme::muted(state).text_size(px(11.)))
+                .children(found),
+        )
+        .child(actions)
+        .into_any_element()
+}
+
+fn discard_confirmation(raven: &Entity<Raven>, pending: &Pending) -> AnyElement {
+    let (yes, no) = (raven.clone(), raven.clone());
+    let file = pending.installer.file_name().unwrap_or_default().to_string_lossy();
+    confirm_panel(
+        "raven-confirm-discard",
+        t!("raven.install.delete_title"),
+        t!("raven.install.delete_body", file = file),
+        t!("raven.install.delete"),
+        move |_, _, cx| yes.update(cx, Raven::discard),
+        move |_, _, cx| no.update(cx, Raven::cancel_discard),
+    )
+    .into_any_element()
+}
+
+fn forget_confirmation(raven: &Entity<Raven>, program: &InstalledGame) -> AnyElement {
+    let (yes, no, id) = (raven.clone(), raven.clone(), program.game_id.clone());
+    confirm_panel(
+        "raven-confirm-forget",
+        t!("raven.programs.forget_title"),
+        t!("raven.programs.forget_body", name = program.name),
+        t!("raven.programs.remove"),
+        move |_, _, cx| yes.update(cx, |raven, cx| raven.remove_program(&id, cx)),
+        move |_, _, cx| no.update(cx, Raven::cancel_forget),
+    )
+    .into_any_element()
 }
 
 /// One program: Ejecutar or Detener, Quitar, its run log, how much of its folder it may reach, and
@@ -699,6 +965,7 @@ fn program_row(
     needs: &str,
     job: Option<&Job>,
     profile_id: Option<&str>,
+    is_installed: bool,
     last: bool,
 ) -> AnyElement {
     let path = program.launch_executable.clone().unwrap_or_default();
@@ -760,7 +1027,15 @@ fn program_row(
             is_running,
         )
         .when(!is_running, |b| {
-            b.on_click(move |_, _, cx| remove.update(cx, |raven, cx| raven.remove_program(&id, cx)))
+            b.on_click(move |_, _, cx| {
+                remove.update(cx, |raven, cx| {
+                    if is_installed {
+                        raven.ask_forget(&id, cx);
+                    } else {
+                        raven.remove_program(&id, cx);
+                    }
+                });
+            })
         }),
     );
     let failed =
@@ -792,7 +1067,11 @@ fn program_row(
                         .min_w_0()
                         .child(div().truncate().child(program.name.clone()))
                         .child(theme::muted(path).text_size(px(11.)).truncate())
-                        .child(folder_grant(raven, index, program, is_running)),
+                        .child(if is_installed {
+                            theme::muted(t!("raven.programs.installed")).text_size(px(11.))
+                        } else {
+                            folder_grant(raven, index, program, is_running)
+                        }),
                 )
                 .when(!is_built && !is_running, |row| {
                     row.child(theme::muted(needs.to_owned()).text_size(px(11.)))

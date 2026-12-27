@@ -245,7 +245,7 @@ IDL files and headers under mingw-w64's ZPL-2.1 and their own notices), GNU Biso
 
 ## Programs
 
-«Añadir…» (a file picker) or dropping files on the section adds Windows programs (a PE executable, read by
+«Ejecutar un instalador…» ([Running an installer](#running-an-installer)), «Añadir…» (a file picker) or dropping files on the section adds Windows programs (a PE executable, read by
 `app/src/external/probe`, never run, changed or moved). Dropped anywhere else in the window, a program is still
 added as an external game of the library ([drop-executable.md](drop-executable.md)). Each program has
 «Ejecutar»/«Detener», «Quitar» (its manifest, its prefix and the `.apps`, `.layers` and `.snapshots` folders beside it), «Registro», the log of its last run, and «Acceso a su carpeta»
@@ -316,6 +316,26 @@ path, and a portable program that loads DLLs or data from beside itself needs «
 from its own path. The setting lives in the manifest, outside the prefix, since the program can write anything in its
 prefix.
 
+## Running an installer
+
+«Ejecutar un instalador…» takes a `.exe` (checked as a PE program). `.msi` packages are refused: the runtime ships
+`msiexec.exe`, but Raven's `--run-process` takes a PE program and running a package through it has not been tried.
+The player confirms and picks what the installer may do with its own folder, «Lectura» (default) or «Lectura y
+escritura» ([Its folder](#its-folder)); with «Lectura» it starts through the link in `C:\launch`, so one that looks
+for files beside itself (`setup-1.bin`, `data.cab`) needs the second.
+
+It runs as a program does, in a new prefix, with its output as a run of that id and «Detener» stopping the prefix.
+`runners/raven/installs/<profile>/<id>` records it until the player picks the installed program or deletes the
+installation; only a folder with a record is ever deleted, after asking, except one nothing was written to. The
+programs offered are the `.exe` files under `drive_c` but for `windows/`, `launch/`, `AppData/Local/Temp` and
+uninstallers and redistributables, with no link followed and the search bounded in depth, entries and results
+(`app/src/raven/installer.rs`). Whether an installer makes Raven put files elsewhere (`<prefix>.apps`,
+`<prefix>.layers`) has not been observed; those are not searched.
+
+The picked program keeps the prefix. It starts from its own path with no `--grant-` option, after checking that the
+path does not lead out of the prefix; if the library moved, its path is found again under the new prefix. «Quitar»
+on it asks first, since it deletes the installation.
+
 ## Where its files live
 
 Everything is inside the active library (docs/data-in-library.md):
@@ -330,6 +350,7 @@ Everything is inside the active library (docs/data-in-library.md):
 | `<library>/decanter/runners/raven/toolchain/` | Raven's nix environment files, host marker and, if used, nix-portable and its store |
 | `<library>/decanter/runners/raven/build.log` | The last build's output |
 | `<library>/decanter/runners/raven/confirmed` | The commit the player confirmed |
+| `<library>/decanter/runners/raven/installs/<profile>/<id>` | An installation whose program is not picked yet: the installer's path ([Running an installer](#running-an-installer)) |
 | `<library>/decanter/runners/raven/manifests/<profile>/` | One manifest per program, in the external games' format (the same code writes a `libraryfolders.vdf` beside `manifests/`) |
 | `<library>/decanter/runners/raven/prefixes/<id>/` | Each program's Raven prefix |
 | `<library>/decanter/runners/raven/prefixes/<id>/drive_c/launch/<name>.exe` | The symlink to the program's file it is started through ([Its folder](#its-folder)) |

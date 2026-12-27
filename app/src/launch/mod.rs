@@ -401,6 +401,41 @@ pub async fn start(
     Some(elapsed)
 }
 
+/// Runs the installer `program` names as its executable with Raven, in the prefix of its id, to
+/// its end; its output is that id's run, as a program's is.
+pub async fn install(account_id: String, program: InstalledGame, background: Entity<Background>, cx: &mut AsyncApp) {
+    let id = program.game_id.clone();
+    let claim = match crate::running::claim(crate::running::Game::pc(&account_id, &id)) {
+        Ok(claim) => claim,
+        Err(busy) => {
+            tracing::info!(game_id = %id, pid = busy.pid, "installer not run, its prefix is in use");
+            show_failure(&background, &id, &busy.localized().to_string(), cx);
+            return;
+        }
+    };
+    let Some(planned) =
+        crate::core::executable_for(&program).and_then(|executable| raven::plan(&account_id, &program, executable))
+    else {
+        return;
+    };
+    set_running(&background, &id, true, cx);
+    let Some((job, events, log)) = spawn(&account_id, &program, planned, Vec::new(), &background, cx).await else {
+        set_running(&background, &id, false, cx);
+        return;
+    };
+    let target = crate::closing::Target::Pc {
+        account_id,
+        game_id: id.clone(),
+    };
+    cx.update(|cx| crate::closing::started(target.clone(), program.name.clone(), cx));
+    let (exit, log) = crate::run_log::follow(&job, events, log, &id, cx).await;
+    crate::run_log::finish(log, exit, &id).await;
+    cx.update(|cx| crate::closing::ended(&target, cx));
+    tracing::info!(game_id = %id, exit = describe_exit(exit), "Raven installer ended");
+    end_session(claim, async {}).await;
+    set_running(&background, &id, false, cx);
+}
+
 /// Runs what a session leaves to do once its game exits, and only then lets go of the game: `end`
 /// syncs its saves against what they were when it started, so mods' saves copied in meanwhile, or a
 /// move, a prefix reset or an uninstall half done, would read as saves the player deleted.
@@ -706,7 +741,7 @@ async fn stop_session(account_id: &str, game_id: &str) {
     // By the system's kind, not the game's: a Linux program's session is named
     // after its prefix, so the prefix's stop reaches it too. A Raven program's
     // prefix is Raven's, not the one the system's kind would find.
-    if crate::raven::is_program(account_id, game_id) {
+    if crate::raven::is_program(account_id, game_id) || crate::raven::is_install(account_id, game_id) {
         return raven::stop(game_id).await;
     }
     if let Some(app_id) = steam::entry(account_id, game_id) {
@@ -722,7 +757,7 @@ async fn stop_session(account_id: &str, game_id: &str) {
 /// Whether `game_id` of `account_id` is still running, which moving its
 /// files has to wait for.
 pub fn is_running(account_id: &str, game_id: &str) -> bool {
-    if crate::raven::is_program(account_id, game_id) {
+    if crate::raven::is_program(account_id, game_id) || crate::raven::is_install(account_id, game_id) {
         return raven::is_running(game_id);
     }
     if let Some(app_id) = steam::entry(account_id, game_id) {

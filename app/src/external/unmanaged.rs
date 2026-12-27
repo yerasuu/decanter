@@ -16,7 +16,7 @@ use super::launchers::Detected;
 const SHOWN: usize = 50;
 
 /// Executables that ship beside a game but aren't it, by the start of their lowercased name.
-const NOT_THE_GAME: [&str; 12] = [
+pub(crate) const NOT_THE_GAME: [&str; 12] = [
     "unins",
     "uninstall",
     "vc_redist",
