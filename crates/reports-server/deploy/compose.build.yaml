@@ -9,5 +9,5 @@ services:
       context: ../../..
       dockerfile: crates/reports-server/deploy/Containerfile
       args:
-        RUST_IMAGE: ${RUST_IMAGE:-docker.io/library/rust:1.98-bookworm}
+        RUST_IMAGE: ${RUST_IMAGE:-docker.io/library/rust:1.100-bookworm}
         RUNTIME_IMAGE: ${RUNTIME_IMAGE:-gcr.io/distroless/cc-debian12:nonroot}
