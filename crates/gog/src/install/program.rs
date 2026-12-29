@@ -364,6 +364,10 @@ fn find_primary_executable_heuristic(relative_paths: &[String], install_director
             "vcredist",
             "setup",
             "helper",
+            "config",
+            "report",
+            "updat",
+            "install",
         ]
         .iter()
         .any(|pattern| name.contains(pattern))
@@ -387,5 +391,27 @@ fn find_primary_executable_heuristic(relative_paths: &[String], install_director
     match non_helpers.as_slice() {
         [only] => Some((**only).to_string()),
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::find_primary_executable_heuristic;
+
+    fn guess(paths: &[&str]) -> Option<String> {
+        let paths: Vec<String> = paths.iter().map(|&path| path.to_owned()).collect();
+        find_primary_executable_heuristic(&paths, "Some Game")
+    }
+
+    #[test]
+    fn helpers_beside_the_game_do_not_make_it_ambiguous() {
+        for helper in ["Config.exe", "BugReport.exe", "Updater.exe", "Install.exe"] {
+            assert_eq!(guess(&["game.exe", helper]).as_deref(), Some("game.exe"), "{helper}");
+        }
+    }
+
+    #[test]
+    fn a_launcher_is_still_a_candidate() {
+        assert_eq!(guess(&["game.exe", "Launcher.exe"]), None);
     }
 }
