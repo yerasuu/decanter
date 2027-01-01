@@ -436,8 +436,11 @@ script: [docs/i18n.md](docs/i18n.md).
 
 ### Build
 
-`shell.nix` pins everything: the libraries GPUI loads at run time, the
-mingw cross toolchain for `crates/hook`, and the TLS and Vulkan setup.
+There are two ways to build on Linux.
+
+**With Nix.** `shell.nix` pins everything: the libraries GPUI loads at run time, the
+mingw cross toolchain for `crates/hook`, and the TLS and Vulkan setup. CI and releases
+use it.
 
 ```
 nix-shell --run 'cargo run --bin decanter'                    # dev build
@@ -447,7 +450,26 @@ nix-shell --run 'cargo clippy --workspace --all-targets'   # checked by CI
 scripts/appimage                                           # target/appimage/Decanter-x86_64.AppImage
 ```
 
-Without Nix, the same `cargo` commands need:
+**With [hpac](https://git.yerasuu.com/yerasuu/hpac)** (homepac), on a SteamOS host without Nix.
+Install it, then the two build tools, once:
+
+```
+git clone https://git.yerasuu.com/yerasuu/hpac.git && sudo ./hpac/install.py
+hpac -S --needed mingw-w64-gcc cmake
+```
+
+`scripts/appimage` then notices there is no `nix-shell` and builds through `hpac run` by
+itself. For `cargo` commands, set the same environment it does:
+
+```
+export RUST_FONTCONFIG_DLOPEN=on CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER=/usr/bin/x86_64-w64-mingw32-gcc
+hpac run sh -c 'PATH=/usr/bin:$PATH cargo run --bin decanter'
+```
+
+It links the host's glibc and libraries, so its AppImage is for trying a change, not for
+publishing.
+
+On any other system, the same `cargo` commands need:
 
 - Rust with the `x86_64-pc-windows-gnu` target
   (`rustup target add x86_64-pc-windows-gnu`), a mingw-w64 cross gcc and

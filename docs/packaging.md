@@ -3,6 +3,9 @@
 A release is built from one tag. Which files it carries, and what each one has to carry for the licences, is in
 [LICENSES.md](../LICENSES.md), section "Release contents". This page is the checklist.
 
+A release is built with Nix. The homepac build of `scripts/appimage` (README, "Build") bundles whatever the
+host has, so its `BUNDLED-LIBRARIES.txt` points at no pinned source: never publish it.
+
 ## Before the tag
 
 1. `python3 scripts/licenses.py check` inside `nix-shell`: the manifest matches the tree, every licence has its text

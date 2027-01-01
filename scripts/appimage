@@ -35,13 +35,24 @@
 # The AppDir stays in target/appimage: scripts/packages wraps that same
 # build as .deb, .rpm and pacman packages.
 #
-# Usage: scripts/appimage   (from anywhere; enters nix-shell itself)
+# Without nix-shell it builds on the host through homepac (`hpac run`), with the host's glibc and
+# libraries: good enough to try a change, never what a release ships.
+#
+# Usage: scripts/appimage   (from anywhere; enters nix-shell or hpac itself)
 set -euo pipefail
 
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 
-if [[ -z "${IN_NIX_SHELL:-}" ]]; then
-    exec nix-shell "$repo_root/shell.nix" --run "$(printf '%q' "${BASH_SOURCE[0]}")"
+if [[ -z "${IN_NIX_SHELL:-}${DECANTER_HOST_BUILD:-}" ]]; then
+    if command -v nix-shell >/dev/null; then
+        exec nix-shell "$repo_root/shell.nix" --run "$(printf '%q' "${BASH_SOURCE[0]}")"
+    fi
+    command -v hpac >/dev/null || { echo "neither nix-shell nor hpac to build with" >&2; exit 1; }
+    # /usr/bin goes first inside, since the ~/.local/bin wrappers homepac makes fail when nested in
+    # `hpac run`. Fontconfig is loaded at run time because SteamOS ships it without headers.
+    DECANTER_HOST_BUILD=1 RUST_FONTCONFIG_DLOPEN=on \
+        CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER=/usr/bin/x86_64-w64-mingw32-gcc \
+        exec hpac run sh -c 'PATH="/usr/bin:$PATH" exec "$0"' "$repo_root/scripts/appimage"
 fi
 
 arch="$(uname -m)"
@@ -77,8 +88,8 @@ rm -rf "$app_dir"
 mkdir -p "$app_dir/usr/bin" "$app_dir/usr/lib"
 cp "$binary" "$app_dir/usr/bin/decanter"
 
-# Everything the binary links against, from the nix store — glibc and its
-# loader included, which is the point.
+# Everything the binary links against, from the nix store (the host's in a host build) — glibc and
+# its loader included, which is the point.
 loader="$(cc -print-file-name="$loader_name")"
 "$loader" --list "$binary" \
     | awk '/=> \// && !/ld-linux/ { print $3 }' \
