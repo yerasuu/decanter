@@ -180,6 +180,8 @@ pub fn back(window: &mut Window, cx: &mut App) {
 pub struct Lifecycle {
     pub(crate) close_to_tray: bool,
     main: Option<WindowHandle<Root>>,
+    /// Set until the window asked for exists, so that a second ask doesn't open another.
+    opening: bool,
     /// Set while the close button is stopping games, so the window going
     /// away first doesn't quit before they're stopped.
     stopping: Rc<Cell<bool>>,
@@ -199,6 +201,7 @@ impl Lifecycle {
         cx.set_global(Self {
             close_to_tray,
             main: None,
+            opening: false,
             stopping: Rc::new(Cell::new(false)),
         });
         // A window closed some other way (the compositor's own close,
@@ -248,11 +251,18 @@ pub fn show_main_window(cx: &mut App) {
     {
         return;
     }
+    if std::mem::replace(&mut cx.global_mut::<Lifecycle>().opening, true) {
+        return;
+    }
     let options = chrome::window_options("Decanter", 1280., 820., 900., 600., cx);
     let opening = cx.open_window(options, |window, cx| cx.new(|cx| Root::new(window, cx)));
     cx.spawn(async move |cx| match opening.await {
         Ok(handle) => {
-            cx.update(|cx| cx.global_mut::<Lifecycle>().main = Some(handle));
+            cx.update(|cx| {
+                let lifecycle = cx.global_mut::<Lifecycle>();
+                lifecycle.main = Some(handle);
+                lifecycle.opening = false;
+            });
             cx.background_spawn(async { crate::self_update::confirm_start() })
                 .detach();
         }

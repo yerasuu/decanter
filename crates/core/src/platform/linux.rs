@@ -43,7 +43,17 @@ pub fn default_library_dir() -> Option<PathBuf> {
 #[must_use]
 #[inline]
 pub fn lock_dir() -> Option<PathBuf> {
-    env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from)
+    env::var_os("XDG_RUNTIME_DIR")
+        .map(|runtime| shared_by_instances(runtime.into(), env::var_os("FLATPAK_ID").as_deref()))
+}
+
+/// Each Flatpak instance gets a runtime folder of its own, so a lock in it would stop nobody: only
+/// `app/<id>` inside it is the same folder for all of them.
+fn shared_by_instances(runtime: PathBuf, flatpak_id: Option<&OsStr>) -> PathBuf {
+    match flatpak_id {
+        Some(id) => runtime.join("app").join(id),
+        None => runtime,
+    }
 }
 
 /// `(free bytes, total bytes)` of the filesystem holding `path`.
@@ -222,5 +232,20 @@ pub const fn support(feature: Feature) -> Support {
         | Feature::PsSecretsHandoff
         | Feature::MangoHud
         | Feature::GameMode => Support::Available,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_flatpak_locks_where_its_other_instances_look() {
+        let runtime = PathBuf::from("/run/user/1000");
+        assert_eq!(
+            shared_by_instances(runtime.clone(), Some(OsStr::new("com.yerasuu.decanter"))),
+            runtime.join("app/com.yerasuu.decanter")
+        );
+        assert_eq!(shared_by_instances(runtime.clone(), None), runtime);
     }
 }

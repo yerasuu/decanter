@@ -116,6 +116,7 @@ mod external;
 mod format;
 mod game_tools;
 mod i18n;
+mod instance;
 mod launch;
 mod launcher;
 mod logs;
@@ -153,6 +154,16 @@ fn main() {
     logs::init();
     self_update::hand_over();
     let cli = cli::Cli::parse();
+    // Before the library and its logs are touched, which only one window may do.
+    let instance = match cli.cmd.is_none().then(instance::claim) {
+        Some(instance::Claim::First(instance)) => Some(instance),
+        Some(instance::Claim::Taken) => {
+            tracing::info!("decanter is already open, asked it to show its window");
+            self_update::leave_trial();
+            return;
+        }
+        Some(instance::Claim::Unguarded) | None => None,
+    };
     open_library(cli.library);
     logs::open();
     logs::protect();
@@ -223,6 +234,9 @@ fn main() {
                 tray::spawn(cx);
             }
             views::show_first_window(cx);
+            if let Some(instance) = instance {
+                instance::watch(instance, cx);
+            }
         });
 
     state::gog_library::shut_down_fetch_loops(&runtime);
